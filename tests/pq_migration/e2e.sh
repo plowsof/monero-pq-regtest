@@ -8,7 +8,8 @@ DATA=$(mktemp -d)
 PORT=28881
 DELAY=3600
 PID=
-trap '[ -n "$PID" ] && kill "$PID" 2>/dev/null; wait 2>/dev/null; rm -rf "$DATA"' EXIT
+WPID=
+trap '[ -n "$WPID" ] && kill "$WPID" 2>/dev/null; [ -n "$PID" ] && kill "$PID" 2>/dev/null; wait 2>/dev/null; rm -rf "$DATA"' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
@@ -25,7 +26,7 @@ rpc() {
 }
 
 start() {
-  "$BIN/monerod" --regtest --offline --fixed-difficulty 1 --data-dir "$DATA/chain" --non-interactive \
+  "$BIN/monerod" --regtest --keep-fakechain --offline --fixed-difficulty 1 --data-dir "$DATA/chain" --non-interactive \
     --rpc-bind-port $PORT --p2p-bind-port $((PORT + 1)) --zmq-rpc-bind-port $((PORT + 2)) --no-igd \
     --pq-migration-delay $DELAY --log-file "$DATA/monerod.log" >"$DATA/stdout.log" 2>&1 &
   PID=$!
@@ -62,6 +63,7 @@ B=$("$BIN/pq-wallet-seed" wallet2_electrum)
 B_SPEND=$(sed -n 's/^sk_spend: //p' <<<"$B")
 B_VIEW=$(sed -n 's/^sk_view: //p' <<<"$B")
 B_ADDR=$(sed -n 's/^address: //p' <<<"$B")
+B_SEED=$(sed -n 's/^seed: //p' <<<"$B")
 [ -n "$A_SEED" ] && [ -n "$A_ADDR" ] && [ -n "$B_SPEND" ] && [ -n "$B_VIEW" ] || fail "pq-wallet-seed output"
 
 rpc generateblocks "{\"amount_of_blocks\":5,\"wallet_address\":\"$A_ADDR\"}" >/dev/null
@@ -122,5 +124,55 @@ start
 I2=$(rpc pq_migration_info '{}')
 [ "$(jq '.migrated' <<<"$I2")" = "$TOTAL" ] && [ "$(jq '.frozen' <<<"$I2")" = "$TOTAL" ] || { echo "$I2"; fail "after restart"; }
 ok "state replayed after a restart"
+
+# 7. a legacy spend of a migrated output is refused; a normal spend still works
+if [ -x "$BIN/monero-wallet-rpc" ]; then
+  F=$("$BIN/pq-wallet-seed" wallet2_electrum)
+  F_SEED=$(sed -n 's/^seed: //p' <<<"$F")
+  F_ADDR=$(sed -n 's/^address: //p' <<<"$F")
+  rpc generateblocks "{\"amount_of_blocks\":2,\"wallet_address\":\"$F_ADDR\"}" >/dev/null
+  # unlock the coinbase outputs and give the rings enough decoys
+  rpc generateblocks "{\"amount_of_blocks\":100,\"wallet_address\":\"$A_ADDR\"}" >/dev/null
+  mkdir "$DATA/wallets"
+  "$BIN/monero-wallet-rpc" --daemon-address 127.0.0.1:$PORT --trusted-daemon --allow-mismatched-daemon-version \
+    --rpc-bind-port $((PORT + 5)) --disable-rpc-login --wallet-dir "$DATA/wallets" --log-file "$DATA/wallet.log" \
+    >"$DATA/wallet.out" 2>&1 &
+  WPID=$!
+  wrpc() {
+    curl -sf "http://127.0.0.1:$((PORT + 5))/json_rpc" -H 'Content-Type: application/json' \
+      -d "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"$1\",\"params\":$2}" || fail "wallet rpc $1 did not answer"
+  }
+  for _ in $(seq 60); do
+    curl -sf "http://127.0.0.1:$((PORT + 5))/json_rpc" -H 'Content-Type: application/json' \
+      -d '{"jsonrpc":"2.0","id":0,"method":"get_version"}' >/dev/null 2>&1 && break
+    sleep 1
+  done
+  send_from() {
+    wrpc restore_deterministic_wallet "{\"filename\":\"$1\",\"password\":\"\",\"seed\":\"$2\",\"restore_height\":0}" >/dev/null
+    wrpc refresh '{}' >/dev/null
+    wrpc transfer "{\"destinations\":[{\"amount\":1000000000000,\"address\":\"$A_ADDR\"}],\"priority\":0}"
+    wrpc close_wallet '{}' >/dev/null
+  }
+  R=$(send_from b "$B_SEED")
+  jq -e '.error.message | test("rejected by daemon")' <<<"$R" >/dev/null || { echo "$R"; fail "a migrated output was spent"; }
+  ok "legacy spend of migrated outputs rejected by the daemon"
+  R=$(send_from f "$F_SEED")
+  jq -e '.result.tx_hash' <<<"$R" >/dev/null || { echo "$R"; fail "a normal spend failed"; }
+  ok "normal legacy spend accepted"
+  kill "$WPID"; wait "$WPID" || true; WPID=
+else
+  echo "skip: no monero-wallet-rpc, spend test not run"
+fi
+
+# 8. without --keep-fakechain regtest starts a new chain, and the PQ state goes with it
+stop
+"$BIN/monerod" --regtest --offline --fixed-difficulty 1 --data-dir "$DATA/chain" --non-interactive \
+  --rpc-bind-port $PORT --p2p-bind-port $((PORT + 1)) --zmq-rpc-bind-port $((PORT + 2)) --no-igd \
+  --log-file "$DATA/monerod.log" >"$DATA/stdout.log" 2>&1 &
+PID=$!
+for _ in $(seq 120); do curl -sf "http://127.0.0.1:$PORT/get_info" >/dev/null 2>&1 && break; sleep 1; done
+I3=$(rpc pq_migration_info '{}')
+[ "$(jq '.migrated' <<<"$I3")" = 0 ] && [ "$(jq '.frozen' <<<"$I3")" = 0 ] || { echo "$I3"; fail "new chain kept PQ state"; }
+ok "a new regtest chain starts with an empty PQ state"
 
 echo "all PQ migration tests passed"

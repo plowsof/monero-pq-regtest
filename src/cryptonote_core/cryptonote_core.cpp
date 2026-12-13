@@ -539,6 +539,16 @@ namespace cryptonote
 
     if (m_nettype == FAKECHAIN && !keep_fakechain)
     {
+      // a new regtest chain starts with no PQ migrations either
+      boost::system::error_code pq_ec;
+      boost::filesystem::remove(boost::filesystem::path(m_config_folder) / "pq_migration.log", pq_ec);
+      boost::filesystem::remove(boost::filesystem::path(m_config_folder) / "pq_frozen_key_images", pq_ec);
+      if (!pq_frozen::load(m_config_folder))
+      {
+        MERROR("Failed to reset the frozen PQ migration key images");
+        return false;
+      }
+
       // reset the db by removing the database file before opening it
       if (!db->remove_data_file(filename))
       {

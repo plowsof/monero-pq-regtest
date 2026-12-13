@@ -45,13 +45,18 @@ for the delay.
 ## Try it
 
 ```bash
-./monerod --regtest --offline --fixed-difficulty 1 --data-dir /tmp/pq --pq-migration-delay 600 --detach
+./monerod --regtest --keep-fakechain --offline --fixed-difficulty 1 --data-dir /tmp/pq --pq-migration-delay 600 --detach
 ./pq-wallet-seed wallet2_electrum_hashed            # prints seed, sk_spend, sk_view, address
 curl -s localhost:18081/json_rpc -d '{"jsonrpc":"2.0","id":0,"method":"generateblocks","params":{"amount_of_blocks":5,"wallet_address":"<address>"}}'
 curl -s localhost:18081/json_rpc -d '{"jsonrpc":"2.0","id":0,"method":"pq_migrate","params":{"path":"seed","seed":"<25 words>"}}'
 ```
 
-`tests/pq_migration/e2e.sh <bin dir>` runs the whole flow, and CI runs it on every build.
+Without `--keep-fakechain`, regtest starts a new chain at every start, and the PQ state is reset with it.
+Wallets need `--allow-mismatched-daemon-version`, because regtest runs hard fork 16 from block 1. Transfers need
+about 100 blocks first, for unlocked coinbase outputs and ring decoys.
+
+`tests/pq_migration/e2e.sh <bin dir>` runs the whole flow, including a refused legacy spend of migrated outputs
+through `monero-wallet-rpc`. CI runs it on every build.
 
 ## Linux binaries
 
