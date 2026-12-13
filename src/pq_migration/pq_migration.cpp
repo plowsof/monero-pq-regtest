@@ -1,7 +1,10 @@
 #include "pq_migration.h"
 
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -32,7 +35,7 @@ namespace
 {
   // the log file: every merge that was applied, in order, so the state comes back after a restart
 
-  const char log_magic[8] = {'P', 'Q', 'M', 'I', 'G', 'L', 'O', '1'};
+  const char log_magic[8] = {'P', 'Q', 'M', 'I', 'G', 'L', 'O', '2'};
 
   void put_u64(std::string& out, std::uint64_t v)
   {
@@ -129,6 +132,7 @@ namespace
     put_u64(out, w.subaddress_minor);
     put_array(out, w.address_secret_key.bytes);
     put_u8(out, w.key_derivation_valid);
+    put_bytes(out, m.proof.zk_proof);
   }
 
   void get_transaction(reader& r, MigrationTransaction& t)
@@ -164,6 +168,7 @@ namespace
     w.subaddress_minor = static_cast<std::uint32_t>(r.u64());
     r.array(w.address_secret_key.bytes);
     w.key_derivation_valid = r.u8() != 0;
+    r.bytes(m.proof.zk_proof);
   }
 
   template <std::size_t N>
@@ -412,18 +417,196 @@ namespace
       state.outputs.push_back(L);
     }
   }
+
+  // the Merkle tree of legacy outputs; must match pq-zk/relation/src/lib.rs
+
+  typedef std::array<std::uint8_t, 32> node32;
+  const std::size_t merkle_depth = 32;
+
+  node32 keccak_of(const std::string& data)
+  {
+    crypto::hash h;
+    crypto::cn_fast_hash(data.data(), data.size(), h);
+    node32 out;
+    std::memcpy(out.data(), &h, 32);
+    return out;
+  }
+
+  node32 hash_pair(const node32& a, const node32& b)
+  {
+    std::string data(reinterpret_cast<const char*>(a.data()), 32);
+    data.append(reinterpret_cast<const char*>(b.data()), 32);
+    return keccak_of(data);
+  }
+
+  const std::vector<node32>& zero_hashes()
+  {
+    static const std::vector<node32> zeros = [] {
+      std::vector<node32> z(merkle_depth + 1);
+      z[0].fill(0);
+      for (std::size_t i = 0; i < merkle_depth; ++i)
+        z[i + 1] = hash_pair(z[i], z[i]);
+      return z;
+    }();
+    return zeros;
+  }
+
+  node32 leaf_hash(const LegacyOwnedOutput& l)
+  {
+    const std::uint8_t flags = (l.amount_commitment_valid ? 1 : 0) | (l.open_amount_valid ? 2 : 0)
+                             | (l.tx_key_valid ? 4 : 0) | (l.tx_aux_key_valid ? 8 : 0)
+                             | (l.encrypted_amount_valid ? 16 : 0) | (l.encrypted_mask_and_amount_long_valid ? 32 : 0);
+    std::string b = "pq_leaf";
+    put_array(b, l.owner_commitment.bytes);
+    put_u8(b, flags);
+    put_array(b, l.amount_commitment.bytes);
+    put_u64(b, l.open_amount);
+    put_array(b, l.tx_key.bytes);
+    put_array(b, l.tx_aux_key.bytes);
+    put_u64(b, l.index);
+    b.append(reinterpret_cast<const char*>(l.encrypted_amount.bytes.data()), 8);
+    put_array(b, l.encrypted_mask_long.bytes);
+    put_array(b, l.encrypted_amount_long.bytes);
+    return keccak_of(b);
+  }
+
+  // an append-only tree: the left siblings on the way up, and the number of leaves
+  struct frontier
+  {
+    std::vector<node32> branch = std::vector<node32>(merkle_depth);
+    std::uint64_t size = 0;
+
+    void append(node32 node)
+    {
+      ++size;
+      std::uint64_t s = size;
+      for (std::size_t h = 0; h < merkle_depth; ++h)
+      {
+        if (s & 1)
+        {
+          branch[h] = node;
+          return;
+        }
+        node = hash_pair(branch[h], node);
+        s >>= 1;
+      }
+    }
+
+    node32 root() const
+    {
+      node32 node = zero_hashes()[0];
+      std::uint64_t s = size;
+      for (std::size_t h = 0; h < merkle_depth; ++h)
+      {
+        node = (s & 1) ? hash_pair(branch[h], node) : hash_pair(node, zero_hashes()[h]);
+        s >>= 1;
+      }
+      return node;
+    }
+  };
+
+  // the witness JSON that pq-prove reads (pq-zk/script/src/lib.rs)
+  struct json_object
+  {
+    std::ostringstream o;
+    bool first = true;
+    json_object() { o << "{"; }
+    void key(const char* k) { o << (first ? "" : ",") << "\"" << k << "\":"; first = false; }
+    void hex(const char* k, const std::string& h) { key(k); o << "\"" << h << "\""; }
+    template <std::size_t N> void hex(const char* k, const std::array<std::uint8_t, N>& a) { hex(k, to_hex(a)); }
+    void num(const char* k, std::uint64_t v) { key(k); o << v; }
+    void flag(const char* k, bool v) { key(k); o << (v ? "true" : "false"); }
+    void raw(const char* k, const std::string& v) { key(k); o << v; }
+    std::string str() { return o.str() + "}"; }
+  };
+
+  std::string witness_json(const MigrationProof::Statement& st, const MigrationProof::Witness& w,
+                           const LegacyOwnedOutput& l, const std::vector<node32>& path, const node32& root)
+  {
+    json_object out;
+    {
+      json_object s;
+      s.hex("legacy_key_image", st.legacy_key_image.bytes);
+      s.hex("pq_owner_commitment", to_hex(st.pq_output.owner_commitment.bytes));
+      s.hex("pq_amount_commitment", to_hex(st.pq_output.amount_commitment.bytes));
+      s.num("path", static_cast<std::uint64_t>(st.path));
+      out.raw("statement", s.str());
+    }
+    json_object o;
+    o.hex("owner_commitment", l.owner_commitment.bytes);
+    o.hex("amount_commitment", l.amount_commitment.bytes);
+    o.flag("amount_commitment_valid", l.amount_commitment_valid);
+    o.num("open_amount", l.open_amount);
+    o.flag("open_amount_valid", l.open_amount_valid);
+    o.hex("tx_key", l.tx_key.bytes);
+    o.flag("tx_key_valid", l.tx_key_valid);
+    o.hex("tx_aux_key", l.tx_aux_key.bytes);
+    o.flag("tx_aux_key_valid", l.tx_aux_key_valid);
+    o.num("index", l.index);
+    o.hex("encrypted_amount", l.encrypted_amount.bytes);
+    o.flag("encrypted_amount_valid", l.encrypted_amount_valid);
+    o.hex("encrypted_mask_long", l.encrypted_mask_long.bytes);
+    o.hex("encrypted_amount_long", l.encrypted_amount_long.bytes);
+    o.flag("encrypted_mask_and_amount_long_valid", l.encrypted_mask_and_amount_long_valid);
+    std::string siblings = "[";
+    for (std::size_t i = 0; i < path.size(); ++i)
+      siblings += (i ? ",\"" : "\"") + to_hex(path[i]) + "\"";
+    siblings += "]";
+    json_object wj;
+    wj.raw("output", o.str());
+    wj.num("leaf_index", w.output_index);
+    wj.raw("merkle_path", siblings);
+    wj.hex("output_secret_key", w.output_secret_key.bytes);
+    wj.num("amount", w.amount);
+    wj.hex("pq_amount_randomness", to_hex(w.pq_amount_randomness.bytes));
+    wj.hex("amount_mask", w.amount_mask.bytes);
+    wj.flag("amount_mask_valid", w.amount_mask_valid);
+    wj.hex("view_secret_key", w.view_secret_key.bytes);
+    wj.flag("tx_key_used", w.tx_key_used);
+    wj.flag("tx_aux_key_used", w.tx_aux_key_used);
+    wj.flag("view_secret_key_valid", w.view_secret_key_valid);
+    wj.num("key_derivation_scheme", static_cast<std::uint64_t>(w.key_derivation_scheme));
+    wj.hex("seed_derived", to_hex(w.seed_derived.bytes));
+    wj.hex("spend_secret_key", w.spend_secret_key.bytes);
+    wj.num("subaddress_major", w.subaddress_major);
+    wj.num("subaddress_minor", w.subaddress_minor);
+    wj.hex("address_secret_key", w.address_secret_key.bytes);
+    wj.flag("key_derivation_valid", w.key_derivation_valid);
+    out.raw("witness", wj.str());
+    out.hex("legacy_root", root);
+    return out.str();
+  }
 }
 
-manager::manager(cryptonote::core& core, const std::string& data_dir, std::uint64_t delay)
+manager* g_manager = nullptr;
+
+manager::manager(cryptonote::core& core, const std::string& data_dir, std::uint64_t delay, const std::string& verifier,
+                 bool require_zk)
   : m_core(core)
   , m_log_path((boost::filesystem::path(data_dir) / "pq_migration.log").string())
   , m_loaded(false)
   , m_legacy_height(0)
   , m_top_timestamp(0)
+  , m_data_dir(data_dir)
+  , m_verifier(verifier)
+  , m_require_zk(require_zk)
+  , m_zk_migrations(0)
   , m_migration_state()
   , m_pq_state()
 {
+  m_root.fill(0);
   MigrationConfig::delay = delay;
+  g_manager = this;
+  MigrationProof::zk_verify_hook = &manager::zk_hook;
+}
+
+manager::~manager()
+{
+  if (g_manager == this)
+  {
+    g_manager = nullptr;
+    MigrationProof::zk_verify_hook = nullptr;
+  }
 }
 
 bool manager::refresh_legacy_state(std::string& error)
@@ -436,9 +619,12 @@ bool manager::refresh_legacy_state(std::string& error)
     if (height == m_legacy_height && top == m_legacy_top)
       return true;
 
-    // the outputs in chain order: each block's miner tx, then its txs
+    // the outputs in chain order: each block's miner tx, then its txs; the Merkle root after every block
     LegacyState state;
     std::uint64_t timestamp = 0;
+    frontier tree;
+    std::vector<node32> leaves;
+    std::set<node32> roots;
     for (std::uint64_t h = 0; h < height; ++h)
     {
       const cryptonote::block b = chain.get_db().get_block_from_height(h);
@@ -454,7 +640,16 @@ bool manager::refresh_legacy_state(std::string& error)
         }
         read_legacy_tx(tx, state);
       }
+      while (leaves.size() < state.outputs.size())
+      {
+        leaves.push_back(leaf_hash(state.outputs[leaves.size()]));
+        tree.append(leaves.back());
+      }
+      roots.insert(tree.root());
     }
+    m_leaves = std::move(leaves);
+    m_known_roots = std::move(roots);
+    m_root = tree.root();
     m_legacy_state = std::move(state);
     m_legacy_height = height;
     m_legacy_top = top;
@@ -466,6 +661,188 @@ bool manager::refresh_legacy_state(std::string& error)
     error = std::string("reading the chain failed: ") + e.what();
     return false;
   }
+}
+
+std::vector<node32> manager::merkle_path(std::uint64_t index) const
+{
+  std::vector<node32> path;
+  std::vector<node32> level = m_leaves;
+  for (std::size_t h = 0; h < merkle_depth; ++h)
+  {
+    const std::uint64_t sibling = index ^ 1;
+    path.push_back(sibling < level.size() ? level[sibling] : zero_hashes()[h]);
+    std::vector<node32> up((level.size() + 1) / 2);
+    for (std::size_t i = 0; i < up.size(); ++i)
+      up[i] = hash_pair(level[2 * i], 2 * i + 1 < level.size() ? level[2 * i + 1] : zero_hashes()[h]);
+    level.swap(up);
+    index >>= 1;
+  }
+  return path;
+}
+
+bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root, MigrationProof::Statement& statement,
+                           std::uint64_t& ms, std::string& error)
+{
+  if (m_verifier.find('\'') != std::string::npos || m_data_dir.find('\'') != std::string::npos)
+  {
+    error = "the verifier path and the data directory must not contain a quote";
+    return false;
+  }
+  const std::string file = (boost::filesystem::path(m_data_dir) / "pq_proof.tmp").string();
+  {
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(proof.data()), proof.size());
+    if (!out)
+    {
+      error = "cannot write " + file;
+      return false;
+    }
+  }
+  const std::string command = "'" + m_verifier + "' '" + file + "' 2>&1";
+  const auto start = std::chrono::steady_clock::now();
+  FILE* pipe = popen(command.c_str(), "r");
+  if (!pipe)
+  {
+    error = "cannot run " + m_verifier;
+    return false;
+  }
+  std::string output;
+  char buffer[512];
+  while (fgets(buffer, sizeof(buffer), pipe))
+    output += buffer;
+  const int status = pclose(pipe);
+  ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  boost::system::error_code ec;
+  boost::filesystem::remove(file, ec);
+
+  // the result is the last line starting with OK or FAIL
+  std::string line;
+  std::istringstream lines(output);
+  for (std::string l; std::getline(lines, l);)
+    if (l.compare(0, 3, "OK ") == 0 || l.compare(0, 5, "FAIL ") == 0)
+      line = l;
+  if (status != 0 || line.compare(0, 3, "OK ") != 0)
+  {
+    error = "the proof does not verify: " + (line.empty() ? output.substr(0, 300) : line);
+    return false;
+  }
+  std::istringstream fields(line.substr(3));
+  std::string root_hex, ki_hex, owner_hex, amount_hex;
+  unsigned path = 0;
+  if (!(fields >> root_hex >> ki_hex >> owner_hex >> amount_hex >> path) || path > 2
+      || !parse_key32(root_hex, root) || !parse_key32(ki_hex, statement.legacy_key_image.bytes))
+  {
+    error = "cannot read the verifier output: " + line;
+    return false;
+  }
+  std::array<std::uint8_t, 32> owner, amount;
+  if (!parse_key32(owner_hex, owner) || !parse_key32(amount_hex, amount))
+  {
+    error = "cannot read the verifier output: " + line;
+    return false;
+  }
+  statement.pq_output.owner_commitment.bytes.assign(owner.begin(), owner.end());
+  statement.pq_output.amount_commitment.bytes.assign(amount.begin(), amount.end());
+  statement.path = static_cast<MigrationPath>(path);
+  return true;
+}
+
+// MigrationProof::verify on a STARK proof: pq-verify accepted it, for this statement, against a root the node knows
+bool manager::zk_hook(const MigrationProof::Statement& statement, const std::vector<std::uint8_t>& proof)
+{
+  manager* self = g_manager;
+  if (!self)
+    return false;
+  const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()));
+  MigrationProof::Statement proved;
+  auto it = self->m_verified.find(id);
+  if (it != self->m_verified.end())
+    proved = it->second;
+  else
+  {
+    node32 root;
+    std::uint64_t ms = 0;
+    std::string error;
+    if (!self->run_verifier(proof, root, proved, ms, error))
+    {
+      MWARNING("PQ migration: " << error);
+      return false;
+    }
+    if (self->m_known_roots.count(root) == 0)
+    {
+      MWARNING("PQ migration: the proof is against a legacy root this node does not know");
+      return false;
+    }
+  }
+  return proved.legacy_key_image.bytes == statement.legacy_key_image.bytes && proved.path == statement.path
+      && proved.pq_output.owner_commitment.bytes == statement.pq_output.owner_commitment.bytes
+      && proved.pq_output.amount_commitment.bytes == statement.pq_output.amount_commitment.bytes;
+}
+
+bool manager::submit(const std::vector<std::uint8_t>& proof, migrate_item& item, std::string& error)
+{
+  std::lock_guard<std::mutex> guard(m_lock);
+  if (!prepare(error))
+    return false;
+  if (proof.empty())
+  {
+    error = "empty proof";
+    return false;
+  }
+
+  node32 root;
+  MigrationProof::Statement statement = {};
+  std::uint64_t ms = 0;
+  if (!run_verifier(proof, root, statement, ms, error))
+    return false;
+  item = {};
+  item.verify_ms = ms;
+  item.key_image = to_hex(statement.legacy_key_image.bytes);
+  item.legacy_root = to_hex(root);
+  item.pq_owner_commitment = to_hex(statement.pq_output.owner_commitment.bytes);
+  item.pq_amount_commitment = to_hex(statement.pq_output.amount_commitment.bytes);
+  if (m_known_roots.count(root) == 0)
+  {
+    item.reason = "the proof is against a legacy root this node does not know";
+    return true;
+  }
+
+  const MigrationStatus before = migration_status(m_legacy_state, m_migration_state, statement.legacy_key_image);
+  if (before.type == MigrationStatusType::spent)
+  {
+    item.reason = "the legacy output is spent";
+    return true;
+  }
+  if (before.type == MigrationStatusType::migrated)
+  {
+    item.reason = "already migrated";
+    return true;
+  }
+  std::vector<bool> in_pool;
+  if (m_core.are_key_images_spent_in_pool({from32<crypto::key_image>(statement.legacy_key_image.bytes)}, in_pool)
+      && !in_pool.empty() && in_pool[0])
+  {
+    item.reason = "a legacy spend of this output is in the pool";
+    return true;
+  }
+
+  const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()));
+  m_verified[id] = statement;
+  MigrationTransaction t = {};
+  t.type = MigrationTransactionType::legacy_output;
+  t.legacy_output.legacy_key_image = statement.legacy_key_image;
+  t.legacy_output.pq_output = statement.pq_output;
+  t.legacy_output.path = statement.path;
+  t.legacy_output.proof.zk_proof = proof;
+  if (apply({t}, true))
+  {
+    item.accepted = true;
+    ++m_zk_migrations;
+  }
+  else
+    item.reason = before.type == MigrationStatusType::waiting ? "already waiting; only the seed path can replace it"
+                                                              : "refused by the migration state";
+  return true;
 }
 
 bool manager::apply(const std::vector<MigrationTransaction>& transactions, bool write_log)
@@ -522,6 +899,10 @@ bool manager::load_log(std::string& error)
       break;
     if (!apply(transactions, false))
       MWARNING("PQ migration: merge " << merges << " of the log is refused now, skipped");
+    else
+      for (const MigrationTransaction& t : transactions)
+        if (t.type == MigrationTransactionType::legacy_output && !t.legacy_output.proof.zk_proof.empty())
+          ++m_zk_migrations;
     ++merges;
   }
   if (r.failed)
@@ -562,6 +943,11 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
   std::lock_guard<std::mutex> guard(m_lock);
   if (!prepare(error))
     return false;
+  if (m_require_zk && !request.build_only)
+  {
+    error = "this node takes only STARK proofs (--pq-require-zk): use pq_build_witness, pq-prove, pq_submit_migration";
+    return false;
+  }
 
   // the keys, and for the seed path what the seed gives
   crypto::secret_key spend, view;
@@ -725,6 +1111,14 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
     item.pq_owner_commitment = to_hex(m.pq_output.owner_commitment.bytes);
     item.pq_amount_commitment = to_hex(m.pq_output.amount_commitment.bytes);
     item.pq_amount_randomness = to_hex(w.pq_amount_randomness.bytes);
+    if (request.build_only)
+    {
+      item.witness_json = witness_json(statement, w, m_legacy_state.outputs[o.j], merkle_path(o.j), m_root);
+      item.legacy_root = to_hex(m_root);
+      item.accepted = true;
+      items.push_back(item);
+      continue;
+    }
     if (apply({t}, true))
       item.accepted = true;
     else
@@ -790,6 +1184,8 @@ bool manager::get_info(info& result, std::string& error)
   result.frozen = pq_frozen::size();
   result.time = m_migration_state.time;
   result.delay = MigrationConfig::delay;
+  result.legacy_root = to_hex(m_root);
+  result.zk_migrations = m_zk_migrations;
   return true;
 }
 }

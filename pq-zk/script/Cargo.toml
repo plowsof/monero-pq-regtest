@@ -1,0 +1,26 @@
+[package]
+name = "pq-zk-tools"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+
+[[bin]]
+name = "pq-prove"
+path = "src/bin/prove.rs"
+
+[[bin]]
+name = "pq-verify"
+path = "src/bin/verify.rs"
+
+[[bin]]
+name = "pq-exec"
+path = "src/bin/exec.rs"
+
+[dependencies]
+sp1-sdk = { version = "6.10.0", features = ["blocking"] }
+pq-relation = { path = "../relation", features = ["json"] }
+serde_json = "1"
+hex = "0.4"
+
+[build-dependencies]
+sp1-build = "6.10.0"

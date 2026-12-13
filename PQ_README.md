@@ -24,9 +24,32 @@ The daemon keeps every proof in `pq_migration.log` in its data directory.
   a block. The list is kept in `pq_frozen_key_images` in the data directory.
 - `pq-wallet-seed`: the upstream `wallet_seed` tool, which also prints the view key and the address.
 
-Not done: a real (zero-knowledge, post-quantum) proof; the post-quantum payment protocol; rolling migrations back
+Not done: STARK proofs for the other seed schemes (polyseed, BIP39, Cake); the post-quantum payment protocol; rolling migrations back
 when the legacy chain reorganises; migration transactions relayed between nodes. Migrations are made by RPC on one
 node.
+
+## Real post-quantum proofs (SP1 STARKs)
+
+`pq-zk/` proves the migration relation in zero knowledge with [SP1](https://github.com/succinctlabs/sp1) 6.10.0,
+as **compressed STARK** proofs (hash-based, no elliptic curves). The Groth16/PLONK wraps are refused: they are not
+post-quantum.
+
+- `pq-zk/relation`: the hf16_pq equations in Rust, the same as `pq_hf16_monero.cpp`, including Monero's hash-to-point
+  (`ge_fromfe_frombytes_vartime`, ported). Equation 1 is a Merkle path (Keccak, depth 32) to a public root of all
+  legacy outputs, so the proof does not reveal which output is migrated. Only `wallet2_electrum_hashed` seeds are
+  proved on path 3 for now.
+- `pq-zk/program`: the SP1 guest. Public: legacy root, key image, new output commitments, path. Everything else is
+  private.
+- `pq-prove witness.json proof [compressed|core]`, `pq-verify proof`, `pq-exec witness.json` (cycles only),
+  `pq-check witness.json` (native check, no SP1).
+
+Flow: `pq_build_witness` (same params as `pq_migrate`) gives the witness JSON; `pq-prove` makes the proof;
+`pq_submit_migration {"proof": "<hex of the proof file>"}` makes monerod run `pq-verify` (`--pq-verifier`, default next
+to monerod), check the root is one it had after some block, and merge. `--pq-require-zk` refuses transparent
+migrations. Proofs are kept in the log and checked again after a restart.
+
+CI proves one migration per path on the GitHub runner's CPU and publishes the numbers in `pq-zk-results.txt`
+(`tests/pq_migration/zk-e2e.sh`).
 
 ## RPC (JSON-RPC on the unrestricted port, regtest only)
 
@@ -35,7 +58,9 @@ node.
 | `pq_migrate` | `path`: `seed`, `spend_key_and_view_key` or `spend_key`; `seed` (25 words, path `seed`); `spend_secret_key`, `view_secret_key` (hex, other paths); optional `key_images`, `subaddress_major_max` (1), `subaddress_minor_max` (50), `pq_owner_commitment` (hex, else random) | `migrations`: per output, `accepted` or a `reason`, and the new output |
 | `pq_migration_status` | `key_images` | per key image: `spent`, `not_migrated`, `waiting` (+ `waiting_time_left`) or `migrated` |
 | `pq_time_update` | `time` (seconds; only forward) | |
-| `pq_migration_info` | | counts, `time`, `delay` |
+| `pq_migration_info` | | counts, `time`, `delay`, `legacy_root`, `zk_migrations` |
+| `pq_build_witness` | as `pq_migrate` | per output, `witness_json` for `pq-prove` (contains secrets) |
+| `pq_submit_migration` | `proof`: hex of a `pq-prove` proof file | `migration`: `accepted` or a `reason`, `verify_ms` |
 
 Path `seed` only takes `wallet2_electrum_hashed` seeds: path 3 of the spec refuses plain `wallet2_electrum` seeds,
 which are what monero-wallet-cli makes. Use `pq-wallet-seed wallet2_electrum_hashed` and restore the wallet from the

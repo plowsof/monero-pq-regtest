@@ -1,0 +1,22 @@
+[package]
+name = "pq-relation"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "The hf16_pq migration relation, proved in SP1"
+
+[dependencies]
+curve25519-dalek = "=4.1.3"
+tiny-keccak = { version = "2.0.2", features = ["keccak"] }
+crypto-bigint = "=0.5.5"
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1", optional = true }
+hex = { version = "0.4", optional = true }
+
+[features]
+json = ["dep:serde_json", "dep:hex"]
+
+[[bin]]
+name = "pq-check"
+path = "src/bin/check.rs"
+required-features = ["json"]

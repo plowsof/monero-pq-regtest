@@ -17,6 +17,9 @@ namespace cryptonote
     std::string pq_owner_commitment;
     std::string pq_amount_commitment;
     std::string pq_amount_randomness;
+    std::string witness_json;
+    std::string legacy_root;
+    uint64_t verify_ms;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(key_image)
@@ -29,6 +32,9 @@ namespace cryptonote
       KV_SERIALIZE(pq_owner_commitment)
       KV_SERIALIZE(pq_amount_commitment)
       KV_SERIALIZE(pq_amount_randomness)
+      KV_SERIALIZE(witness_json)
+      KV_SERIALIZE(legacy_root)
+      KV_SERIALIZE(verify_ms)
     END_KV_SERIALIZE_MAP()
   };
 
@@ -66,6 +72,31 @@ namespace cryptonote
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
         KV_SERIALIZE(migrations)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<response_t> response;
+  };
+
+  struct COMMAND_RPC_PQ_SUBMIT_MIGRATION
+  {
+    struct request_t: public rpc_request_base
+    {
+      std::string proof;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_PARENT(rpc_request_base)
+        KV_SERIALIZE(proof)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<request_t> request;
+
+    struct response_t: public rpc_response_base
+    {
+      pq_migration_entry migration;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_PARENT(rpc_response_base)
+        KV_SERIALIZE(migration)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;
@@ -156,6 +187,8 @@ namespace cryptonote
       uint64_t frozen;
       uint64_t time;
       uint64_t delay;
+      std::string legacy_root;
+      uint64_t zk_migrations;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
@@ -168,6 +201,8 @@ namespace cryptonote
         KV_SERIALIZE(frozen)
         KV_SERIALIZE(time)
         KV_SERIALIZE(delay)
+        KV_SERIALIZE(legacy_root)
+        KV_SERIALIZE(zk_migrations)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;

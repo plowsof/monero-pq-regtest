@@ -278,7 +278,35 @@ int main(int argc, char** argv)
       std::cerr << p.name << ": did not prove or verify\n";
       return 1;
     }
+    // a verifier that accepts anything would also be fast: tampered migrations must be refused
+    int refused = 0, tampered = 0;
+    auto expect_refused = [&](const migration& bad) {
+      ++tampered;
+      if (!MigrationProof::verify(f.state, bad.statement, bad.proof))
+        ++refused;
+    };
+    { migration bad = m; bad.proof.witness.amount += 1; expect_refused(bad); }
+    { migration bad = m; bad.proof.witness.output_secret_key.bytes[0] ^= 1; expect_refused(bad); }
+    { migration bad = m; bad.statement.legacy_key_image.bytes[0] ^= 1; expect_refused(bad); }
+    { migration bad = m; bad.statement.pq_output.amount_commitment.bytes[0] ^= 1; expect_refused(bad); }
+    { migration bad = m; bad.proof.witness.output_index -= 1; expect_refused(bad); }
+    { migration bad = m; bad.proof.witness.pq_amount_randomness.bytes[0] ^= 1; expect_refused(bad); }
+    if (p.path != MigrationPath::spend_key)
+    {
+      migration bad = m; bad.proof.witness.view_secret_key.bytes[0] ^= 1; expect_refused(bad);
+    }
+    if (p.path == MigrationPath::seed)
+    {
+      { migration bad = m; bad.proof.witness.seed_derived.bytes[0] ^= 1; expect_refused(bad); }
+      { migration bad = m; bad.proof.witness.spend_secret_key.bytes[0] ^= 1; expect_refused(bad); }
+    }
+    if (refused != tampered)
+    {
+      std::cerr << p.name << ": only " << refused << " of " << tampered << " tampered migrations refused\n";
+      return 1;
+    }
     row(p.name, create, verify, std::to_string(wire_size(p.path)) + " B");
+    std::cout << "    tampered migrations refused: " << refused << "/" << tampered << "\n";
   }
 
   std::cout << "\n* measured on regtest: the full serialized 1 in -> 2 out tx (prefix + RingCT), not computed here.\n"

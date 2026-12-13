@@ -433,11 +433,16 @@ namespace MigrationProof
     bool key_derivation_valid;
   };
 
-  // transparent for now: the proof is the witness itself, so it hides nothing
+  // Either transparent (zk_proof empty: the proof is the witness itself, so it hides nothing), or a STARK proof of
+  // the relation made by pq-prove (zk_proof set, witness unused), checked through zk_verify_hook.
   struct Proof
   {
     Witness witness;
+    std::vector<std::uint8_t> zk_proof;
   };
+
+  // set by the daemon: checks a STARK proof against the statement and the legacy roots the node knows
+  extern bool (*zk_verify_hook)(const Statement& statement, const std::vector<std::uint8_t>& zk_proof);
 
   bool relation(
     const LegacyState& legacy_state,
@@ -731,6 +736,10 @@ inline bool MigrationProof::verify(
   const Proof& proof
 )
 {
+  if (!proof.zk_proof.empty())
+  {
+    return zk_verify_hook && zk_verify_hook(statement, proof.zk_proof);
+  }
   return relation(legacy_state, statement, proof.witness);
 }
 

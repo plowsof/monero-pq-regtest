@@ -155,6 +155,8 @@ namespace cryptonote
     command_line::add_arg(desc, arg_rpc_bind_port);
     command_line::add_arg(desc, arg_rpc_restricted_bind_port);
     command_line::add_arg(desc, arg_pq_migration_delay);
+    command_line::add_arg(desc, arg_pq_verifier);
+    command_line::add_arg(desc, arg_pq_require_zk);
     command_line::add_arg(desc, arg_restricted_rpc);
     command_line::add_arg(desc, arg_bootstrap_daemon_address);
     command_line::add_arg(desc, arg_bootstrap_daemon_login);
@@ -297,7 +299,18 @@ namespace cryptonote
     disable_rpc_ban = rpc_config->disable_rpc_ban;
     const std::string data_dir{command_line::get_arg(vm, cryptonote::arg_data_dir)};
     if (!restricted)
-      m_pq.reset(new pq_migration::manager(m_core, data_dir, command_line::get_arg(vm, arg_pq_migration_delay)));
+    {
+      std::string verifier = command_line::get_arg(vm, arg_pq_verifier);
+      if (verifier.empty())
+      {
+        // pq-verify next to monerod
+        boost::system::error_code ec;
+        const boost::filesystem::path self = boost::filesystem::read_symlink("/proc/self/exe", ec);
+        verifier = ec ? std::string("pq-verify") : (self.parent_path() / "pq-verify").string();
+      }
+      m_pq.reset(new pq_migration::manager(m_core, data_dir, command_line::get_arg(vm, arg_pq_migration_delay),
+                                           verifier, command_line::get_arg(vm, arg_pq_require_zk)));
+    }
     std::string address = command_line::get_arg(vm, arg_rpc_payment_address);
     if (!address.empty() && allow_rpc_payment)
     {
@@ -3754,6 +3767,18 @@ namespace cryptonote
           return std::to_string(config::stagenet::RPC_DEFAULT_PORT);
         return val;
       }
+    };
+
+  const command_line::arg_descriptor<std::string> core_rpc_server::arg_pq_verifier = {
+      "pq-verifier"
+    , "The pq-verify program that checks STARK migration proofs (default: pq-verify next to monerod)"
+    , ""
+    };
+
+  const command_line::arg_descriptor<bool> core_rpc_server::arg_pq_require_zk = {
+      "pq-require-zk"
+    , "Refuse transparent PQ migrations (pq_migrate); take only STARK proofs through pq_submit_migration"
+    , false
     };
 
   const command_line::arg_descriptor<uint64_t> core_rpc_server::arg_pq_migration_delay = {

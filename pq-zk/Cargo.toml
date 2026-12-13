@@ -1,0 +1,6 @@
+# Host side: the relation library and the prove/verify tools. The guest program is its own workspace (program/),
+# built for SP1 by script/build.rs.
+[workspace]
+members = ["relation", "script"]
+exclude = ["program"]
+resolver = "2"

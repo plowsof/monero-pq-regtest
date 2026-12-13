@@ -31,6 +31,46 @@ namespace cryptonote
 
   bool core_rpc_server::on_pq_migrate(const COMMAND_RPC_PQ_MIGRATE::request& req, COMMAND_RPC_PQ_MIGRATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
   {
+    return pq_migrate_or_build(req, res, error_resp, false);
+  }
+
+  bool core_rpc_server::on_pq_build_witness(const COMMAND_RPC_PQ_MIGRATE::request& req, COMMAND_RPC_PQ_MIGRATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    return pq_migrate_or_build(req, res, error_resp, true);
+  }
+
+  bool core_rpc_server::on_pq_submit_migration(const COMMAND_RPC_PQ_SUBMIT_MIGRATION::request& req, COMMAND_RPC_PQ_SUBMIT_MIGRATION::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    if (!pq_usable(m_core, m_pq, error_resp))
+      return false;
+    std::string bin;
+    if (req.proof.empty() || !epee::string_tools::parse_hexstr_to_binbuff(req.proof, bin))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = "proof must be the hex of a pq-prove proof file";
+      return false;
+    }
+    pq_migration::migrate_item item = {};
+    std::string error;
+    if (!m_pq->submit(std::vector<std::uint8_t>(bin.begin(), bin.end()), item, error))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = error;
+      return false;
+    }
+    res.migration.key_image = item.key_image;
+    res.migration.accepted = item.accepted;
+    res.migration.reason = item.reason;
+    res.migration.pq_owner_commitment = item.pq_owner_commitment;
+    res.migration.pq_amount_commitment = item.pq_amount_commitment;
+    res.migration.legacy_root = item.legacy_root;
+    res.migration.verify_ms = item.verify_ms;
+    res.status = CORE_RPC_STATUS_OK;
+    return true;
+  }
+
+  bool core_rpc_server::pq_migrate_or_build(const COMMAND_RPC_PQ_MIGRATE::request& req, COMMAND_RPC_PQ_MIGRATE::response& res, epee::json_rpc::error& error_resp, bool build_only)
+  {
     if (!pq_usable(m_core, m_pq, error_resp))
       return false;
 
@@ -54,6 +94,7 @@ namespace cryptonote
     request.subaddress_major_max = req.subaddress_major_max;
     request.subaddress_minor_max = req.subaddress_minor_max;
     request.pq_owner_commitment = req.pq_owner_commitment;
+    request.build_only = build_only;
     if (request.subaddress_major_max > 50 || request.subaddress_minor_max > 1000)
     {
       error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
@@ -82,6 +123,8 @@ namespace cryptonote
       e.pq_owner_commitment = i.pq_owner_commitment;
       e.pq_amount_commitment = i.pq_amount_commitment;
       e.pq_amount_randomness = i.pq_amount_randomness;
+      e.witness_json = i.witness_json;
+      e.legacy_root = i.legacy_root;
       res.migrations.push_back(e);
     }
     res.status = CORE_RPC_STATUS_OK;
@@ -150,6 +193,8 @@ namespace cryptonote
     res.frozen = info.frozen;
     res.time = info.time;
     res.delay = info.delay;
+    res.legacy_root = info.legacy_root;
+    res.zk_migrations = info.zk_migrations;
     res.status = CORE_RPC_STATUS_OK;
     return true;
   }
