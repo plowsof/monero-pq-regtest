@@ -96,8 +96,8 @@ jobs:
       - name: Install packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git curl jq time build-essential pkg-config \
-            protobuf-compiler libssl-dev clang \
+          apt-get install -y --no-install-recommends ca-certificates git curl jq time unzip build-essential pkg-config \
+            libssl-dev clang \
             libboost-chrono1.74.0 libboost-filesystem1.74.0 libboost-locale1.74.0 libboost-program-options1.74.0 \
             libboost-regex1.74.0 libboost-serialization1.74.0 libboost-thread1.74.0 libzmq5 libunbound8 libsodium23 \
             libhidapi-libusb0 libusb-1.0-0 libsecp256k1-0 libunwind8 libreadline8
@@ -111,6 +111,13 @@ jobs:
             pq-zk/program/target
           key: cargo-sp1-6.10.0-${{ hashFiles('pq-zk/**/Cargo.toml', 'pq-zk/**/*.rs') }}
           restore-keys: cargo-sp1-6.10.0-
+      - name: Install protoc (current release, with the well-known types)
+        run: |
+          curl -sSLo /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
+          unzip -q /tmp/protoc.zip -d /usr/local
+          protoc --version
+        env:
+          PROTOC_VERSION: "37.0"
       - name: Install Rust and SP1
         run: |
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
