@@ -55,6 +55,8 @@ start() {
 # name, then the command; output in $DATA/<name>.out, peak RAM in $DATA/<name>.time
 timed() {
   local name=$1; shift
+  # time runs programs, not shell functions: expand pqw here
+  if [ "$1" = pqw ]; then set -- "$ZK/pq-wallet" "$DATA/$2.json" "${@:3}" --daemon "$D" --mode "$MODE"; fi
   /usr/bin/time -v "$@" > "$DATA/$name.out" 2> "$DATA/$name.time" || { tail -30 "$DATA/$name.time"; cat "$DATA/$name.out"; fail "$name"; }
 }
 peak() { awk -F': ' '/Maximum resident/{printf "%.1f", $2/1048576}' "$DATA/$1.time"; }
