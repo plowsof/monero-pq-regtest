@@ -45,3 +45,21 @@ target_link_libraries(pq_wallet_seed
     ${EXTRA_LIBRARIES})
 set_property(TARGET pq_wallet_seed PROPERTY OUTPUT_NAME "pq-wallet-seed")
 install(TARGETS pq_wallet_seed DESTINATION bin)
+
+# CPU benchmark: standard RingCT spend against a PQ migration
+monero_add_executable(pq_bench
+  bench.cpp)
+target_link_libraries(pq_bench
+  PRIVATE
+    pq_migration
+    ringct
+    device
+    cncrypto
+    epee
+    ${SODIUM_LIBRARY}
+    ${Boost_PROGRAM_OPTIONS_LIBRARY}
+    ${Boost_THREAD_LIBRARY}
+    ${CMAKE_THREAD_LIBS_INIT}
+    ${EXTRA_LIBRARIES})
+set_property(TARGET pq_bench PROPERTY OUTPUT_NAME "pq-bench")
+install(TARGETS pq_bench DESTINATION bin)

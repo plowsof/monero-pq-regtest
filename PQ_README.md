@@ -58,9 +58,27 @@ about 100 blocks first, for unlocked coinbase outputs and ring decoys.
 `tests/pq_migration/e2e.sh <bin dir>` runs the whole flow, including a refused legacy spend of migrated outputs
 through `monero-wallet-rpc`. CI runs it on every build.
 
+## Benchmark
+
+`pq-bench [runs]` times, in one process with no RPC, a standard 1 in -> 2 out RingCT signature (CLSAG ring 16 +
+Bulletproof+, `genRctSimple`, then the checks monerod runs) against one PQ migration on each path (wallet side:
+derivation, amount decode, keys, commitment, prove; daemon side: `MigrationProof::verify`). Medians, one thread.
+On a laptop (Intel i5-10210U, 2026-12-13):
+
+| | create | verify | size |
+|---|---|---|---|
+| standard tx 1 in -> 2 out (CLSAG16 + BP+) | 59-64 ms | 13-14 ms | 1507 B (whole tx, from regtest) |
+| PQ migration, path 1 (spend key) | 0.55 ms | 0.29 ms | 209 B |
+| PQ migration, path 2 (spend + view key) | 0.70 ms | 0.43 ms | 242 B |
+| PQ migration, path 3 (seed) | 0.72 ms | 0.44 ms | 347 B |
+
+The PQ proof is still the witness in the clear: these PQ numbers are the cost of checking the equations, not of a
+real post-quantum zero-knowledge proof, which will be much larger and slower. CI runs the benchmark and puts
+`pq-bench.txt` in each release.
+
 ## Linux binaries
 
-GitHub Actions builds `monerod`, `monero-wallet-cli`, `monero-wallet-rpc` and `pq-wallet-seed` on Ubuntu 22.04.
+GitHub Actions builds `monerod`, `monero-wallet-cli`, `monero-wallet-rpc`, `pq-wallet-seed` and `pq-bench` on Ubuntu 22.04.
 They link the system libraries:
 
 ```bash

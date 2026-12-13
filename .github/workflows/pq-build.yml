@@ -19,6 +19,9 @@ jobs:
       attestations: write
     # Ubuntu 22.04 libraries, so the binaries run on Ubuntu 22.04 and newer with the packages below
     container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
     env:
       DEBIAN_FRONTEND: noninteractive
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -44,16 +47,18 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DUSE_DEVICE_TREZOR=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build -j"$(nproc)" --target daemon simplewallet wallet_rpc_server pq_wallet_seed
+          cmake --build build -j"$(nproc)" --target daemon simplewallet wallet_rpc_server pq_wallet_seed pq_bench
       - name: End to end test on regtest
         run: tests/pq_migration/e2e.sh build/bin
+      - name: Benchmark
+        run: build/bin/pq-bench 100 2>&1 | grep -v '^20[0-9][0-9]-' | tee pq-bench.txt
       - name: Package
         run: |
           NAME=monero-pq-regtest-linux-x64-${GITHUB_REF_NAME//\//-}
           mkdir "$NAME"
-          cp build/bin/monerod build/bin/monero-wallet-cli build/bin/monero-wallet-rpc build/bin/pq-wallet-seed "$NAME"/
+          cp build/bin/monerod build/bin/monero-wallet-cli build/bin/monero-wallet-rpc build/bin/pq-wallet-seed build/bin/pq-bench "$NAME"/
           strip "$NAME"/*
-          cp PQ_README.md LICENSE "$NAME"/
+          cp PQ_README.md LICENSE pq-bench.txt "$NAME"/
           cp src/pq_migration/LICENSE "$NAME"/LICENSE.pq_hf16
           tar czf "$NAME.tar.gz" "$NAME"
           sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
