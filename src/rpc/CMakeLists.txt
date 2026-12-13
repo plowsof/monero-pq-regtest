@@ -37,6 +37,7 @@ set(rpc_sources
   bootstrap_daemon.cpp
   bootstrap_node_selector.cpp
   core_rpc_server.cpp
+  core_rpc_server_pq.cpp
   rpc_payment.cpp
   rpc_version_str.cpp
   instanciations.cpp)
@@ -137,6 +138,7 @@ target_link_libraries(rpc
     common
     cryptonote_core
     cryptonote_protocol
+    pq_migration
     net
     version
     ${Boost_REGEX_LIBRARY}

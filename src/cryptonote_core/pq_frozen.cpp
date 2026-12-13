@@ -1,0 +1,73 @@
+#include "pq_frozen.h"
+
+#include <fstream>
+#include <mutex>
+#include <unordered_set>
+
+#include <boost/filesystem.hpp>
+
+#include "misc_log_ex.h"
+
+namespace pq_frozen
+{
+  namespace
+  {
+    std::mutex lock;
+    std::unordered_set<crypto::key_image> frozen;
+    std::string file_path;
+
+    bool save_locked()
+    {
+      if (file_path.empty())
+        return false;
+      const std::string tmp = file_path + ".tmp";
+      {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out)
+          return false;
+        for (const crypto::key_image& key_image : frozen)
+          out.write(reinterpret_cast<const char*>(&key_image), sizeof(key_image));
+        if (!out)
+          return false;
+      }
+      boost::system::error_code ec;
+      boost::filesystem::rename(tmp, file_path, ec);
+      return !ec;
+    }
+  }
+
+  bool load(const std::string& data_dir)
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    file_path = (boost::filesystem::path(data_dir) / "pq_frozen_key_images").string();
+    frozen.clear();
+    std::ifstream in(file_path, std::ios::binary);
+    if (!in)
+      return true;
+    crypto::key_image key_image;
+    while (in.read(reinterpret_cast<char*>(&key_image), sizeof(key_image)))
+      frozen.insert(key_image);
+    MGINFO("PQ migration: " << frozen.size() << " legacy key images are frozen");
+    return true;
+  }
+
+  bool contains(const crypto::key_image& key_image)
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    return frozen.count(key_image) != 0;
+  }
+
+  bool add(const std::vector<crypto::key_image>& key_images)
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    for (const crypto::key_image& key_image : key_images)
+      frozen.insert(key_image);
+    return save_locked();
+  }
+
+  std::size_t size()
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    return frozen.size();
+  }
+}

@@ -1,3 +1,7 @@
+# monerod hf16_pq regtest proof of concept
+
+Regtest only. Read [PQ_README.md](PQ_README.md) first. The rest of this file is the upstream monero README.
+
 # Monero
 
 Copyright (c) 2014-2022 The Monero Project.  

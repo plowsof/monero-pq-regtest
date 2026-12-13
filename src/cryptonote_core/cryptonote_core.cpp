@@ -36,6 +36,7 @@ using namespace epee;
 
 #include <unordered_set>
 #include "cryptonote_core.h"
+#include "pq_frozen.h"
 #include "common/util.h"
 #include "common/updates.h"
 #include "common/download.h"
@@ -471,6 +472,16 @@ namespace cryptonote
     }
     bool r = handle_command_line(vm);
     CHECK_AND_ASSERT_MES(r, false, "Failed to handle command line");
+    if (m_nettype != FAKECHAIN)
+    {
+      MFATAL("This is a post-quantum migration proof of concept. It only runs with --regtest.");
+      return false;
+    }
+    if (!pq_frozen::load(m_config_folder))
+    {
+      MFATAL("Failed to read the frozen PQ migration key images");
+      return false;
+    }
     m_disable_dns_checkpoints |= not allow_dns;
 
     std::string db_sync_mode = command_line::get_arg(vm, cryptonote::arg_db_sync_mode);

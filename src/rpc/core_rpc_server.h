@@ -39,6 +39,8 @@
 #include "net/http_server_impl_base.h"
 #include "net/http_client.h"
 #include "core_rpc_server_commands_defs.h"
+#include "pq_rpc_commands_defs.h"
+#include "pq_migration/pq_migration.h"
 #include "cryptonote_core/cryptonote_core.h"
 #include "p2p/net_node.h"
 #include "cryptonote_protocol/cryptonote_protocol_handler.h"
@@ -58,6 +60,7 @@ namespace cryptonote
 
     static const command_line::arg_descriptor<std::string, false, true, 2> arg_rpc_bind_port;
     static const command_line::arg_descriptor<std::string> arg_rpc_restricted_bind_port;
+    static const command_line::arg_descriptor<uint64_t> arg_pq_migration_delay;
     static const command_line::arg_descriptor<bool> arg_restricted_rpc;
     static const command_line::arg_descriptor<std::string> arg_rpc_ssl;
     static const command_line::arg_descriptor<std::string> arg_rpc_ssl_private_key;
@@ -153,6 +156,10 @@ namespace cryptonote
         MAP_JON_RPC_WE("submit_block",           on_submitblock,                COMMAND_RPC_SUBMITBLOCK)
         MAP_JON_RPC_WE("submitblock",            on_submitblock,                COMMAND_RPC_SUBMITBLOCK)
         MAP_JON_RPC_WE_IF("generateblocks",         on_generateblocks,             COMMAND_RPC_GENERATEBLOCKS, !m_restricted)
+        MAP_JON_RPC_WE_IF("pq_migrate",             on_pq_migrate,                 COMMAND_RPC_PQ_MIGRATE, !m_restricted)
+        MAP_JON_RPC_WE_IF("pq_migration_status",    on_pq_migration_status,        COMMAND_RPC_PQ_MIGRATION_STATUS, !m_restricted)
+        MAP_JON_RPC_WE_IF("pq_time_update",         on_pq_time_update,             COMMAND_RPC_PQ_TIME_UPDATE, !m_restricted)
+        MAP_JON_RPC_WE_IF("pq_migration_info",      on_pq_migration_info,          COMMAND_RPC_PQ_MIGRATION_INFO, !m_restricted)
         MAP_JON_RPC_WE("get_last_block_header",  on_get_last_block_header,      COMMAND_RPC_GET_LAST_BLOCK_HEADER)
         MAP_JON_RPC_WE("getlastblockheader",     on_get_last_block_header,      COMMAND_RPC_GET_LAST_BLOCK_HEADER)
         MAP_JON_RPC_WE("get_block_header_by_hash", on_get_block_header_by_hash,   COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH)
@@ -235,6 +242,10 @@ namespace cryptonote
     bool on_add_aux_pow(const COMMAND_RPC_ADD_AUX_POW::request& req, COMMAND_RPC_ADD_AUX_POW::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_submitblock(const COMMAND_RPC_SUBMITBLOCK::request& req, COMMAND_RPC_SUBMITBLOCK::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_generateblocks(const COMMAND_RPC_GENERATEBLOCKS::request& req, COMMAND_RPC_GENERATEBLOCKS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
+    bool on_pq_migrate(const COMMAND_RPC_PQ_MIGRATE::request& req, COMMAND_RPC_PQ_MIGRATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
+    bool on_pq_migration_status(const COMMAND_RPC_PQ_MIGRATION_STATUS::request& req, COMMAND_RPC_PQ_MIGRATION_STATUS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
+    bool on_pq_time_update(const COMMAND_RPC_PQ_TIME_UPDATE::request& req, COMMAND_RPC_PQ_TIME_UPDATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
+    bool on_pq_migration_info(const COMMAND_RPC_PQ_MIGRATION_INFO::request& req, COMMAND_RPC_PQ_MIGRATION_INFO::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_get_last_block_header(const COMMAND_RPC_GET_LAST_BLOCK_HEADER::request& req, COMMAND_RPC_GET_LAST_BLOCK_HEADER::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_get_block_header_by_hash(const COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH::request& req, COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_get_block_header_by_height(const COMMAND_RPC_GET_BLOCK_HEADER_BY_HEIGHT::request& req, COMMAND_RPC_GET_BLOCK_HEADER_BY_HEIGHT::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
@@ -301,6 +312,7 @@ private:
     epee::critical_section m_host_fails_score_lock;
     std::map<std::string, uint64_t> m_host_fails_score;
     std::unique_ptr<rpc_payment> m_rpc_payment;
+    std::unique_ptr<pq_migration::manager> m_pq;
     bool disable_rpc_ban;
     bool m_rpc_payment_allow_free_loopback;
   };

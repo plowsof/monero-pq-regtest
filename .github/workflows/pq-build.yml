@@ -1,0 +1,74 @@
+name: PQ regtest build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    # Ubuntu 22.04 libraries, so the binaries run on Ubuntu 22.04 and newer with the packages below
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git curl jq build-essential cmake pkg-config ccache \
+            libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev \
+            libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev \
+            libboost-thread-dev libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev \
+            libreadline6-dev libexpat1-dev libpgm-dev libhidapi-dev libusb-1.0-0-dev libudev-dev libsecp256k1-dev
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-jammy-${{ github.sha }}
+          restore-keys: ccache-jammy-
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DUSE_DEVICE_TREZOR=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build -j"$(nproc)" --target daemon simplewallet wallet_rpc_server pq_wallet_seed
+      - name: End to end test on regtest
+        run: tests/pq_migration/e2e.sh build/bin
+      - name: Package
+        run: |
+          NAME=monero-pq-regtest-linux-x64-${GITHUB_REF_NAME//\//-}
+          mkdir "$NAME"
+          cp build/bin/monerod build/bin/monero-wallet-cli build/bin/monero-wallet-rpc build/bin/pq-wallet-seed "$NAME"/
+          strip "$NAME"/*
+          cp PQ_README.md LICENSE "$NAME"/
+          cp src/pq_migration/LICENSE "$NAME"/LICENSE.pq_hf16
+          tar czf "$NAME.tar.gz" "$NAME"
+          sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: |
+            ${{ env.NAME }}.tar.gz
+            ${{ env.NAME }}.tar.gz.sha256
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          files: |
+            ${{ env.NAME }}.tar.gz
+            ${{ env.NAME }}.tar.gz.sha256
+          body: |
+            Regtest-only proof of concept of the hf16_pq migration. monerod refuses to start without `--regtest`.
+            The migration "proof" is the witness in the clear: never give it real keys or seeds. See PQ_README.md.
+            Built on Ubuntu 22.04: needs the Ubuntu packages listed in PQ_README.md.

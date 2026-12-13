@@ -154,6 +154,7 @@ namespace cryptonote
   {
     command_line::add_arg(desc, arg_rpc_bind_port);
     command_line::add_arg(desc, arg_rpc_restricted_bind_port);
+    command_line::add_arg(desc, arg_pq_migration_delay);
     command_line::add_arg(desc, arg_restricted_rpc);
     command_line::add_arg(desc, arg_bootstrap_daemon_address);
     command_line::add_arg(desc, arg_bootstrap_daemon_login);
@@ -295,6 +296,8 @@ namespace cryptonote
     }
     disable_rpc_ban = rpc_config->disable_rpc_ban;
     const std::string data_dir{command_line::get_arg(vm, cryptonote::arg_data_dir)};
+    if (!restricted)
+      m_pq.reset(new pq_migration::manager(m_core, data_dir, command_line::get_arg(vm, arg_pq_migration_delay)));
     std::string address = command_line::get_arg(vm, arg_rpc_payment_address);
     if (!address.empty() && allow_rpc_payment)
     {
@@ -3751,6 +3754,12 @@ namespace cryptonote
           return std::to_string(config::stagenet::RPC_DEFAULT_PORT);
         return val;
       }
+    };
+
+  const command_line::arg_descriptor<uint64_t> core_rpc_server::arg_pq_migration_delay = {
+      "pq-migration-delay"
+    , "Seconds a PQ migration without the seed waits for its new output (regtest proof of concept)"
+    , 2 * 365 * 24 * 60 * 60
     };
 
   const command_line::arg_descriptor<std::string> core_rpc_server::arg_rpc_restricted_bind_port = {
