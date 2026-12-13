@@ -19,7 +19,11 @@ PID=
 WPID=
 trap '[ -n "$WPID" ] && kill "$WPID" 2>/dev/null; [ -n "$PID" ] && kill "$PID" 2>/dev/null; wait 2>/dev/null; rm -rf "$DATA"' EXIT
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2
+  for f in "$DATA/stdout.log" "$DATA/monerod.log"; do [ -f "$f" ] && { echo "--- tail of $f" >&2; tail -25 "$f" >&2; }; done
+  exit 1
+}
 ok() { echo "ok: $*"; }
 d() {
   curl -sf "$D/json_rpc" -H 'Content-Type: application/json' \

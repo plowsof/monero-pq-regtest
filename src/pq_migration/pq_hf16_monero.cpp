@@ -574,7 +574,7 @@ bool equation_8g_1_spend_key(
   }
   const std::uint8_t* k_par = seed_derived_bytes.bytes.data();
   const std::uint8_t* c_par = seed_derived_bytes.bytes.data() + 32;
-  secp256k1_context* context = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+  secp256k1_context* context = secp256k1_context_create(SECP256K1_CONTEXT_SIGN); // older libsecp256k1 (Ubuntu 22.04) aborts on pubkey_create without SIGN
   secp256k1_pubkey parent_public = {};
   if (!secp256k1_ec_pubkey_create(context, &parent_public, k_par))
   {
