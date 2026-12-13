@@ -1,3 +1,6 @@
 target/
 program/target/
 *.proof
+
+# the Rust tools of the PQ migration
+!pq-zk/**/src/bin/
