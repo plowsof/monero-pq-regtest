@@ -637,6 +637,7 @@ bool equation_10_address_secret(
 std::uint64_t MigrationConfig::delay = 2 * 365 * 24 * 60 * 60;
 
 bool (*MigrationProof::zk_verify_hook)(const Statement&, const std::vector<std::uint8_t>&) = nullptr;
+bool (*PQTransferProof::verify_hook)(const PQState&, const PQTransferTransaction&) = nullptr;
 
 // 11. New output. The post-quantum primitives are not chosen yet, so this proof of concept uses a hash commitment:
 // pq_amount_commitment = Keccak256("pq_amount_commitment" || a, 8 bytes little endian || pq_amount_randomness),

@@ -50,9 +50,17 @@ namespace cryptonote
       error_resp.message = "proof must be the hex of a pq-prove proof file";
       return false;
     }
+    std::string note;
+    if (!epee::string_tools::parse_hexstr_to_binbuff(req.note, note))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = "note must be hex";
+      return false;
+    }
     pq_migration::migrate_item item = {};
     std::string error;
-    if (!m_pq->submit(std::vector<std::uint8_t>(bin.begin(), bin.end()), item, error))
+    if (!m_pq->submit(std::vector<std::uint8_t>(bin.begin(), bin.end()), std::vector<std::uint8_t>(note.begin(), note.end()),
+                      item, error))
     {
       error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
       error_resp.message = error;
@@ -88,6 +96,8 @@ namespace cryptonote
       return false;
     }
     request.seed = req.seed;
+    request.seed_derived = req.seed_derived;
+    request.scheme = req.scheme;
     request.spend_secret_key = req.spend_secret_key;
     request.view_secret_key = req.view_secret_key;
     request.key_images = req.key_images;
@@ -125,6 +135,7 @@ namespace cryptonote
       e.pq_amount_randomness = i.pq_amount_randomness;
       e.witness_json = i.witness_json;
       e.legacy_root = i.legacy_root;
+      e.verify_ms = i.verify_ms;
       res.migrations.push_back(e);
     }
     res.status = CORE_RPC_STATUS_OK;
@@ -195,6 +206,106 @@ namespace cryptonote
     res.delay = info.delay;
     res.legacy_root = info.legacy_root;
     res.zk_migrations = info.zk_migrations;
+    res.pq_merges = info.pq_merges;
+    res.pq_used_key_images = info.pq_used_key_images;
+    res.pq_transfers = info.pq_transfers;
+    res.pq_root = info.pq_root;
+    res.status = CORE_RPC_STATUS_OK;
+    return true;
+  }
+
+  bool core_rpc_server::on_pq_submit_transfer(const COMMAND_RPC_PQ_SUBMIT_TRANSFER::request& req, COMMAND_RPC_PQ_SUBMIT_TRANSFER::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    if (!pq_usable(m_core, m_pq, error_resp))
+      return false;
+    std::string bin;
+    if (req.proof.empty() || !epee::string_tools::parse_hexstr_to_binbuff(req.proof, bin))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = "proof must be the hex of a pq-wallet transfer proof";
+      return false;
+    }
+    std::vector<std::vector<std::uint8_t>> notes;
+    for (const std::string& hex : req.notes)
+    {
+      std::string n;
+      if (!epee::string_tools::parse_hexstr_to_binbuff(hex, n))
+      {
+        error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+        error_resp.message = "notes must be hex";
+        return false;
+      }
+      notes.emplace_back(n.begin(), n.end());
+    }
+    pq_migration::transfer_result result = {};
+    std::string error;
+    if (!m_pq->submit_transfer(std::vector<std::uint8_t>(bin.begin(), bin.end()), notes, result, error))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = error;
+      return false;
+    }
+    res.accepted = result.accepted;
+    res.reason = result.reason;
+    res.key_images = result.key_images;
+    res.output_indices = result.output_indices;
+    res.fee = result.fee;
+    res.pq_root = result.pq_root;
+    res.verify_ms = result.verify_ms;
+    res.status = CORE_RPC_STATUS_OK;
+    return true;
+  }
+
+  bool core_rpc_server::on_pq_get_outputs(const COMMAND_RPC_PQ_GET_OUTPUTS::request& req, COMMAND_RPC_PQ_GET_OUTPUTS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    if (!pq_usable(m_core, m_pq, error_resp))
+      return false;
+    std::vector<pq_migration::pq_output_entry> outputs;
+    std::string error;
+    if (!m_pq->get_outputs(req.start, req.count, outputs, res.total, error))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_INTERNAL_ERROR;
+      error_resp.message = error;
+      return false;
+    }
+    for (const pq_migration::pq_output_entry& o : outputs)
+      res.outputs.push_back({o.index, o.owner_commitment, o.amount_commitment, o.note, o.origin});
+    res.status = CORE_RPC_STATUS_OK;
+    return true;
+  }
+
+  bool core_rpc_server::on_pq_key_images_spent(const COMMAND_RPC_PQ_KEY_IMAGES_SPENT::request& req, COMMAND_RPC_PQ_KEY_IMAGES_SPENT::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    if (!pq_usable(m_core, m_pq, error_resp))
+      return false;
+    std::string error;
+    if (!m_pq->key_images_spent(req.key_images, res.spent, error))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = error;
+      return false;
+    }
+    res.status = CORE_RPC_STATUS_OK;
+    return true;
+  }
+
+  bool core_rpc_server::on_pq_rollback(const COMMAND_RPC_PQ_ROLLBACK::request& req, COMMAND_RPC_PQ_ROLLBACK::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    if (!pq_usable(m_core, m_pq, error_resp))
+      return false;
+    if (req.state != "migration" && req.state != "pq")
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = "state must be migration or pq";
+      return false;
+    }
+    std::string error;
+    if (!m_pq->rollback(req.state == "pq", req.merge, error))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = error;
+      return false;
+    }
     res.status = CORE_RPC_STATUS_OK;
     return true;
   }

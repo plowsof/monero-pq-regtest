@@ -280,6 +280,7 @@ struct options {
   const command_line::arg_descriptor<std::string> tx_notify = { "tx-notify" , "Run a program for each new incoming transaction, '%s' will be replaced by the transaction hash" , "" };
   const command_line::arg_descriptor<bool> no_dns = {"no-dns", tools::wallet2::tr("Do not use DNS"), false};
   const command_line::arg_descriptor<bool> offline = {"offline", tools::wallet2::tr("Do not connect to a daemon, nor use DNS"), false};
+  const command_line::arg_descriptor<bool> legacy_seed = {"legacy-seed", tools::wallet2::tr("Make and restore seeds as released wallets do (no hash before the spend key; not quantum-safe)"), false};
   const command_line::arg_descriptor<std::string> extra_entropy = {"extra-entropy", tools::wallet2::tr("File containing extra entropy to initialize the PRNG (any data, aim for 256 bits of entropy to be useful, which typically means more than 256 bits of data)")};
   const command_line::arg_descriptor<bool> allow_mismatched_daemon_version = {"allow-mismatched-daemon-version", tools::wallet2::tr("Allow communicating with a daemon that uses a different version"), false};
 };
@@ -483,6 +484,8 @@ std::unique_ptr<tools::wallet2> make_basic(const boost::program_options::variabl
 
   if (command_line::get_arg(vm, opts.offline))
     wallet->set_offline();
+
+  wallet->set_legacy_seed(command_line::get_arg(vm, opts.legacy_seed));
 
   const std::string extra_entropy = command_line::get_arg(vm, opts.extra_entropy);
   if (!extra_entropy.empty())
@@ -1346,6 +1349,7 @@ void wallet2::init_options(boost::program_options::options_description& desc_par
   command_line::add_arg(desc_params, opts.tx_notify);
   command_line::add_arg(desc_params, opts.no_dns);
   command_line::add_arg(desc_params, opts.offline);
+  command_line::add_arg(desc_params, opts.legacy_seed);
   command_line::add_arg(desc_params, opts.extra_entropy);
   command_line::add_arg(desc_params, opts.allow_mismatched_daemon_version);
 }
@@ -1464,7 +1468,7 @@ bool wallet2::get_seed(epee::wipeable_string& electrum_words, const epee::wipeab
     return false;
   }
 
-  crypto::secret_key key = get_account().get_keys().m_spend_secret_key;
+  crypto::secret_key key = m_pq_hashed_seed ? m_pq_seed_derived : get_account().get_keys().m_spend_secret_key;
   if (!passphrase.empty())
     key = cryptonote::encrypt_key(key, passphrase);
   if (!crypto::ElectrumWords::bytes_to_words(key, electrum_words, seed_language))
@@ -4540,6 +4544,8 @@ bool wallet2::deinit()
 //----------------------------------------------------------------------------------------------------
 bool wallet2::clear()
 {
+  m_pq_hashed_seed = false;
+  memwipe(&m_pq_seed_derived, sizeof(m_pq_seed_derived));
   m_blockchain.clear();
   m_transfers.clear();
   m_key_images.clear();
@@ -4793,6 +4799,14 @@ boost::optional<wallet2::keys_file_data> wallet2::get_keys_file_data(const crypt
 
   value2.SetInt(m_key_reuse_mitigation2 ? 1 : 0);
   json.AddMember("key_reuse_mitigation2", value2, json.GetAllocator());
+
+  if (m_pq_hashed_seed && !watch_only)
+  {
+    const std::string seed_hex = epee::string_tools::buff_to_hex_nodelimer(
+      std::string(reinterpret_cast<const char*>(&m_pq_seed_derived), sizeof(m_pq_seed_derived)));
+    value.SetString(seed_hex.c_str(), seed_hex.length(), json.GetAllocator());
+    json.AddMember("pq_seed_derived", value, json.GetAllocator());
+  }
 
   value2.SetUint(m_segregation_height);
   json.AddMember("segregation_height", value2, json.GetAllocator());
@@ -5260,6 +5274,18 @@ bool wallet2::load_keys_buf(const std::string& keys_buf, const epee::wipeable_st
     m_segregate_pre_fork_outputs = field_segregate_pre_fork_outputs;
     GET_FIELD_FROM_JSON_RETURN_ON_ERROR(json, key_reuse_mitigation2, int, Int, false, true);
     m_key_reuse_mitigation2 = field_key_reuse_mitigation2;
+    GET_FIELD_FROM_JSON_RETURN_ON_ERROR(json, pq_seed_derived, std::string, String, false, std::string());
+    m_pq_hashed_seed = false;
+    if (field_pq_seed_derived_found)
+    {
+      std::string seed_bin;
+      if (epee::string_tools::parse_hexstr_to_binbuff(field_pq_seed_derived, seed_bin) && seed_bin.size() == sizeof(m_pq_seed_derived))
+      {
+        memcpy(&m_pq_seed_derived, seed_bin.data(), seed_bin.size());
+        m_pq_hashed_seed = true;
+      }
+      memwipe(&seed_bin[0], seed_bin.size());
+    }
     GET_FIELD_FROM_JSON_RETURN_ON_ERROR(json, segregation_height, int, Uint, false, 0);
     m_segregation_height = field_segregation_height;
     GET_FIELD_FROM_JSON_RETURN_ON_ERROR(json, ignore_fractional_outputs, int, Int, false, true);
@@ -5774,7 +5800,25 @@ crypto::secret_key wallet2::generate(const std::string& wallet_, const epee::wip
     THROW_WALLET_EXCEPTION_IF(boost::filesystem::exists(m_keys_file,   ignored_ec), error::file_exists, m_keys_file);
   }
 
-  crypto::secret_key retval = m_account.generate(recovery_param, recover, two_random);
+  crypto::secret_key retval;
+  if (!m_legacy_seed && !two_random)
+  {
+    // wallet2_electrum_hashed: the seed words encode seed_derived_bytes; sk_spend = reduce(Keccak256(seed_derived))
+    crypto::secret_key seed_derived = recovery_param;
+    if (!recover)
+      crypto::generate_random_bytes_thread_safe(sizeof(seed_derived), reinterpret_cast<uint8_t*>(&seed_derived));
+    crypto::secret_key spend;
+    crypto::cn_fast_hash(&seed_derived, sizeof(seed_derived), reinterpret_cast<crypto::hash&>(spend));
+    sc_reduce32(reinterpret_cast<unsigned char*>(&spend));
+    m_account.generate(spend, true, false);
+    if (!recover)
+      m_account.set_createtime(time(NULL));
+    m_pq_hashed_seed = true;
+    m_pq_seed_derived = seed_derived;
+    retval = seed_derived;
+  }
+  else
+    retval = m_account.generate(recovery_param, recover, two_random);
 
   init_type(hw::device::device_type::SOFTWARE);
   setup_keys(password);

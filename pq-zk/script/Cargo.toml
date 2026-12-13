@@ -16,11 +16,17 @@ path = "src/bin/verify.rs"
 name = "pq-exec"
 path = "src/bin/exec.rs"
 
+[[bin]]
+name = "pq-wallet"
+path = "src/bin/wallet.rs"
+
 [dependencies]
 sp1-sdk = { version = "6.10.0", features = ["blocking"] }
 pq-relation = { path = "../relation", features = ["json"] }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
 hex = "0.4"
+ml-kem = { version = "=0.3.8", features = ["hazmat"] }
 
 [build-dependencies]
 sp1-build = "6.10.0"

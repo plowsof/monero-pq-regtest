@@ -128,7 +128,8 @@ ok "state replayed after a restart"
 # 7. a legacy spend of a migrated output is refused; a normal spend still works
 if [ -x "$BIN/monero-wallet-rpc" ]; then
   F=$("$BIN/pq-wallet-seed" wallet2_electrum)
-  F_SEED=$(sed -n 's/^seed: //p' <<<"$F")
+  F_SPEND=$(sed -n 's/^sk_spend: //p' <<<"$F")
+  F_VIEW=$(sed -n 's/^sk_view: //p' <<<"$F")
   F_ADDR=$(sed -n 's/^address: //p' <<<"$F")
   rpc generateblocks "{\"amount_of_blocks\":2,\"wallet_address\":\"$F_ADDR\"}" >/dev/null
   # unlock the coinbase outputs and give the rings enough decoys
@@ -147,18 +148,36 @@ if [ -x "$BIN/monero-wallet-rpc" ]; then
       -d '{"jsonrpc":"2.0","id":0,"method":"get_version"}' >/dev/null 2>&1 && break
     sleep 1
   done
+  # legacy (wallet2_electrum) wallets, restored from their keys: name, address, spend key, view key
   send_from() {
-    wrpc restore_deterministic_wallet "{\"filename\":\"$1\",\"password\":\"\",\"seed\":\"$2\",\"restore_height\":0}" >/dev/null
+    wrpc generate_from_keys "{\"filename\":\"$1\",\"address\":\"$2\",\"spendkey\":\"$3\",\"viewkey\":\"$4\",\"password\":\"\",\"restore_height\":0}" >/dev/null
     wrpc refresh '{}' >/dev/null
     wrpc transfer "{\"destinations\":[{\"amount\":1000000000000,\"address\":\"$A_ADDR\"}],\"priority\":0}"
     wrpc close_wallet '{}' >/dev/null
   }
-  R=$(send_from b "$B_SEED")
+  R=$(send_from b "$B_ADDR" "$B_SPEND" "$B_VIEW")
   jq -e '.error.message | test("rejected by daemon")' <<<"$R" >/dev/null || { echo "$R"; fail "a migrated output was spent"; }
   ok "legacy spend of migrated outputs rejected by the daemon"
-  R=$(send_from f "$F_SEED")
+  R=$(send_from f "$F_ADDR" "$F_SPEND" "$F_VIEW")
   jq -e '.result.tx_hash' <<<"$R" >/dev/null || { echo "$R"; fail "a normal spend failed"; }
   ok "normal legacy spend accepted"
+
+  # the patched default wallet: a new wallet's seed is wallet2_electrum_hashed, kept across a reopen, restores to the
+  # same address, and migrates on the seed path
+  wrpc create_wallet '{"filename":"h","password":"","language":"English"}' >/dev/null
+  H_ADDR=$(wrpc get_address '{"account_index":0}' | jq -r '.result.address')
+  wrpc close_wallet '{}' >/dev/null
+  wrpc open_wallet '{"filename":"h","password":""}' >/dev/null
+  H_SEED=$(wrpc query_key '{"key_type":"mnemonic"}' | jq -r '.result.key')
+  wrpc close_wallet '{}' >/dev/null
+  wrpc restore_deterministic_wallet "{\"filename\":\"h2\",\"password\":\"\",\"seed\":\"$H_SEED\",\"restore_height\":0}" >/dev/null
+  [ "$(wrpc get_address '{"account_index":0}' | jq -r '.result.address')" = "$H_ADDR" ] || fail "the default wallet's seed does not restore its address"
+  wrpc close_wallet '{}' >/dev/null
+  [ "$(wc -w <<<"$H_SEED")" = 25 ] || fail "the default wallet's seed is not 25 words"
+  rpc generateblocks "{\"amount_of_blocks\":1,\"wallet_address\":\"$H_ADDR\"}" >/dev/null
+  R=$(rpc pq_migrate "{\"path\":\"seed\",\"seed\":\"$H_SEED\"}")
+  [ "$(jq '[.migrations[] | select(.accepted)] | length' <<<"$R")" = 1 ] || { echo "$R"; fail "the default wallet's seed did not migrate"; }
+  ok "default wallet: new seeds are hashed (wallet2_electrum_hashed) and migrate on the seed path"
   kill "$WPID"; wait "$WPID" || true; WPID=
 else
   echo "skip: no monero-wallet-rpc, spend test not run"

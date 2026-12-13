@@ -35,7 +35,9 @@ namespace
 {
   // the log file: every merge that was applied, in order, so the state comes back after a restart
 
-  const char log_magic[8] = {'P', 'Q', 'M', 'I', 'G', 'L', 'O', '2'};
+  const char log_magic[8] = {'P', 'Q', 'M', 'I', 'G', 'L', 'O', '3'};
+  // log records: a migration merge, a PQ merge (transfers), a rollback
+  const std::uint8_t record_migration = 0, record_pq = 1, record_rollback = 2;
 
   void put_u64(std::string& out, std::uint64_t v)
   {
@@ -169,6 +171,55 @@ namespace
     r.array(w.address_secret_key.bytes);
     w.key_derivation_valid = r.u8() != 0;
     r.bytes(m.proof.zk_proof);
+  }
+
+  void put_pq_transaction(std::string& out, const PQTransaction& t)
+  {
+    put_u8(out, static_cast<std::uint8_t>(t.type));
+    const PQTransferTransaction& x = t.transfer;
+    put_u64(out, x.key_images.size());
+    for (const PQKeyImage& k : x.key_images)
+      put_bytes(out, k.bytes);
+    put_u64(out, x.outputs.size());
+    for (const PQOwnedOutput& o : x.outputs)
+    {
+      put_bytes(out, o.owner_commitment.bytes);
+      put_bytes(out, o.amount_commitment.bytes);
+      put_bytes(out, o.note.bytes);
+    }
+    put_u64(out, x.fee);
+    put_bytes(out, x.proof);
+  }
+
+  void get_pq_transaction(reader& r, PQTransaction& t)
+  {
+    t = {};
+    t.type = static_cast<PQTransactionType>(r.u8());
+    PQTransferTransaction& x = t.transfer;
+    const std::uint64_t n_in = r.u64();
+    if (r.failed || n_in > 1024)
+    {
+      r.failed = true;
+      return;
+    }
+    x.key_images.resize(n_in);
+    for (PQKeyImage& k : x.key_images)
+      r.bytes(k.bytes);
+    const std::uint64_t n_out = r.u64();
+    if (r.failed || n_out > 1024)
+    {
+      r.failed = true;
+      return;
+    }
+    x.outputs.resize(n_out);
+    for (PQOwnedOutput& o : x.outputs)
+    {
+      r.bytes(o.owner_commitment.bytes);
+      r.bytes(o.amount_commitment.bytes);
+      r.bytes(o.note.bytes);
+    }
+    x.fee = r.u64();
+    r.bytes(x.proof);
   }
 
   template <std::size_t N>
@@ -578,6 +629,70 @@ namespace
   }
 }
 
+namespace
+{
+  // a leaf of the PQ output tree: Keccak256("pq_out" || owner commitment || amount commitment)
+  node32 pq_leaf(const PQOwnedOutput& o)
+  {
+    std::string b = "pq_out";
+    b.append(o.owner_commitment.bytes.begin(), o.owner_commitment.bytes.end());
+    b.append(o.amount_commitment.bytes.begin(), o.amount_commitment.bytes.end());
+    return keccak_of(b);
+  }
+
+  // what a transfer proof commits to for its notes: Keccak256("pq_notes" || for each output: len LE8 || note)
+  node32 notes_hash(const std::vector<PQOwnedOutput>& outputs)
+  {
+    std::string b = "pq_notes";
+    for (const PQOwnedOutput& o : outputs)
+    {
+      put_u64(b, o.note.bytes.size());
+      b.append(o.note.bytes.begin(), o.note.bytes.end());
+    }
+    return keccak_of(b);
+  }
+
+  bool scheme_from_name(const std::string& name, KeyDerivationScheme& scheme)
+  {
+    static const std::pair<const char*, KeyDerivationScheme> names[] = {
+      {"wallet2_electrum", KeyDerivationScheme::wallet2_electrum},
+      {"ledger", KeyDerivationScheme::ledger},
+      {"mymonero", KeyDerivationScheme::mymonero},
+      {"trezor", KeyDerivationScheme::trezor},
+      {"polyseed", KeyDerivationScheme::polyseed},
+      {"wallet2_electrum_hashed", KeyDerivationScheme::wallet2_electrum_hashed},
+      {"cake", KeyDerivationScheme::cake},
+    };
+    for (const auto& n : names)
+      if (name == n.first)
+      {
+        scheme = n.second;
+        return true;
+      }
+    return false;
+  }
+
+  std::uint64_t count_zk_migrations(const MigrationState& state)
+  {
+    std::uint64_t n = 0;
+    for (const std::vector<MigrationTransaction>& merge : state.applied_migration_transactions)
+      for (const MigrationTransaction& t : merge)
+        if (t.type == MigrationTransactionType::legacy_output && !t.legacy_output.proof.zk_proof.empty())
+          ++n;
+    return n;
+  }
+
+  std::uint64_t count_transfers(const PQState& state)
+  {
+    std::uint64_t n = 0;
+    for (const std::vector<PQTransaction>& merge : state.applied_transactions)
+      for (const PQTransaction& t : merge)
+        if (t.type == PQTransactionType::transfer)
+          ++n;
+    return n;
+  }
+}
+
 manager* g_manager = nullptr;
 
 manager::manager(cryptonote::core& core, const std::string& data_dir, std::uint64_t delay, const std::string& verifier,
@@ -591,6 +706,8 @@ manager::manager(cryptonote::core& core, const std::string& data_dir, std::uint6
   , m_verifier(verifier)
   , m_require_zk(require_zk)
   , m_zk_migrations(0)
+  , m_pq_transfers(0)
+  , m_last_verify_ms(0)
   , m_migration_state()
   , m_pq_state()
 {
@@ -598,6 +715,8 @@ manager::manager(cryptonote::core& core, const std::string& data_dir, std::uint6
   MigrationConfig::delay = delay;
   g_manager = this;
   MigrationProof::zk_verify_hook = &manager::zk_hook;
+  PQTransferProof::verify_hook = &manager::transfer_hook;
+  refresh_pq_tree(m_pq_state.outputs);
 }
 
 manager::~manager()
@@ -606,6 +725,7 @@ manager::~manager()
   {
     g_manager = nullptr;
     MigrationProof::zk_verify_hook = nullptr;
+    PQTransferProof::verify_hook = nullptr;
   }
 }
 
@@ -680,8 +800,8 @@ std::vector<node32> manager::merkle_path(std::uint64_t index) const
   return path;
 }
 
-bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root, MigrationProof::Statement& statement,
-                           std::uint64_t& ms, std::string& error)
+bool manager::run_verifier_line(const std::vector<std::uint8_t>& proof, std::string& line, std::uint64_t& ms,
+                                std::string& error)
 {
   if (m_verifier.find('\'') != std::string::npos || m_data_dir.find('\'') != std::string::npos)
   {
@@ -715,15 +835,29 @@ bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root,
   boost::system::error_code ec;
   boost::filesystem::remove(file, ec);
 
-  // the result is the last line starting with OK or FAIL
-  std::string line;
+  // the result is the last line starting with OK, OKT or FAIL
+  line.clear();
   std::istringstream lines(output);
   for (std::string l; std::getline(lines, l);)
-    if (l.compare(0, 3, "OK ") == 0 || l.compare(0, 5, "FAIL ") == 0)
+    if (l.compare(0, 3, "OK ") == 0 || l.compare(0, 4, "OKT ") == 0 || l.compare(0, 5, "FAIL ") == 0)
       line = l;
-  if (status != 0 || line.compare(0, 3, "OK ") != 0)
+  if (status != 0 || line.compare(0, 2, "OK") != 0)
   {
     error = "the proof does not verify: " + (line.empty() ? output.substr(0, 300) : line);
+    return false;
+  }
+  return true;
+}
+
+bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root, MigrationProof::Statement& statement,
+                           std::uint64_t& ms, std::string& error)
+{
+  std::string line;
+  if (!run_verifier_line(proof, line, ms, error))
+    return false;
+  if (line.compare(0, 3, "OK ") != 0)
+  {
+    error = "this is not a migration proof";
     return false;
   }
   std::istringstream fields(line.substr(3));
@@ -779,7 +913,313 @@ bool manager::zk_hook(const MigrationProof::Statement& statement, const std::vec
       && proved.pq_output.amount_commitment.bytes == statement.pq_output.amount_commitment.bytes;
 }
 
-bool manager::submit(const std::vector<std::uint8_t>& proof, migrate_item& item, std::string& error)
+// pq-verify on a transfer proof prints "OKT <pq_root> <fee> <notes_hash> <n_in> <key_image>... <n_out>
+// (<owner_commitment> <amount_commitment>)... <ms>"
+bool manager::run_transfer_verifier(const std::vector<std::uint8_t>& proof, proved_transfer& proved, std::uint64_t& ms,
+                                    std::string& error)
+{
+  std::string line;
+  if (!run_verifier_line(proof, line, ms, error))
+    return false;
+  if (line.compare(0, 4, "OKT ") != 0)
+  {
+    error = "this is not a transfer proof";
+    return false;
+  }
+  std::istringstream fields(line.substr(4));
+  std::string root_hex, notes_hex, hex;
+  std::uint64_t n_in = 0, n_out = 0;
+  proved = {};
+  bool ok = static_cast<bool>(fields >> root_hex >> proved.fee >> notes_hex >> n_in) && n_in <= 1024
+         && parse_key32(root_hex, proved.pq_root) && parse_key32(notes_hex, proved.notes_hash);
+  for (std::uint64_t i = 0; ok && i < n_in; ++i)
+  {
+    node32 k;
+    ok = static_cast<bool>(fields >> hex) && parse_key32(hex, k);
+    proved.key_images.push_back(k);
+  }
+  ok = ok && static_cast<bool>(fields >> n_out) && n_out <= 1024;
+  for (std::uint64_t i = 0; ok && i < n_out; ++i)
+  {
+    node32 owner, amount;
+    std::string owner_hex;
+    ok = static_cast<bool>(fields >> owner_hex >> hex) && parse_key32(owner_hex, owner) && parse_key32(hex, amount);
+    proved.outputs.emplace_back(owner, amount);
+  }
+  if (!ok)
+  {
+    error = "cannot read the verifier output: " + line.substr(0, 300);
+    return false;
+  }
+  return true;
+}
+
+void manager::refresh_pq_tree(const std::vector<PQOwnedOutput>& outputs)
+{
+  bool rebuild = m_pq_leaves.size() > outputs.size() || m_pq_roots.empty();
+  if (!rebuild && !m_pq_leaves.empty())
+    rebuild = m_pq_leaves.back() != pq_leaf(outputs[m_pq_leaves.size() - 1]);
+  if (rebuild)
+  {
+    m_pq_leaves.clear();
+    m_pq_roots.clear();
+    m_pq_roots.emplace(frontier().root(), 0);
+  }
+  if (m_pq_leaves.size() == outputs.size())
+    return;
+  frontier tree;
+  for (const node32& leaf : m_pq_leaves)
+    tree.append(leaf);
+  while (m_pq_leaves.size() < outputs.size())
+  {
+    m_pq_leaves.push_back(pq_leaf(outputs[m_pq_leaves.size()]));
+    tree.append(m_pq_leaves.back());
+    m_pq_roots.emplace(tree.root(), m_pq_leaves.size());
+  }
+}
+
+// PQTransferProof::verify: pq-verify accepted the proof, against a root of state's PQ output tree, for exactly this
+// transfer's key images, outputs, fee and notes
+bool manager::transfer_hook(const PQState& state, const PQTransferTransaction& transfer)
+{
+  manager* self = g_manager;
+  if (!self || transfer.proof.empty())
+    return false;
+  const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(transfer.proof.data()), transfer.proof.size()));
+  proved_transfer proved;
+  auto it = self->m_verified_transfers.find(id);
+  if (it != self->m_verified_transfers.end())
+    proved = it->second;
+  else
+  {
+    std::uint64_t ms = 0;
+    std::string error;
+    if (!self->run_transfer_verifier(transfer.proof, proved, ms, error))
+    {
+      MWARNING("PQ transfer: " << error);
+      return false;
+    }
+    self->m_last_verify_ms = ms;
+    self->m_verified_transfers[id] = proved;
+  }
+  self->refresh_pq_tree(state.outputs);
+  const auto root = self->m_pq_roots.find(proved.pq_root);
+  if (root == self->m_pq_roots.end() || root->second > state.outputs.size())
+    return false;
+  if (proved.fee != transfer.fee || proved.key_images.size() != transfer.key_images.size()
+      || proved.outputs.size() != transfer.outputs.size())
+    return false;
+  for (std::size_t i = 0; i < proved.key_images.size(); ++i)
+    if (transfer.key_images[i].bytes != std::vector<std::uint8_t>(proved.key_images[i].begin(), proved.key_images[i].end()))
+      return false;
+  for (std::size_t i = 0; i < proved.outputs.size(); ++i)
+  {
+    const PQOwnedOutput& o = transfer.outputs[i];
+    if (o.owner_commitment.bytes != std::vector<std::uint8_t>(proved.outputs[i].first.begin(), proved.outputs[i].first.end())
+        || o.amount_commitment.bytes != std::vector<std::uint8_t>(proved.outputs[i].second.begin(), proved.outputs[i].second.end()))
+      return false;
+  }
+  return notes_hash(transfer.outputs) == proved.notes_hash;
+}
+
+bool manager::submit_transfer(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
+                              transfer_result& result, std::string& error)
+{
+  std::lock_guard<std::mutex> guard(m_lock);
+  if (!prepare(error))
+    return false;
+  if (proof.empty())
+  {
+    error = "empty proof";
+    return false;
+  }
+  proved_transfer proved;
+  std::uint64_t ms = 0;
+  if (!run_transfer_verifier(proof, proved, ms, error))
+    return false;
+  result = {};
+  result.verify_ms = ms;
+  result.fee = proved.fee;
+  result.pq_root = to_hex(proved.pq_root);
+  for (const node32& k : proved.key_images)
+    result.key_images.push_back(to_hex(k));
+  if (notes.size() != proved.outputs.size())
+  {
+    result.reason = "give one note per output";
+    return true;
+  }
+  refresh_pq_tree(m_pq_state.outputs);
+  if (m_pq_roots.count(proved.pq_root) == 0)
+  {
+    result.reason = "the proof is against a PQ root this node does not know";
+    return true;
+  }
+  for (const node32& k : proved.key_images)
+    for (const PQKeyImage& used : m_pq_state.used_key_images)
+      if (used.bytes == std::vector<std::uint8_t>(k.begin(), k.end()))
+      {
+        result.reason = "a key image is used already: " + to_hex(k);
+        return true;
+      }
+
+  PQTransaction t = {};
+  t.type = PQTransactionType::transfer;
+  for (const node32& k : proved.key_images)
+    t.transfer.key_images.push_back({std::vector<std::uint8_t>(k.begin(), k.end())});
+  for (std::size_t i = 0; i < proved.outputs.size(); ++i)
+  {
+    PQOwnedOutput o;
+    o.owner_commitment.bytes.assign(proved.outputs[i].first.begin(), proved.outputs[i].first.end());
+    o.amount_commitment.bytes.assign(proved.outputs[i].second.begin(), proved.outputs[i].second.end());
+    o.note.bytes = notes[i];
+    t.transfer.outputs.push_back(o);
+  }
+  t.transfer.fee = proved.fee;
+  t.transfer.proof = proof;
+  m_verified_transfers[keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()))] = proved;
+
+  const std::uint64_t first = m_pq_state.outputs.size();
+  if (!apply_pq({t}, true))
+  {
+    result.reason = "refused by the PQ state: the notes do not match the proof";
+    return true;
+  }
+  result.accepted = true;
+  for (std::uint64_t i = 0; i < proved.outputs.size(); ++i)
+    result.output_indices.push_back(first + i);
+  return true;
+}
+
+bool manager::get_outputs(std::uint64_t start, std::uint64_t count, std::vector<pq_output_entry>& outputs,
+                          std::uint64_t& total, std::string& error)
+{
+  std::lock_guard<std::mutex> guard(m_lock);
+  if (!prepare(error))
+    return false;
+  std::vector<const char*> origin;
+  for (const std::vector<PQTransaction>& merge : m_pq_state.applied_transactions)
+    for (const PQTransaction& t : merge)
+    {
+      if (t.type == PQTransactionType::legacy_mint)
+        origin.push_back("legacy_mint");
+      else
+        origin.insert(origin.end(), t.transfer.outputs.size(), "transfer");
+    }
+  total = m_pq_state.outputs.size();
+  const std::uint64_t end = std::min<std::uint64_t>(total, start + std::min<std::uint64_t>(count, 1000));
+  for (std::uint64_t i = start; i < end; ++i)
+  {
+    const PQOwnedOutput& o = m_pq_state.outputs[i];
+    outputs.push_back({i, to_hex(o.owner_commitment.bytes), to_hex(o.amount_commitment.bytes), to_hex(o.note.bytes),
+                       i < origin.size() ? origin[i] : "unknown"});
+  }
+  return true;
+}
+
+bool manager::key_images_spent(const std::vector<std::string>& key_images, std::vector<bool>& spent, std::string& error)
+{
+  std::lock_guard<std::mutex> guard(m_lock);
+  if (!prepare(error))
+    return false;
+  std::set<std::vector<std::uint8_t>> used;
+  for (const PQKeyImage& k : m_pq_state.used_key_images)
+    used.insert(k.bytes);
+  for (const std::string& hex : key_images)
+  {
+    node32 k;
+    if (!parse_key32(hex, k))
+    {
+      error = "bad key image: " + hex;
+      return false;
+    }
+    spent.push_back(used.count(std::vector<std::uint8_t>(k.begin(), k.end())) != 0);
+  }
+  return true;
+}
+
+bool manager::rollback(bool by_pq_merge, std::uint64_t merge_id, std::string& error)
+{
+  std::lock_guard<std::mutex> guard(m_lock);
+  if (!prepare(error))
+    return false;
+  if (!apply_rollback(by_pq_merge, merge_id, true))
+  {
+    error = "no such merge (migration merges: " + std::to_string(m_migration_state.applied_migration_transactions.size())
+          + ", PQ merges: " + std::to_string(m_pq_state.applied_transactions.size()) + ")";
+    return false;
+  }
+  return true;
+}
+
+void manager::write_log_record(std::uint8_t kind, const std::string& payload)
+{
+  std::ofstream f(m_log_path, std::ios::binary | std::ios::app);
+  if (f.tellp() == 0)
+    f.write(log_magic, sizeof(log_magic));
+  f.put(static_cast<char>(kind));
+  f.write(payload.data(), payload.size());
+  if (!f)
+    MERROR("PQ migration: failed to write " << m_log_path);
+}
+
+void manager::refresh_frozen()
+{
+  std::vector<crypto::key_image> all;
+  for (const std::vector<MigrationTransaction>& merge : m_migration_state.applied_migration_transactions)
+    for (const MigrationTransaction& t : merge)
+      if (t.type == MigrationTransactionType::legacy_output)
+        all.push_back(from32<crypto::key_image>(t.legacy_output.legacy_key_image.bytes));
+  if (!pq_frozen::replace(all))
+    MERROR("PQ migration: failed to write the frozen key images");
+}
+
+bool manager::apply_pq(const std::vector<PQTransaction>& transactions, bool write_log)
+{
+  if (!apply_pq_transactions(m_pq_state, transactions))
+  {
+    refresh_pq_tree(m_pq_state.outputs);
+    return false;
+  }
+  refresh_pq_tree(m_pq_state.outputs);
+  m_pq_transfers = count_transfers(m_pq_state);
+  if (write_log)
+  {
+    std::string out;
+    put_u64(out, transactions.size());
+    for (const PQTransaction& t : transactions)
+      put_pq_transaction(out, t);
+    write_log_record(record_pq, out);
+  }
+  return true;
+}
+
+bool manager::apply_rollback(bool by_pq_merge, std::uint64_t merge_id, bool write_log)
+{
+  MigrationState migration_state = m_migration_state;
+  PQState pq_state = m_pq_state;
+  const bool ok = by_pq_merge
+    ? rollback_pq_transactions(pq_state, merge_id) && sync_migration_state(migration_state, pq_state)
+    : rollback_migration_transactions(migration_state, pq_state, merge_id);
+  if (!ok)
+    return false;
+  m_migration_state = std::move(migration_state);
+  m_pq_state = std::move(pq_state);
+  refresh_frozen();
+  refresh_pq_tree(m_pq_state.outputs);
+  m_zk_migrations = count_zk_migrations(m_migration_state);
+  m_pq_transfers = count_transfers(m_pq_state);
+  if (write_log)
+  {
+    std::string out;
+    put_u8(out, by_pq_merge ? 1 : 0);
+    put_u64(out, merge_id);
+    write_log_record(record_rollback, out);
+  }
+  return true;
+}
+
+bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<std::uint8_t>& note, migrate_item& item,
+                     std::string& error)
 {
   std::lock_guard<std::mutex> guard(m_lock);
   if (!prepare(error))
@@ -833,12 +1273,10 @@ bool manager::submit(const std::vector<std::uint8_t>& proof, migrate_item& item,
   t.legacy_output.legacy_key_image = statement.legacy_key_image;
   t.legacy_output.pq_output = statement.pq_output;
   t.legacy_output.path = statement.path;
+  t.legacy_output.pq_output.note.bytes = note;
   t.legacy_output.proof.zk_proof = proof;
   if (apply({t}, true))
-  {
     item.accepted = true;
-    ++m_zk_migrations;
-  }
   else
     item.reason = before.type == MigrationStatusType::waiting ? "already waiting; only the seed path can replace it"
                                                               : "refused by the migration state";
@@ -856,6 +1294,8 @@ bool manager::apply(const std::vector<MigrationTransaction>& transactions, bool 
       freeze.push_back(from32<crypto::key_image>(t.legacy_output.legacy_key_image.bytes));
   if (!freeze.empty() && !pq_frozen::add(freeze))
     MERROR("PQ migration: failed to write the frozen key images");
+  refresh_pq_tree(m_pq_state.outputs);
+  m_zk_migrations = count_zk_migrations(m_migration_state);
 
   if (write_log)
   {
@@ -863,13 +1303,7 @@ bool manager::apply(const std::vector<MigrationTransaction>& transactions, bool 
     put_u64(out, transactions.size());
     for (const MigrationTransaction& t : transactions)
       put_transaction(out, t);
-    std::ofstream f(m_log_path, std::ios::binary | std::ios::app);
-    const bool fresh = f.tellp() == 0;
-    if (fresh)
-      f.write(log_magic, sizeof(log_magic));
-    f.write(out.data(), out.size());
-    if (!f)
-      MERROR("PQ migration: failed to write " << m_log_path);
+    write_log_record(record_migration, out);
   }
   return true;
 }
@@ -889,20 +1323,50 @@ bool manager::load_log(std::string& error)
   std::uint64_t merges = 0;
   while (r.pos < data.size())
   {
-    const std::uint64_t count = r.u64();
-    if (r.failed || count > data.size())
-      break;
-    std::vector<MigrationTransaction> transactions(count);
-    for (MigrationTransaction& t : transactions)
-      get_transaction(r, t);
-    if (r.failed)
-      break;
-    if (!apply(transactions, false))
-      MWARNING("PQ migration: merge " << merges << " of the log is refused now, skipped");
+    const std::uint8_t kind = r.u8();
+    bool applied = false;
+    if (kind == record_migration || kind == record_pq)
+    {
+      const std::uint64_t count = r.u64();
+      if (r.failed || count > data.size())
+      {
+        r.failed = true;
+        break;
+      }
+      if (kind == record_migration)
+      {
+        std::vector<MigrationTransaction> transactions(count);
+        for (MigrationTransaction& t : transactions)
+          get_transaction(r, t);
+        if (r.failed)
+          break;
+        applied = apply(transactions, false);
+      }
+      else
+      {
+        std::vector<PQTransaction> transactions(count);
+        for (PQTransaction& t : transactions)
+          get_pq_transaction(r, t);
+        if (r.failed)
+          break;
+        applied = apply_pq(transactions, false);
+      }
+    }
+    else if (kind == record_rollback)
+    {
+      const bool by_pq = r.u8() != 0;
+      const std::uint64_t id = r.u64();
+      if (r.failed)
+        break;
+      applied = apply_rollback(by_pq, id, false);
+    }
     else
-      for (const MigrationTransaction& t : transactions)
-        if (t.type == MigrationTransactionType::legacy_output && !t.legacy_output.proof.zk_proof.empty())
-          ++m_zk_migrations;
+    {
+      r.failed = true;
+      break;
+    }
+    if (!applied)
+      MWARNING("PQ migration: record " << merges << " of the log is refused now, skipped");
     ++merges;
   }
   if (r.failed)
@@ -910,7 +1374,7 @@ bool manager::load_log(std::string& error)
     error = m_log_path + " is cut short or damaged";
     return false;
   }
-  MGINFO("PQ migration: replayed " << merges << " merges from " << m_log_path);
+  MGINFO("PQ migration: replayed " << merges << " records from " << m_log_path);
   return true;
 }
 
@@ -952,7 +1416,32 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
   // the keys, and for the seed path what the seed gives
   crypto::secret_key spend, view;
   std::vector<std::uint8_t> seed_derived;
-  if (request.path == MigrationPath::seed)
+  KeyDerivationScheme scheme = KeyDerivationScheme::wallet2_electrum_hashed;
+  if (request.path == MigrationPath::seed && !request.seed_derived.empty())
+  {
+    // any scheme of equation 8: the wallet gives seed_derived_bytes and the keys; the relation checks they match
+    std::string bin;
+    if (!scheme_from_name(request.scheme, scheme))
+    {
+      error = "scheme must be one of ledger, mymonero, trezor, polyseed, wallet2_electrum_hashed, cake";
+      return false;
+    }
+    if (!epee::string_tools::parse_hexstr_to_binbuff(request.seed_derived, bin) || bin.empty() || bin.size() > 256)
+    {
+      error = "seed_derived must be hex";
+      return false;
+    }
+    seed_derived.assign(bin.begin(), bin.end());
+    std::array<std::uint8_t, 32> s, v;
+    if (!parse_key32(request.spend_secret_key, s) || !parse_key32(request.view_secret_key, v))
+    {
+      error = "with seed_derived, give spend_secret_key and view_secret_key too";
+      return false;
+    }
+    spend = from32<crypto::secret_key>(s);
+    view = from32<crypto::secret_key>(v);
+  }
+  else if (request.path == MigrationPath::seed)
   {
     epee::wipeable_string bytes;
     std::string language;
@@ -989,9 +1478,9 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
   if (!request.pq_owner_commitment.empty())
   {
     std::string bin;
-    if (!epee::string_tools::parse_hexstr_to_binbuff(request.pq_owner_commitment, bin) || bin.empty())
+    if (!epee::string_tools::parse_hexstr_to_binbuff(request.pq_owner_commitment, bin) || bin.size() != 32)
     {
-      error = "pq_owner_commitment must be hex";
+      error = "pq_owner_commitment must be 64 hex characters";
       return false;
     }
     owner_commitment.assign(bin.begin(), bin.end());
@@ -1088,7 +1577,7 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
     }
     if (request.path == MigrationPath::seed)
     {
-      w.key_derivation_scheme = KeyDerivationScheme::wallet2_electrum_hashed;
+      w.key_derivation_scheme = scheme;
       w.seed_derived.bytes = seed_derived;
       w.spend_secret_key.bytes = pod32(spend);
       w.subaddress_major = o.major;
@@ -1186,6 +1675,14 @@ bool manager::get_info(info& result, std::string& error)
   result.delay = MigrationConfig::delay;
   result.legacy_root = to_hex(m_root);
   result.zk_migrations = m_zk_migrations;
+  result.pq_merges = m_pq_state.applied_transactions.size();
+  result.pq_used_key_images = m_pq_state.used_key_images.size();
+  result.pq_transfers = m_pq_transfers;
+  refresh_pq_tree(m_pq_state.outputs);
+  frontier tree;
+  for (const node32& leaf : m_pq_leaves)
+    tree.append(leaf);
+  result.pq_root = to_hex(tree.root());
   return true;
 }
 }

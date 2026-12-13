@@ -75,12 +75,13 @@ jobs:
         with:
           subject-path: ${{ env.NAME }}.tar.gz
 
-  # Real post-quantum migration proofs: SP1 STARKs (compressed), proved on the runner's CPU.
+  # The whole PQ flow with real STARK proofs (SP1, compressed), proved on the runner's CPU: migrations of every path
+  # and seed scheme, PQ transfers, replay, tampering, rollback, restart. Runs on the runner itself (not in a
+  # container) so it can add swap; ubuntu-22.04, the same system the binaries are built on.
   zk:
     needs: linux
-    runs-on: ubuntu-latest
-    container: ubuntu:22.04
-    timeout-minutes: 340
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
     permissions:
       contents: read
       id-token: write
@@ -90,14 +91,35 @@ jobs:
         shell: bash
     env:
       DEBIAN_FRONTEND: noninteractive
-      CARGO_HOME: /root/.cargo
-      RUSTUP_HOME: /root/.rustup
+      # SP1 runs several provers at once by default; one of each keeps memory within the runner's 16 GB
+      SP1_WORKER_NUM_CORE_WORKERS: 1
+      SP1_WORKER_CORE_BUFFER_SIZE: 1
+      SP1_WORKER_NUM_SPLICING_WORKERS: 1
+      SP1_WORKER_SPLICING_BUFFER_SIZE: 1
+      SP1_WORKER_NUM_SETUP_WORKERS: 1
+      SP1_WORKER_SETUP_BUFFER_SIZE: 1
+      SP1_WORKER_NUM_PREPARE_REDUCE_WORKERS: 1
+      SP1_WORKER_PREPARE_REDUCE_BUFFER_SIZE: 1
+      SP1_WORKER_NUM_RECURSION_EXECUTOR_WORKERS: 1
+      SP1_WORKER_RECURSION_EXECUTOR_BUFFER_SIZE: 1
+      SP1_WORKER_NUM_RECURSION_PROVER_WORKERS: 1
+      SP1_WORKER_RECURSION_PROVER_BUFFER_SIZE: 1
+      SP1_WORKER_NUM_DEFERRED_WORKERS: 1
+      SP1_WORKER_DEFERRED_BUFFER_SIZE: 1
     steps:
+      - name: Add swap
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 24G /swapfile2
+          sudo chmod 600 /swapfile2
+          sudo mkswap /swapfile2
+          sudo swapon /swapfile2
+          free -g
+          nproc
       - name: Install packages
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git curl jq time unzip build-essential pkg-config \
-            libssl-dev clang \
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends jq time unzip build-essential pkg-config libssl-dev clang \
             libboost-chrono1.74.0 libboost-filesystem1.74.0 libboost-locale1.74.0 libboost-program-options1.74.0 \
             libboost-regex1.74.0 libboost-serialization1.74.0 libboost-thread1.74.0 libzmq5 libunbound8 libsodium23 \
             libhidapi-libusb0 libusb-1.0-0 libsecp256k1-0 libunwind8 libreadline8
@@ -105,54 +127,55 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: |
-            /root/.cargo/registry
-            /root/.cargo/git
+            ~/.cargo/registry
+            ~/.cargo/git
             pq-zk/target
             pq-zk/program/target
-          key: cargo-sp1-6.10.0-${{ hashFiles('pq-zk/**/Cargo.toml', 'pq-zk/**/*.rs') }}
-          restore-keys: cargo-sp1-6.10.0-
+          key: cargo-sp1-6.10.0-host-${{ hashFiles('pq-zk/**/Cargo.toml', 'pq-zk/**/Cargo.lock', 'pq-zk/**/*.rs') }}
+          restore-keys: cargo-sp1-6.10.0-host-
       - name: Install protoc (current release, with the well-known types)
         run: |
-          curl -sSLo /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
-          unzip -q /tmp/protoc.zip -d /usr/local
+          curl -sSLo /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v37.0/protoc-37.0-linux-x86_64.zip"
+          sudo unzip -qo /tmp/protoc.zip -d /usr/local
           protoc --version
-        env:
-          PROTOC_VERSION: "37.0"
       - name: Install Rust and SP1
         run: |
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "/root/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="/root/.cargo/bin:$PATH"
+          rustup update stable
           curl -L https://sp1up.succinct.xyz | bash
           "$HOME/.sp1/bin/sp1up" -v 6.10.0
           echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
           "$HOME/.sp1/bin/cargo-prove" prove --version
-      - name: Build the prover tools (guest program for SP1, pq-prove, pq-verify, pq-exec)
+      - name: Build the guest program and the tools (pq-wallet, pq-verify, pq-prove, pq-exec, pq-check, pq-keygen)
         run: |
           cd pq-zk
+          cargo test --release -p pq-relation
           cargo build --release -p pq-zk-tools
-          cargo build --release -p pq-relation --features json --bin pq-check
+          cargo build --release -p pq-relation --features json --bins
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: STARK migrations on regtest
+      - name: The PQ proof of concept with STARK proofs, on regtest
         run: |
           tar xzf dist/monero-pq-regtest-linux-x64-*.tar.gz
           BINDIR=$(ls -d monero-pq-regtest-linux-x64-*/ | head -1)
           tests/pq_migration/zk-e2e.sh "$BINDIR" pq-zk/target/release pq-zk-results.txt
-      - name: Package the prover tools
+      - name: Package the PQ tools
+        if: always()
         run: |
           NAME=pq-zk-tools-linux-x64-${GITHUB_REF_NAME//\//-}
-          mkdir "$NAME"
-          cp pq-zk/target/release/pq-prove pq-zk/target/release/pq-verify pq-zk/target/release/pq-exec \
-            pq-zk/target/release/pq-check "$NAME"/
-          strip "$NAME"/*
-          cp pq-zk-results.txt src/pq_migration/LICENSE "$NAME"/
+          mkdir -p "$NAME"
+          for b in pq-wallet pq-prove pq-verify pq-exec pq-check pq-keygen; do
+            cp "pq-zk/target/release/$b" "$NAME"/ 2>/dev/null || true
+          done
+          strip "$NAME"/* || true
+          cp src/pq_migration/LICENSE "$NAME"/
+          [ -f pq-zk-results.txt ] && cp pq-zk-results.txt "$NAME"/
           tar czf "$NAME.tar.gz" "$NAME"
           sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ${{ env.NAME }}
           path: |

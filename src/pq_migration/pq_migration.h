@@ -1,8 +1,9 @@
 // Post-quantum migration of legacy outputs, for regtest only.
 //
 // The legacy state is rebuilt from the daemon's own chain. Migrations are merged by the state machine of
-// pq_hf16.hpp. The proof is still the witness in the clear, so the secrets sent here are kept in the log file in
-// the data directory. Never use real keys.
+// pq_hf16.hpp. Migrations come as STARK proofs (pq_submit_migration) or, without --pq-require-zk, as the witness in
+// the clear (pq_migrate), whose secrets are then kept in the log file in the data directory. Never use real keys.
+// PQ transfers spend the new outputs with STARK proofs (pq_submit_transfer).
 #pragma once
 
 #include <array>
@@ -22,9 +23,11 @@ namespace pq_migration
   struct migrate_request
   {
     PQHF16::MigrationPath path;
-    // path seed: the 25 words of a wallet2_electrum_hashed seed
+    // path seed: the 25 words of a wallet2_electrum_hashed seed, or seed_derived (hex) with its scheme and the keys
     std::string seed;
-    // the other paths: the wallet's secret keys, 64 hex characters each
+    std::string seed_derived;
+    std::string scheme;
+    // the wallet's secret keys, 64 hex characters each (for the seed path: only with seed_derived)
     std::string spend_secret_key;
     std::string view_secret_key;
     // only these key images, hex; empty means every owned output that can migrate
@@ -56,6 +59,38 @@ namespace pq_migration
     std::uint64_t verify_ms;
   };
 
+  // a PQ transfer as its STARK proof states it
+  struct proved_transfer
+  {
+    std::array<std::uint8_t, 32> pq_root;
+    std::uint64_t fee;
+    std::array<std::uint8_t, 32> notes_hash;
+    std::vector<std::array<std::uint8_t, 32>> key_images;
+    // owner commitment, amount commitment
+    std::vector<std::pair<std::array<std::uint8_t, 32>, std::array<std::uint8_t, 32>>> outputs;
+  };
+
+  struct transfer_result
+  {
+    bool accepted;
+    std::string reason;
+    std::vector<std::string> key_images;
+    std::vector<std::uint64_t> output_indices;
+    std::uint64_t fee;
+    std::string pq_root;
+    std::uint64_t verify_ms;
+  };
+
+  struct pq_output_entry
+  {
+    std::uint64_t index;
+    std::string owner_commitment;
+    std::string amount_commitment;
+    std::string note;
+    // legacy_mint or transfer
+    std::string origin;
+  };
+
   struct status_item
   {
     std::string key_image;
@@ -78,6 +113,10 @@ namespace pq_migration
     std::uint64_t delay;
     std::string legacy_root;
     std::uint64_t zk_migrations;
+    std::uint64_t pq_merges;
+    std::uint64_t pq_used_key_images;
+    std::uint64_t pq_transfers;
+    std::string pq_root;
   };
 
   class manager
@@ -89,7 +128,18 @@ namespace pq_migration
 
     bool migrate(const migrate_request& request, std::vector<migrate_item>& items, std::string& error);
     // a STARK proof made by pq-prove; the statement comes from its public values
-    bool submit(const std::vector<std::uint8_t>& proof, migrate_item& item, std::string& error);
+    // note: the encrypted note of the new output, for its owner's wallet
+    bool submit(const std::vector<std::uint8_t>& proof, const std::vector<std::uint8_t>& note, migrate_item& item,
+                std::string& error);
+    // a PQ transfer: its STARK proof and the encrypted note of each new output
+    bool submit_transfer(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
+                         transfer_result& result, std::string& error);
+    bool get_outputs(std::uint64_t start, std::uint64_t count, std::vector<pq_output_entry>& outputs,
+                     std::uint64_t& total, std::string& error);
+    bool key_images_spent(const std::vector<std::string>& key_images, std::vector<bool>& spent, std::string& error);
+    // by_pq_merge false: undo migration merge merge_id and every later one (and the PQ merges after it);
+    // true: undo PQ merge merge_id and every later one, and the migration merges whose legacy mints go with them
+    bool rollback(bool by_pq_merge, std::uint64_t merge_id, std::string& error);
     bool status(const std::vector<std::string>& key_images, std::vector<status_item>& items, std::string& error);
     bool time_update(std::uint64_t time, std::string& error);
     bool get_info(info& result, std::string& error);
@@ -99,6 +149,17 @@ namespace pq_migration
     bool refresh_legacy_state(std::string& error);
     bool load_log(std::string& error);
     bool apply(const std::vector<PQHF16::MigrationTransaction>& transactions, bool write_log);
+    bool apply_pq(const std::vector<PQHF16::PQTransaction>& transactions, bool write_log);
+    bool apply_rollback(bool by_pq_merge, std::uint64_t merge_id, bool write_log);
+    void write_log_record(std::uint8_t kind, const std::string& payload);
+    void refresh_frozen();
+    // the Merkle tree of PQ outputs, brought in line with these outputs (a prefix-extension of the last call, or rebuilt)
+    void refresh_pq_tree(const std::vector<PQHF16::PQOwnedOutput>& outputs);
+    bool run_verifier_line(const std::vector<std::uint8_t>& proof, std::string& line, std::uint64_t& ms,
+                           std::string& error);
+    bool run_transfer_verifier(const std::vector<std::uint8_t>& proof, proved_transfer& proved, std::uint64_t& ms,
+                               std::string& error);
+    static bool transfer_hook(const PQHF16::PQState& state, const PQHF16::PQTransferTransaction& transfer);
     void chain_time_update();
     std::vector<std::array<std::uint8_t, 32>> merkle_path(std::uint64_t index) const;
     bool run_verifier(const std::vector<std::uint8_t>& proof, std::array<std::uint8_t, 32>& root,
@@ -126,6 +187,13 @@ namespace pq_migration
     // proofs pq-verify accepted, by Keccak of the proof bytes, so a merge does not run it twice
     std::map<std::array<std::uint8_t, 32>, PQHF16::MigrationProof::Statement> m_verified;
     std::uint64_t m_zk_migrations;
+
+    // the Merkle tree of PQ outputs: leaves, and each root with the output count it first had
+    std::vector<std::array<std::uint8_t, 32>> m_pq_leaves;
+    std::map<std::array<std::uint8_t, 32>, std::uint64_t> m_pq_roots;
+    std::map<std::array<std::uint8_t, 32>, proved_transfer> m_verified_transfers;
+    std::uint64_t m_pq_transfers;
+    std::uint64_t m_last_verify_ms;
 
     PQHF16::MigrationState m_migration_state;
     PQHF16::PQState m_pq_state;

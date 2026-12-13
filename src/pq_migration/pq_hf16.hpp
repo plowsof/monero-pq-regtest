@@ -127,7 +127,8 @@ struct PQOwnedOutput
 
 enum class PQTransactionType : std::uint8_t
 {
-  legacy_mint
+  legacy_mint,
+  transfer
 };
 
 // the special mint for a migrated legacy output: one output, no input
@@ -136,11 +137,23 @@ struct PQLegacyMintTransaction
   PQOwnedOutput output;
 };
 
+// a post-quantum payment: spends PQ outputs, named only by their PQ key images, and makes new PQ outputs. The
+// proof (a STARK) shows, without saying which outputs are spent: each spent output is in the PQ output tree, the
+// spender knows its secrets, its key image is the one given, and the amounts in equal the amounts out plus the fee.
+struct PQTransferTransaction
+{
+  std::vector<PQKeyImage> key_images;
+  std::vector<PQOwnedOutput> outputs;
+  std::uint64_t fee;
+  std::vector<std::uint8_t> proof;
+};
+
 // one transaction of the post-quantum state: its type, and the field of that type
 struct PQTransaction
 {
   PQTransactionType type;
   PQLegacyMintTransaction legacy_mint;
+  PQTransferTransaction transfer;
 };
 
 struct PQState
@@ -883,6 +896,116 @@ inline MigrationStatus migration_status(
   return status;
 }
 
+namespace PQTransferProof
+{
+  // checks the proof of a transfer against pq_state as it is before the transfer; set by the node
+  extern bool (*verify_hook)(const PQState& pq_state, const PQTransferTransaction& transfer);
+}
+
+inline bool pq_key_image_equal(const PQKeyImage& a, const PQKeyImage& b)
+{
+  return a.bytes == b.bytes;
+}
+
+// applies one merge of transfers to pq_state; refuses the whole merge if any transfer is refused: a key image that
+// is used already, or twice; no input or no output; a proof that does not verify
+inline bool apply_pq_transactions(
+  PQState& pq_state,
+  const std::vector<PQTransaction>& transactions
+)
+{
+  PQState next = pq_state;
+  for (const PQTransaction& transaction : transactions)
+  {
+    if (transaction.type != PQTransactionType::transfer)
+    {
+      // legacy mints come only from the migration
+      return false;
+    }
+    const PQTransferTransaction& transfer = transaction.transfer;
+    if (transfer.key_images.empty() || transfer.outputs.empty())
+    {
+      return false;
+    }
+    for (std::uint64_t i = 0; i < transfer.key_images.size(); ++i)
+    {
+      for (const PQKeyImage& used : next.used_key_images)
+      {
+        if (pq_key_image_equal(used, transfer.key_images[i]))
+        {
+          return false;
+        }
+      }
+      for (std::uint64_t k = 0; k < i; ++k)
+      {
+        if (pq_key_image_equal(transfer.key_images[k], transfer.key_images[i]))
+        {
+          return false;
+        }
+      }
+    }
+    if (!PQTransferProof::verify_hook || !PQTransferProof::verify_hook(next, transfer))
+    {
+      return false;
+    }
+    for (const PQKeyImage& key_image : transfer.key_images)
+    {
+      next.used_key_images.push_back(key_image);
+    }
+    for (const PQOwnedOutput& output : transfer.outputs)
+    {
+      next.outputs.push_back(output);
+    }
+  }
+  next.applied_transactions.push_back(transactions);
+  pq_state = next;
+  return true;
+}
+
+// undoes the newest merge of pq_state
+inline void pop_pq_merge(PQState& pq_state)
+{
+  const std::vector<PQTransaction>& pq_merge = pq_state.applied_transactions.back();
+  for (std::uint64_t i = 0; i < pq_merge.size(); ++i)
+  {
+    const PQTransaction& pq_applied = pq_merge[pq_merge.size() - 1 - i];
+    if (pq_applied.type == PQTransactionType::legacy_mint)
+    {
+      pq_state.outputs.pop_back();
+      pq_state.legacy_mint_count -= 1;
+    }
+    else if (pq_applied.type == PQTransactionType::transfer)
+    {
+      for (std::uint64_t k = 0; k < pq_applied.transfer.outputs.size(); ++k)
+      {
+        pq_state.outputs.pop_back();
+      }
+      for (std::uint64_t k = 0; k < pq_applied.transfer.key_images.size(); ++k)
+      {
+        pq_state.used_key_images.pop_back();
+      }
+    }
+  }
+  pq_state.applied_transactions.pop_back();
+}
+
+// rolls pq_state back to pq_merge_id: that merge and every later one are undone; then sync_migration_state
+inline bool rollback_pq_transactions(
+  PQState& pq_state,
+  std::uint64_t pq_merge_id
+)
+{
+  if (pq_merge_id > pq_state.applied_transactions.size())
+  {
+    return false;
+  }
+  while (pq_state.applied_transactions.size() > pq_merge_id)
+  {
+    pop_pq_merge(pq_state);
+  }
+  return true;
+}
+
 // after pq_state rolled back on its own: drops the newest merges of migration_state whose legacy mints pq_state no
 // longer holds; false, with nothing changed, if no number of whole merges brings the two in line
 inline bool sync_migration_state(
@@ -1127,17 +1250,7 @@ inline bool rollback_migration_transactions(
       const std::uint64_t pq_merge_id = migration_state.pq_merge_ids.back();
       while (pq_state.applied_transactions.size() > pq_merge_id)
       {
-        const std::vector<PQTransaction>& pq_merge = pq_state.applied_transactions.back();
-        for (std::uint64_t i = 0; i < pq_merge.size(); ++i)
-        {
-          const PQTransaction& pq_applied = pq_merge[pq_merge.size() - 1 - i];
-          if (pq_applied.type == PQTransactionType::legacy_mint)
-          {
-            pq_state.outputs.pop_back();
-            pq_state.legacy_mint_count -= 1;
-          }
-        }
-        pq_state.applied_transactions.pop_back();
+        pop_pq_merge(pq_state);
       }
     }
 

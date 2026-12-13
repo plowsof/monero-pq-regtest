@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# PQ migrations with real STARK proofs (SP1, compressed) on a local regtest chain, and their cost.
+# The whole PQ proof of concept on a local regtest chain, with real STARK proofs (SP1, compressed by default):
+# legacy wallets of every seed scheme -> migrations (path 3 seed, path 2 keys, path 1 spend key with its delay) ->
+# PQ transfers between two PQ wallets -> replay, tampering, rollback, restart. Writes the costs to a results file.
+#
 # usage: tests/pq_migration/zk-e2e.sh <dir with monerod, monero-wallet-rpc, pq-wallet-seed>
-#                                     <dir with pq-exec, pq-prove, pq-verify> <results file>
+#                                     <dir with pq-wallet, pq-verify, pq-exec, pq-keygen> <results file>
 set -euo pipefail
 
 BIN=$(cd "$1" && pwd)
 ZK=$(cd "$2" && pwd)
 RESULTS=$3
+MODE=${PQ_PROVE_MODE:-compressed}
 DATA=$(mktemp -d)
 P=28921
 WP=28925
+D=http://127.0.0.1:$P
 PID=
 WPID=
 trap '[ -n "$WPID" ] && kill "$WPID" 2>/dev/null; [ -n "$PID" ] && kill "$PID" 2>/dev/null; wait 2>/dev/null; rm -rf "$DATA"' EXIT
@@ -17,15 +22,18 @@ trap '[ -n "$WPID" ] && kill "$WPID" 2>/dev/null; [ -n "$PID" ] && kill "$PID" 2
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 d() {
-  curl -sf "http://127.0.0.1:$P/json_rpc" -H 'Content-Type: application/json' \
+  curl -sf "$D/json_rpc" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"$1\",\"params\":$2}" || fail "rpc $1 did not answer"
 }
+dfile() { curl -sf "$D/json_rpc" -H 'Content-Type: application/json' --data-binary @"$1" || fail "rpc with $1 did not answer"; }
 w() {
   curl -sf "http://127.0.0.1:$WP/json_rpc" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"$1\",\"params\":$2}" || fail "wallet rpc $1 did not answer"
 }
 g() { sed -n "s/^$1: //p" <<<"$2"; }
-field() { sed -n "s/^$1: //p" "$2"; }
+row() { printf '%-44s %10s %9s %9s %8s %12s\n' "$@" >> "$RESULTS"; }
+pqw() { "$ZK/pq-wallet" "$DATA/$1.json" "${@:2}" --daemon "$D" --mode "$MODE"; }
+bal() { g balance "$(pqw "$1" balance)"; }
 
 start() {
   "$BIN/monerod" --regtest --keep-fakechain --offline --fixed-difficulty 1 --data-dir "$DATA/chain" --non-interactive \
@@ -33,14 +41,42 @@ start() {
     --pq-verifier "$ZK/pq-verify" --pq-migration-delay 3600 --log-file "$DATA/monerod.log" >"$DATA/stdout.log" 2>&1 &
   PID=$!
   for _ in $(seq 120); do
-    curl -sf "http://127.0.0.1:$P/get_info" >/dev/null 2>&1 && return 0
+    curl -sf "$D/get_info" >/dev/null 2>&1 && return 0
     kill -0 "$PID" 2>/dev/null || { tail -20 "$DATA/stdout.log"; fail "monerod exited"; }
     sleep 1
   done
   fail "monerod did not start"
 }
 
+# name, then the command; output in $DATA/<name>.out, peak RAM in $DATA/<name>.time
+timed() {
+  local name=$1; shift
+  /usr/bin/time -v "$@" > "$DATA/$name.out" 2> "$DATA/$name.time" || { tail -30 "$DATA/$name.time"; cat "$DATA/$name.out"; fail "$name"; }
+}
+peak() { awk -F': ' '/Maximum resident/{printf "%.1f", $2/1048576}' "$DATA/$1.time"; }
+mig_rows() { # name, label: one row per migration line of pq-wallet migrate
+  local m
+  while read -r m; do
+    row "$2" "$(sed -n 's/.*cycles \([0-9]*\).*/\1/p' <<<"$m")" - \
+      "$(sed -n 's/.*prove_ms \([0-9]*\).*/\1/p' <<<"$m" | awk '{printf "%.1f", $1/1000}')" "$(peak "$1")" \
+      "$(sed -n 's/.*proof_bytes \([0-9]*\).*/\1/p' <<<"$m")"
+  done < <(grep '^migration ' "$DATA/$1.out")
+}
+tx_row() { # name
+  local t
+  t=$(cat "$DATA/$1.out")
+  row "PQ transfer, $(sed -n 's/^transfer: \([0-9]*\) in, \([0-9]*\) out.*/\1 in -> \2 out/p' <<<"$t")" "$(g cycles "$t")" - \
+    "$(g prove_ms "$t" | awk '{printf "%.1f", $1/1000}')" "$(peak "$1")" "$(g proof_bytes "$t")"
+}
+
+{
+  echo "PQ proof of concept with SP1 STARK proofs ($MODE), $(date -u +%F), $(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM"
+  echo
+} > "$RESULTS"
+row "proof" "cycles" "exec ms" "prove s" "peak GB" "proof bytes"
+
 start
+# the patched default wallet (no --legacy-seed): new seeds are wallet2_electrum_hashed
 "$BIN/monero-wallet-rpc" --daemon-address 127.0.0.1:$P --trusted-daemon --allow-mismatched-daemon-version \
   --rpc-bind-port $WP --disable-rpc-login --wallet-dir "$DATA" --log-file "$DATA/wallet.log" >"$DATA/wallet.out" 2>&1 &
 WPID=$!
@@ -49,111 +85,154 @@ for _ in $(seq 60); do
   sleep 1
 done
 
-# outputs of every kind: coinbase, RingCT to a main address, RingCT to a subaddress, RingCT change
-A=$("$BIN/pq-wallet-seed" wallet2_electrum_hashed)
+# legacy wallets: H made by the default wallet; F and X legacy (wallet2_electrum); one for each other scheme
+w create_wallet '{"filename":"h","password":"","language":"English"}' >/dev/null
+H_ADDR=$(w get_address '{"account_index":0}' | jq -r '.result.address')
+H_SUB=$(w create_address '{"account_index":0}' | jq -r '.result.address')
+H_SEED=$(w query_key '{"key_type":"mnemonic"}' | jq -r '.result.key')
+w close_wallet '{}' >/dev/null
 F=$("$BIN/pq-wallet-seed" wallet2_electrum)
 X=$("$BIN/pq-wallet-seed" wallet2_electrum)
-d generateblocks "{\"amount_of_blocks\":2,\"wallet_address\":\"$(g address "$A")\"}" >/dev/null
 d generateblocks "{\"amount_of_blocks\":2,\"wallet_address\":\"$(g address "$F")\"}" >/dev/null
+declare -A SK
+for s in polyseed cake trezor mymonero ledger; do
+  SK[$s]=$("$ZK/pq-keygen" "$s")
+  d generateblocks "{\"amount_of_blocks\":1,\"wallet_address\":\"$(g address "${SK[$s]}")\"}" >/dev/null
+done
 d generateblocks "{\"amount_of_blocks\":100,\"wallet_address\":\"$(g address "$X")\"}" >/dev/null
-w generate_from_keys "{\"filename\":\"a\",\"address\":\"$(g address "$A")\",\"spendkey\":\"$(g sk_spend "$A")\",\"viewkey\":\"$(g sk_view "$A")\",\"password\":\"\",\"restore_height\":0}" >/dev/null
-A_SUB=$(w create_address '{"account_index":0}' | jq -r '.result.address')
-w close_wallet '{}' >/dev/null
-w restore_deterministic_wallet "{\"filename\":\"f\",\"password\":\"\",\"seed\":\"$(g seed "$F")\",\"restore_height\":0}" >/dev/null
+# F pays H's main address and H's subaddress: RingCT outputs, the subaddress one with an additional tx key
+w generate_from_keys "{\"filename\":\"f\",\"address\":\"$(g address "$F")\",\"spendkey\":\"$(g sk_spend "$F")\",\"viewkey\":\"$(g sk_view "$F")\",\"password\":\"\",\"restore_height\":0}" >/dev/null
 w refresh '{}' >/dev/null
-R=$(w transfer "{\"destinations\":[{\"amount\":3000000000000,\"address\":\"$(g address "$A")\"},{\"amount\":2000000000000,\"address\":\"$A_SUB\"}],\"priority\":0}")
-jq -e '.result.tx_hash' <<<"$R" >/dev/null || { echo "$R"; fail "transfer"; }
+R=$(w transfer "{\"destinations\":[{\"amount\":3000000000000,\"address\":\"$H_ADDR\"},{\"amount\":2000000000000,\"address\":\"$H_SUB\"}],\"priority\":0}")
+jq -e '.result.tx_hash' <<<"$R" >/dev/null || { echo "$R"; fail "legacy transfer"; }
+w close_wallet '{}' >/dev/null
 d generateblocks "{\"amount_of_blocks\":1,\"wallet_address\":\"$(g address "$X")\"}" >/dev/null
-kill "$WPID"; wait "$WPID" || true; WPID=
-ok "regtest chain with coinbase, RingCT, subaddress and change outputs"
+ok "regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme"
 
-# the node takes only proofs
-if (d pq_migrate "{\"path\":\"seed\",\"seed\":\"$(g seed "$A")\"}" | jq -e 'has("error")' >/dev/null); then
+if (d pq_migrate "{\"path\":\"seed\",\"seed\":\"$H_SEED\"}" | jq -e 'has("error")' >/dev/null); then
   ok "transparent pq_migrate refused (--pq-require-zk)"
 else
   fail "transparent pq_migrate accepted with --pq-require-zk"
 fi
 
-# witnesses; pick one RingCT output per path (the subaddress one for the seed path: equations 5b and 9b)
-mkdir "$DATA/w"
-SEEDW=$(d pq_build_witness "{\"path\":\"seed\",\"seed\":\"$(g seed "$A")\"}")
-KEYSW=$(d pq_build_witness "{\"path\":\"spend_key_and_view_key\",\"spend_secret_key\":\"$(g sk_spend "$F")\",\"view_secret_key\":\"$(g sk_view "$F")\"}")
-jq -r '.result.migrations[] | select(.subaddress_minor == 1) | .witness_json' <<<"$SEEDW" > "$DATA/w/seed.json"
-jq -r '.result.migrations[] | select(.subaddress_minor == 0 and .amount < 35000000000000) | .witness_json' <<<"$SEEDW" | head -1 > "$DATA/w/seed-main.json"
-jq -r '.result.migrations[] | select(.amount > 35000000000000) | .witness_json' <<<"$SEEDW" | head -1 > "$DATA/w/seed-coinbase.json"
-jq -r '[.result.migrations[] | select(.amount < 35000000000000)][0].witness_json' <<<"$KEYSW" > "$DATA/w/keys.json"
-SPENDW=$(d pq_build_witness "{\"path\":\"spend_key\",\"spend_secret_key\":\"$(g sk_spend "$F")\",\"view_secret_key\":\"$(g sk_view "$F")\",\"key_images\":[$(jq '[.result.migrations[] | select(.amount > 35000000000000)][0].key_image' <<<"$KEYSW")]}")
-jq -r '.result.migrations[0].witness_json' <<<"$SPENDW" > "$DATA/w/spendkey.json"
-for f in "$DATA"/w/*.json; do [ -s "$f" ] && [ "$(head -c1 "$f")" = "{" ] || fail "witness $(basename "$f") missing"; done
-ok "witnesses built for every path"
-
-{
-  echo "PQ migration with SP1 STARK proofs (compressed), $(date -u +%F), $(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM"
-  echo
-  printf '%-34s %12s %10s %12s %12s %12s\n' "migration" "cycles" "exec ms" "prove s" "verify ms" "proof bytes"
-} > "$RESULTS"
-
-for name in seed-coinbase seed-main seed keys spendkey; do
-  "$ZK/pq-exec" "$DATA/w/$name.json" > "$DATA/$name.exec" || fail "pq-exec $name"
-  cycles=$(field cycles "$DATA/$name.exec")
-  exec_ms=$(field execute_ms "$DATA/$name.exec")
-  case $name in
-    seed|keys|spendkey)
-      echo "proving $name ($cycles cycles)..."
-      /usr/bin/time -v "$ZK/pq-prove" "$DATA/w/$name.json" "$DATA/$name.proof" compressed > "$DATA/$name.prove" 2> "$DATA/$name.time" \
-        || { tail -30 "$DATA/$name.time"; fail "pq-prove $name"; }
-      prove_s=$(awk '/^prove_ms/{printf "%.1f", $2/1000}' "$DATA/$name.prove")
-      verify_ms=$(field verify_ms "$DATA/$name.prove")
-      bytes=$(field proof_bytes "$DATA/$name.prove")
-      rss=$(awk -F': ' '/Maximum resident/{printf "%.1f GB", $2/1048576}' "$DATA/$name.time")
-      ok "$name: $cycles cycles, proved in ${prove_s}s ($rss peak), ${bytes} bytes"
-      ;;
-    *) prove_s=-; verify_ms=-; bytes=- ;;
-  esac
-  label=$(case $name in
-    seed-coinbase) echo "path 3 seed, coinbase output";;
-    seed-main) echo "path 3 seed, RingCT output";;
-    seed) echo "path 3 seed, RingCT to subaddress";;
-    keys) echo "path 2 spend+view key, RingCT";;
-    spendkey) echo "path 1 spend key";;
-  esac)
-  printf '%-34s %12s %10s %12s %12s %12s\n' "$label" "$cycles" "$exec_ms" "$prove_s" "$verify_ms" "$bytes" >> "$RESULTS"
+# every scheme of equation 8 in the guest: the cycles of a seed-path migration (execution only)
+for s in polyseed cake trezor mymonero ledger; do
+  K=${SK[$s]}
+  R=$(d pq_build_witness "{\"path\":\"seed\",\"scheme\":\"$s\",\"seed_derived\":\"$(g seed_derived "$K")\",\"spend_secret_key\":\"$(g sk_spend "$K")\",\"view_secret_key\":\"$(g sk_view "$K")\"}")
+  jq -r '.result.migrations[0].witness_json // empty' <<<"$R" > "$DATA/$s.json"
+  [ -s "$DATA/$s.json" ] || { echo "$R"; fail "no $s witness"; }
+  E=$("$ZK/pq-exec" "$DATA/$s.json") || fail "pq-exec $s"
+  row "path 3 seed, $s, coinbase (execute only)" "$(g cycles "$E")" "$(g execute_ms "$E")" - - -
 done
+ok "every seed scheme of equation 8 holds in the guest"
 
-# submit the proofs: the daemon runs pq-verify and merges
-for name in seed keys spendkey; do
-  printf '{"jsonrpc":"2.0","id":0,"method":"pq_submit_migration","params":{"proof":"%s"}}' "$(od -An -v -tx1 "$DATA/$name.proof" | tr -d ' \n')" > "$DATA/$name.req"
-  R=$(curl -sf "http://127.0.0.1:$P/json_rpc" -H 'Content-Type: application/json' --data-binary @"$DATA/$name.req") || fail "submit $name"
-  jq -e '.result.migration.accepted' <<<"$R" >/dev/null || { echo "$R" | head -c 2000; fail "proof $name not accepted"; }
-  ok "$name proof accepted by monerod (pq-verify $(jq '.result.migration.verify_ms' <<<"$R") ms, incl. start)"
+pqw alice new > "$DATA/alice.addr"
+pqw bob new > "$DATA/bob.addr"
+ALICE=$(g address "$(cat "$DATA/alice.addr")")
+BOB=$(g address "$(cat "$DATA/bob.addr")")
+
+# path 3 with the default wallet's 25 words: both RingCT outputs, migrated at once
+echo "proving the seed-path migrations of the default wallet..."
+timed mig_seed pqw alice migrate --words "$H_SEED"
+[ "$(grep -c '^migration .*migrated' "$DATA/mig_seed.out")" = 2 ] || { cat "$DATA/mig_seed.out"; fail "seed migrations"; }
+mig_rows mig_seed "path 3 seed (default wallet), RingCT"
+ok "path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK"
+
+for s in polyseed cake; do
+  echo "proving the $s migration..."
+  timed "mig_$s" pqw alice migrate --scheme "$s" --seed-derived "$(g seed_derived "${SK[$s]}")"
+  grep -q '^migration .*migrated' "$DATA/mig_$s.out" || { cat "$DATA/mig_$s.out"; fail "$s migration"; }
+  mig_rows "mig_$s" "path 3 seed, $s, coinbase"
 done
-R=$(curl -sf "http://127.0.0.1:$P/json_rpc" -H 'Content-Type: application/json' --data-binary @"$DATA/seed.req")
-jq -e '.result.migration.accepted == false' <<<"$R" >/dev/null || fail "the same proof was accepted twice"
-ok "the same proof again: refused ($(jq -r '.result.migration.reason' <<<"$R"))"
+ok "path 3: polyseed (PBKDF2-HMAC-SHA256) and cake (secp256k1) seeds migrated by STARK"
 
-KI=$(jq -c '[.statement.legacy_key_image]' "$DATA/w/seed.json")
-S=$(d pq_migration_status "{\"key_images\":$KI}")
-[ "$(jq -r '.result.statuses[0].status' <<<"$S")" = migrated ] || { echo "$S"; fail "seed proof status"; }
-ok "seed path proof: migrated at once"
+# paths 2 and 1 for two of F's outputs, to Bob: they wait for the delay
+F_KIS=$(d pq_build_witness "{\"path\":\"spend_key_and_view_key\",\"spend_secret_key\":\"$(g sk_spend "$F")\",\"view_secret_key\":\"$(g sk_view "$F")\"}" \
+  | jq -r '[.result.migrations[] | select(.accepted) | .key_image] | join(" ")')
+read -r KI1 KI2 _ <<<"$F_KIS"
+[ -n "${KI2:-}" ] || fail "F has fewer than two unspent outputs"
+echo "proving the key-path migrations..."
+timed mig_keys pqw bob migrate --keys "$(g sk_spend "$F")" "$(g sk_view "$F")" --only "$KI1"
+timed mig_spend pqw bob migrate --spend-key "$(g sk_spend "$F")" "$(g sk_view "$F")" --only "$KI2"
+grep -q 'waiting' "$DATA/mig_keys.out" && grep -q 'waiting' "$DATA/mig_spend.out" || { cat "$DATA"/mig_keys.out "$DATA"/mig_spend.out; fail "key paths not waiting"; }
+mig_rows mig_keys "path 2 spend + view key"
+mig_rows mig_spend "path 1 spend key"
+[ "$(bal bob)" = 0 ] || fail "waiting migrations are spendable already"
+d pq_time_update "{\"time\":$(( $(date +%s) + 7200 ))}" >/dev/null
+[ "$(g unspent_outputs "$(pqw bob balance)")" = 2 ] || fail "the delay did not end the wait"
+ok "paths 2 and 1: waiting, then migrated after the delay"
+
+# the legacy outputs are frozen: H cannot spend them on the legacy chain any more
+w restore_deterministic_wallet "{\"filename\":\"h2\",\"password\":\"\",\"seed\":\"$H_SEED\",\"restore_height\":0}" >/dev/null
+w refresh '{}' >/dev/null
+R=$(w transfer "{\"destinations\":[{\"amount\":1000000000000,\"address\":\"$(g address "$X")\"}],\"priority\":0}")
+jq -e '.error.message | test("rejected by daemon")' <<<"$R" >/dev/null || { echo "$R"; fail "a migrated output was spent on the legacy chain"; }
+w close_wallet '{}' >/dev/null
+kill "$WPID"; wait "$WPID" || true; WPID=
+ok "legacy spend of migrated outputs rejected"
+
+# PQ transfer 1: Alice -> Bob, 4 XMR from two inputs, fee 0.01 XMR
+A0=$(bal alice)
+B0=$(bal bob)
+echo "proving PQ transfer 1..."
+timed tx1 pqw alice transfer "$BOB" 4000000000000 --fee 10000000000
+tx_row tx1
+A1=$(bal alice)
+[ "$A1" = $(( A0 - 4010000000000 )) ] || fail "Alice's balance after transfer 1: $A1"
+[ "$(bal bob)" = $(( B0 + 4000000000000 )) ] || fail "Bob did not receive transfer 1"
+ok "PQ transfer 1: Alice paid Bob 4 XMR; both wallets found their outputs by the notes"
+
+# PQ transfer 2: Bob -> Alice, 1 XMR; keep the request
+echo "proving PQ transfer 2..."
+timed tx2 pqw bob transfer "$ALICE" 1000000000000 --save-request "$DATA/tx2.req"
+tx_row tx2
+[ "$(bal alice)" = $(( A1 + 1000000000000 )) ] || fail "Alice did not receive transfer 2"
+ok "PQ transfer 2: Bob paid Alice 1 XMR"
+
+R=$(dfile "$DATA/tx2.req")
+jq -e '.result.accepted == false' <<<"$R" >/dev/null || { echo "$R" | head -c 500; fail "a replayed transfer was accepted"; }
+ok "the same transfer again: refused ($(jq -r '.result.reason' <<<"$R" | cut -c1-40)...)"
+
+# rollback of the last PQ merge (transfer 2): Alice's new output goes, Bob's inputs are unspent again
 I=$(d pq_migration_info '{}')
-[ "$(jq '.result.zk_migrations' <<<"$I")" = 3 ] && [ "$(jq '.result.frozen' <<<"$I")" = 3 ] || { echo "$I"; fail "info"; }
-ok "3 STARK migrations merged, 3 legacy key images frozen"
+[ "$(jq '.result.pq_transfers' <<<"$I")" = 2 ] || { echo "$I"; fail "info pq_transfers"; }
+d pq_rollback "{\"state\":\"pq\",\"merge\":$(( $(jq '.result.pq_merges' <<<"$I") - 1 ))}" >/dev/null
+[ "$(jq '.result.pq_transfers' <<<"$(d pq_migration_info '{}')")" = 1 ] || fail "rollback"
+[ "$(bal alice)" = "$A1" ] || fail "Alice's wallet did not follow the rollback"
+ok "rollback of the last PQ merge: transfer 2 undone, the wallet rescans"
 
-# restart: the log is replayed, and every proof is checked again by pq-verify
+# the proof of transfer 2 with one note changed: refused (the proof commits to the notes)
+jq -c '.params.notes[0] |= (if .[0:2] == "00" then "01" else "00" end) + .[2:]' "$DATA/tx2.req" > "$DATA/tx2-bad.req"
+R=$(dfile "$DATA/tx2-bad.req")
+jq -e '.result.accepted == false' <<<"$R" >/dev/null || fail "a transfer with a changed note was accepted"
+ok "the transfer with a changed note: refused"
+
+# the untouched proof of transfer 2 again: accepted, its key images are free after the rollback
+R=$(dfile "$DATA/tx2.req")
+jq -e '.result.accepted' <<<"$R" >/dev/null || { echo "$R" | head -c 500; fail "transfer 2 after the rollback"; }
+[ "$(bal alice)" = $(( A1 + 1000000000000 )) ] || fail "Alice after transfer 2 again"
+ok "transfer 2 submitted again after the rollback: accepted"
+
+# restart: the log is replayed and every STARK checked again by pq-verify
 kill "$PID"; wait "$PID" || true; PID=
 start
 t=$(date +%s%N)
 I=$(d pq_migration_info '{}')
 replay_ms=$(( ($(date +%s%N) - t) / 1000000 ))
-[ "$(jq '.result.zk_migrations' <<<"$I")" = 3 ] || { echo "$I"; fail "replay"; }
-ok "restart: 3 proofs verified again from the log in ${replay_ms} ms"
+[ "$(jq '.result.zk_migrations' <<<"$I")" = 6 ] && [ "$(jq '.result.pq_transfers' <<<"$I")" = 2 ] || { echo "$I"; fail "replay"; }
+[ "$(bal alice)" = $(( A1 + 1000000000000 )) ] || fail "Alice's balance after the restart"
+ok "restart: 6 migrations, 3 transfers and a rollback replayed; every proof verified again in ${replay_ms} ms"
 
+VERIFY_MS=$(grep -o 'daemon_verify_ms [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{print $2}')
 {
   echo
-  echo "verify ms: the STARK check alone, in pq-prove. monerod runs pq-verify per proof (program start + setup + check)."
-  echo "restart with 3 STARK migrations in the log (verify all again): ${replay_ms} ms"
-  echo "For comparison, a standard 1 in -> 2 out tx is 1507 bytes; its RingCT signature takes about 60 ms to make and"
-  echo "13 ms to check on a laptop (pq-bench)."
+  echo "Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path"
+  echo "(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key"
+  echo "images and the amount balance. Each PQ output also has a $(( 1088 + 72 + 16 ))-byte ML-KEM-768 note for its owner."
+  echo "monerod checks a proof by running pq-verify (program start, setup, check): ${VERIFY_MS} ms."
+  echo "Restart with 6 migrations and 3 transfers in the log, all proofs checked again: ${replay_ms} ms."
+  echo "For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms"
+  echo "to make and 10-13 ms to check (pq-bench, one thread)."
 } >> "$RESULTS"
 cat "$RESULTS"
-echo "all PQ STARK migration tests passed"
+echo "all PQ STARK tests passed"

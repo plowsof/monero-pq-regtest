@@ -16,5 +16,8 @@ namespace pq_frozen
   // adds the key images and writes the list back to disk
   bool add(const std::vector<crypto::key_image>& key_images);
 
+  // replaces the whole list (after a rollback of the migration) and writes it to disk
+  bool replace(const std::vector<crypto::key_image>& key_images);
+
   std::size_t size();
 }

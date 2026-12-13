@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use tiny_keccak::{Hasher, Keccak};
 
 mod hash_to_point;
+pub mod kdf;
+pub mod address;
+pub mod transfer;
 pub use hash_to_point::hash_to_ec;
 
 #[cfg(feature = "json")]
@@ -21,8 +24,6 @@ pub const PATH_SPEND_KEY: u8 = 0;
 pub const PATH_SPEND_KEY_AND_VIEW_KEY: u8 = 1;
 pub const PATH_SEED: u8 = 2;
 
-/// The only key derivation scheme of equation 8 proved so far: sk_spend = reduce(Keccak256(seed_derived_bytes)).
-pub const SCHEME_WALLET2_ELECTRUM_HASHED: u8 = 5;
 
 /// The point H of the amount commitments.
 const H_BYTES: [u8; 32] = [
@@ -189,6 +190,53 @@ pub fn leaf_hash(l: &LegacyOutput) -> [u8; 32] {
     keccak(&[&leaf_bytes(l)])
 }
 
+/// zero_hashes()[h]: the root of an empty subtree of height h.
+pub fn zero_hashes() -> Vec<[u8; 32]> {
+    let mut z = vec![[0u8; 32]; MERKLE_DEPTH + 1];
+    for i in 0..MERKLE_DEPTH {
+        z[i + 1] = keccak(&[&z[i], &z[i]]);
+    }
+    z
+}
+
+/// What the guest program reads: a migration or a PQ transfer.
+#[derive(Clone, Serialize, Deserialize)]
+pub enum GuestInput {
+    Migration(Input),
+    Transfer(transfer::Transfer),
+}
+
+/// What the guest program commits: a tag byte (0 migration, 1 transfer), then the public values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GuestPublic {
+    Migration(PublicValues),
+    Transfer(transfer::TransferPublic),
+}
+
+impl GuestPublic {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            GuestPublic::Migration(p) => [vec![0u8], p.to_bytes()].concat(),
+            GuestPublic::Transfer(p) => [vec![1u8], p.to_bytes()].concat(),
+        }
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        match b.first()? {
+            0 => PublicValues::from_bytes(&b[1..]).map(GuestPublic::Migration),
+            1 => transfer::TransferPublic::from_bytes(&b[1..]).map(GuestPublic::Transfer),
+            _ => None,
+        }
+    }
+}
+
+pub fn guest(input: &GuestInput) -> Result<GuestPublic, &'static str> {
+    match input {
+        GuestInput::Migration(i) => relation(i).map(GuestPublic::Migration),
+        GuestInput::Transfer(t) => transfer::transfer_relation(t).map(GuestPublic::Transfer),
+    }
+}
+
 pub fn merkle_root_from_path(leaf: [u8; 32], index: u64, path: &[[u8; 32]]) -> Option<[u8; 32]> {
     if path.len() != MERKLE_DEPTH || index >= (1u64 << MERKLE_DEPTH) {
         return None;
@@ -309,18 +357,16 @@ pub fn relation(input: &Input) -> Result<PublicValues, &'static str> {
         if (k + reduce(&w.address_secret_key)).to_bytes() != w.output_secret_key {
             return Err("equation 6");
         }
-        // 8f. sk_spend = reduce(Keccak256(seed_derived_bytes)), sk_view = reduce(Keccak256(sk_spend))
-        if w.key_derivation_scheme != SCHEME_WALLET2_ELECTRUM_HASHED {
-            return Err("equation 8: only wallet2_electrum_hashed is proved so far");
+        // 8. the keys from seed_derived_bytes, by scheme; wallet2_electrum has no hash before sk_spend and is refused
+        if w.key_derivation_scheme == kdf::WALLET2_ELECTRUM {
+            return Err("equation 8a: wallet2_electrum is refused on path 3");
         }
-        if w.seed_derived.len() != 32 {
-            return Err("equation 8f.1: seed_derived_bytes must be 32 bytes");
+        let (spend, view) = kdf::derive_keys(w.key_derivation_scheme, &w.seed_derived).ok_or("equation 8: bad scheme or seed bytes")?;
+        if spend != w.spend_secret_key {
+            return Err("equation 8 (spend key)");
         }
-        if hs(&[&w.seed_derived]).to_bytes() != w.spend_secret_key {
-            return Err("equation 8f.1");
-        }
-        if hs(&[&w.spend_secret_key]).to_bytes() != w.view_secret_key {
-            return Err("equation 8f.2");
+        if view != w.view_secret_key {
+            return Err("equation 8 (view key)");
         }
         // 9. subaddress scalar
         let m = if w.subaddress_major == 0 && w.subaddress_minor == 0 {

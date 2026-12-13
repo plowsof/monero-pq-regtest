@@ -65,6 +65,15 @@ namespace pq_frozen
     return save_locked();
   }
 
+  bool replace(const std::vector<crypto::key_image>& key_images)
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    frozen.clear();
+    for (const crypto::key_image& key_image : key_images)
+      frozen.insert(key_image);
+    return save_locked();
+  }
+
   std::size_t size()
   {
     std::lock_guard<std::mutex> guard(lock);

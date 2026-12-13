@@ -1824,6 +1824,9 @@ private:
     void finish_rescan_bc_keep_key_images(uint64_t transfer_height, const crypto::hash &hash);
     void enable_dns(bool enable) { m_use_dns = enable; }
     void set_offline(bool offline = true);
+    // new and restored seeds without a hash before the spend key (wallet2_electrum), as released wallets make them
+    void set_legacy_seed(bool legacy) { m_legacy_seed = legacy; }
+    bool has_pq_hashed_seed() const { return m_pq_hashed_seed; }
     bool is_offline() const { return m_offline; }
 
     uint64_t credits() const { return m_rpc_payment_state.credits; }
@@ -2019,6 +2022,12 @@ private:
     cryptonote::network_type m_nettype;
     uint64_t m_kdf_rounds;
     std::string seed_language; /*!< Language of the mnemonics (seed). */
+    // Post-quantum migration PoC: the 25 words encode seed_derived_bytes, and sk_spend = reduce(Keccak256(them))
+    // (wallet2_electrum_hashed), so a quantum computer that finds sk_spend from the public key does not learn the
+    // seed, and only the seed can make a path 3 migration proof.
+    bool m_legacy_seed = false;
+    bool m_pq_hashed_seed = false;
+    crypto::secret_key m_pq_seed_derived;
     bool is_old_file_format; /*!< Whether the wallet file is of an old file format */
     bool m_watch_only; /*!< no spend key */
     bool m_multisig; /*!< if > 1 spend secret key will not match spend public key */
