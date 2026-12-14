@@ -127,8 +127,8 @@ What to weigh:
 - **The notes stay on the chain forever.** An attacker can store them now and decrypt them years later. A level
   that is fine for a short-lived session key is less fine for a permanent public record. ML-KEM-512 also has the
   thinnest margin of the three: some cryptographers argue it falls short of level 1.
-- **Address length is the main cost of a higher level.** Even ML-KEM-512 makes the address about 9 times longer
-  than a Monero address (95 characters, 69 bytes).
+- **Address length is the main cost of a higher level.** Even ML-KEM-512 makes the address 12 times the bytes of
+  a Monero address (69 bytes, 95 characters); ML-KEM-768 makes it 18 times.
 
 So ML-KEM-768 stays: the bigger choices change less than 0.5% of a transfer, while the chain keeps the notes for good.
 
