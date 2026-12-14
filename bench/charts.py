@@ -76,7 +76,7 @@ def main():
 
     dot_chart(
         "size-per-tx.png",
-        "A STARK in every transaction makes it 530 times bigger; one per block, 14 times",
+        "An SP1 proof in every transaction makes it 530 times bigger; one per block, 14 times",
         "Bytes on chain for a 1 in -> 2 out transaction",
         [
             ("Monero today", 1507, TODAY),
@@ -93,7 +93,7 @@ def main():
     )
     dot_chart(
         "make-tx.png",
-        "Making a PQ proof takes minutes on a server; a Monero tx takes 60 ms on a laptop",
+        "Making an SP1 proof takes minutes on a server; a Monero tx takes 60 ms on a laptop",
         "Time for a wallet to make the proof (PQ: 36-core Xeon, SP1 compressed STARK)",
         [
             ("Monero today (laptop, 1 thread)", 0.06, TODAY),
@@ -111,19 +111,19 @@ def main():
     )
     dot_chart(
         "verify-tx.png",
-        "A PQ proof takes 7 times longer to check; one per block would be 2 ms a tx, under today's 13 ms",
+        "An SP1 proof takes 7 times longer to check; one per block is about 3 ms a tx, under today's 13 ms",
         "Time for a node to check one transaction",
         [
             ("Monero today (laptop, 1 thread)", 0.013, TODAY),
             ("PQ, proof check (sp1-verifier)", 0.086, PQ),
             ("PQ, proof check by monerod, pq-verify started each time", 0.103, PQ),
-            (f"PQ, one proof per block, per tx ({per_block:.0f} txs share it)", 0.086 / per_block, PQ_LIGHT),
+            (f"PQ, one proof per block, per tx ({per_block:.0f} txs share it)", 0.146 / 42, PQ_LIGHT),
         ],
         human_seconds,
         "seconds (log scale)",
         [0.001, 0.01, 0.1, 1],
         "Today: pq-bench, the checks monerod runs. PQ: round 2 check time; round 3 restart (9 proofs, 927 ms). "
-        "Per block = estimate.",
+        "Per block: a 42-proof aggregate, 146 ms (bench/results/agg-scaling.txt).",
     )
 
     # bench/results/ram-sweep.txt: peak RAM of pq-prove under SP1 settings (same 36-core box)
@@ -139,7 +139,7 @@ def main():
     ram += RAM_EXTRA
     dot_chart(
         "ram.png",
-        "A PQ proof needs 16-70 GB of RAM; a Monero transaction needs 12 MB",
+        "An SP1 proof needs 16-70 GB of RAM; a Monero transaction needs 12 MB",
         "Peak memory to make one proof (PQ: SP1 compressed STARK; fewer workers = less RAM, more time)",
         ram,
         lambda gb: f"{gb * 1000:,.0f} MB" if gb < 1 else f"{gb:,.{0 if gb >= 10 else 1}f} GB",

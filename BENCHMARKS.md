@@ -1,13 +1,28 @@
 # Benchmarks: post-quantum Monero (this proof of concept) against Monero today
 
 Monero today is fast and small, but not post-quantum. This proof of concept moves outputs to a post-quantum state
-and spends them with SP1 STARK proofs, which are hash-based. Each proof makes a transaction about 530 times bigger
+and spends them with SP1 STARK proofs, which are hash-based. Each SP1 proof makes a transaction about 530 times bigger
 and takes minutes and 16-70 GB of RAM to make. With one proof per block, the chain grows about 8 times faster than
 today. Without its proof, a PQ transaction is about the same size as today's.
 
 All numbers are measured: today's Monero on mainnet and with `pq-bench`, the PQ side with the full regtest test
 (`tests/pq_migration/zk-e2e.sh`) on a rented 36-core server. Every run is in [bench/results/](bench/results/); the
 charts come from [bench/charts.py](bench/charts.py).
+
+## Read this first: these are SP1 numbers, not the floor for post-quantum Monero
+
+The proofs here come from SP1, a general zkVM: it proves that a RISC-V program ran, then wraps that in its own
+recursion, so every proof is about 1.27 MB (790 KB with zstd) and costs about 2 minutes and 16+ GB of RAM whatever it
+proves. A PQ transfer is only 90,000 cycles of work; nearly all of its cost is SP1's.
+
+Designs built for the job are much smaller. A STARK made only for the transfer's checks, with a proof-friendly hash
+(such as Poseidon2), is typically 100-300 KB; lattice-based ring signatures are tens of KB, on different security
+assumptions. A dedicated transfer prover for this PoC is planned, to measure that here. The notes (1,176 bytes per
+output, ML-KEM-768) and the migration (one time for each output, and it must check today's elliptic-curve keys) are
+the same in any design.
+
+So read the PQ columns as "what a working PoC with off-the-shelf tools costs today", not as the price of
+post-quantum Monero.
 
 ## At a glance
 

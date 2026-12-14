@@ -10,6 +10,10 @@ built into the daemon, so it can be tried on a local regtest chain.
 
 All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md).
 
+The PQ sizes and times below are those of SP1, a general zkVM, whose proofs are about 1.27 MB whatever they prove.
+A STARK made only for a transfer is typically 100-300 KB: see
+[BENCHMARKS.md](BENCHMARKS.md#read-this-first-these-are-sp1-numbers-not-the-floor-for-post-quantum-monero).
+
 | | standard Monero tx, 1 in -> 2 out | PQ transfer, 1 in -> 2 out | PQ migration of 1 output | PQ migration, 8 outputs in one proof |
 |---|---|---|---|---|
 | size | **1.5 KB** (whole tx) | **1.27 MB** proof + 2.3 KB notes (~800 KB with zstd) | **1.27 MB** + 40 B note | **1.27 MB** in all, 159 KB per output |
