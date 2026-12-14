@@ -118,3 +118,7 @@ nbproject
 __pycache__/
 *.pyc
 *.log
+
+# Rust sources of the PQ tools (bin/ above is for build output)
+!pq-zk/script/src/bin/
+!pq-zk/relation/src/bin/
