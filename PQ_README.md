@@ -31,7 +31,8 @@ With SP1, a PQ transfer is about **520 times bigger**, **7 times slower to check
 to make; almost all of that is SP1's fixed cost, whatever the proof contains. With the dedicated STARK it is **87
 times bigger**, **faster to check than today's** and takes under half a second on a laptop. SP1 numbers: round 4
 ([bench/results/round4-full.txt](bench/results/round4-full.txt)); dedicated, round 5:
-[bench/results/p3-transfer.txt](bench/results/p3-transfer.txt). The details and how they were measured are under
+[bench/results/p3-transfer.txt](bench/results/p3-transfer.txt); the full regtest test with dedicated transfers
+checked by monerod passed in round 5 ([bench/results/round5-full.txt](bench/results/round5-full.txt)). The details and how they were measured are under
 [Results](#results) and [Benchmark of the transparent kind](#benchmark-of-the-transparent-kind).
 
 ### Chain growth: today and after the switch
