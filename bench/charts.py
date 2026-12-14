@@ -86,7 +86,7 @@ def main():
 
     dot_chart(
         "size-per-tx.png",
-        "An SP1 proof makes a transaction 530 times bigger; a dedicated STARK, 87-120 times",
+        "A proof in every tx: 87-120 times today's size; one proof per block: about 6 times",
         "Bytes on chain for a 1 in -> 2 out transaction",
         [
             ("Monero today", 1507, TODAY),
@@ -94,7 +94,7 @@ def main():
             ("PQ, SP1 proof in every tx, zstd", proof_zstd + tx_data, PQ),
             ("PQ, dedicated STARK in every tx, 100 bits", ded_tx, DEDICATED),
             ("PQ, dedicated STARK in every tx, 128 bits", d128_tx, DEDICATED_128),
-            (f"PQ, one SP1 proof per block ({per_block:.0f} txs share it)", proof_zstd / per_block + tx_data, PQ_LIGHT),
+            (f"PQ, one folded proof per block ({per_block:.0f} txs share it)", 252355 / per_block + tx_data, PQ_LIGHT),
             ("PQ, one proof per block, proofs pruned", tx_data, PQ_LIGHT),
         ],
         human_bytes,
@@ -133,7 +133,7 @@ def main():
             ("PQ, dedicated STARK, 128 bits (laptop, 1 thread)", d128_verify, DEDICATED_128),
             ("PQ, SP1 proof check (sp1-verifier)", 0.086, PQ),
             ("PQ, SP1 check by monerod, pq-verify started each time", 0.103, PQ),
-            (f"PQ, one SP1 proof per block, per tx ({per_block:.0f} share it)", 0.146 / 42, PQ_LIGHT),
+            (f"PQ, one folded proof per block, per tx ({per_block:.0f} share it; server)", 0.0148 / 42, PQ_LIGHT),
         ],
         human_seconds,
         "seconds (log scale)",
@@ -181,11 +181,12 @@ def chain_growth_chart():
         # round 5: 128 KB proof (100 bits proven, it holds the public values) + two notes
         "PQ, dedicated STARK in every tx, 128 bits": (178652 + 2352) * tx_per_day * 365 / 1e9,
         "PQ, dedicated STARK in every tx, 100 bits": (128194 + 2352) * tx_per_day * 365 / 1e9,
-        "PQ, one SP1 proof per block": (720 * 792450 + tx_per_day * tx_data) * 365 / 1e9,
+        # p3-block.txt: 252,355 bytes for a block of 42 folded transfer proofs, whatever the size
+        "PQ, one proof per block": (720 * 252355 + tx_per_day * tx_data) * 365 / 1e9,
         "Monero today": today_day * 365,
     }
     colours = {"PQ, dedicated STARK in every tx, 128 bits": DEDICATED_128,
-               "PQ, dedicated STARK in every tx, 100 bits": DEDICATED, "PQ, one SP1 proof per block": PQ,
+               "PQ, dedicated STARK in every tx, 100 bits": DEDICATED, "PQ, one proof per block": PQ,
                "Monero today": TODAY}
     years = [y / 4 for y in range(0, 21)]
     fig, ax = plt.subplots(figsize=(9.6, 5.4), dpi=150)
@@ -213,7 +214,7 @@ def chain_growth_chart():
     fig.text(0.012, 0.905, "Log scale: each step is about 3x. Today's volume held flat (it grew 24% last year).",
              fontsize=10, color=TEXT2)
     fig.text(0.012, 0.02, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. Dedicated STARK: "
-             "round 5, security proven; per block: SP1 aggregate.", fontsize=8.5, color=TEXT2)
+             "round 5, security proven; per block: 42 dedicated proofs folded into one (p3-block.txt).", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.08, right=0.58, top=0.85, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)

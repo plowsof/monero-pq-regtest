@@ -1,13 +1,91 @@
 # Benchmarks: post-quantum Monero (this proof of concept) against Monero today
 
 Monero today is fast and small, but not post-quantum. This proof of concept moves outputs to a post-quantum state
-and spends them with SP1 STARK proofs, which are hash-based. Each SP1 proof makes a transaction about 530 times bigger
-and takes minutes and 16-70 GB of RAM to make. With one proof per block, the chain grows about 8 times faster than
-today. Without its proof, a PQ transaction is about the same size as today's.
+and spends them with hash-based STARK proofs. With a proof in every transaction the chain grows about 50 times
+faster than today; with the block's proofs folded into one proof per block, about 3.4 times faster.
 
 All numbers are measured: today's Monero on mainnet and with `pq-bench`, the PQ side with the full regtest test
 (`tests/pq_migration/zk-e2e.sh`) on a rented 36-core server. Every run is in [bench/results/](bench/results/); the
 charts come from [bench/charts.py](bench/charts.py).
+
+## What it means for a wallet, a node and a miner
+
+Three designs are compared:
+
+- **Monero today**: elliptic-curve ring signatures (CLSAG) and range proofs (Bulletproofs+). Not post-quantum.
+- **PQ, proof in every transaction**: each transaction carries its own zero-knowledge STARK proof (128 KB), every node
+  checks it, and it stays on the chain. This is the code on `master` (release v0.2), run end to end on regtest.
+- **PQ, one proof per block**: wallets make the same per-transaction proof and nodes check it when it is relayed. The
+  block producer then folds all of a block's transaction proofs into one proof (252 KB whatever the block size), and
+  only that proof is kept on the chain. Branch `v0.3-block`: measured with its own tool and tests; monerod does not
+  use it yet.
+
+Volume is today's mainnet: 30,347 transactions a day, about 42 a block, held flat. PQ figures are 1 in -> 2 out at
+100 bits proven. "Computed" means worked out from measured sizes and times, not timed end to end.
+
+**Wallet**
+
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block |
+|---|---|---|---|
+| make a transaction | 60 ms, laptop | 0.38 s, laptop, 1 thread (0.21 s on 2) | same |
+| peak RAM | 12 MB | 73 MB | same |
+| transaction sent | 1.5 KB | 131 KB | 131 KB (its proof is relayed, then not kept) |
+| scan a 2-output transaction that is not yours | 135 us | 34 us (2 x 17 us, ML-KEM-768) | same |
+| data per output to scan | 9 bytes, plus 32 per transaction | 1,176 bytes | same |
+| move an old output to PQ, once per output | - | 139 s and 24.6 GB on a 36-core server (235 s, 16.3 GB with 1 worker); not zero-knowledge | same |
+| security | about 128 bits; broken by a quantum computer | 100 bits proven (about 50 against a quantum computer) | same |
+
+**Node**
+
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block |
+|---|---|---|---|
+| on chain per transaction | 1.5 KB | 131 KB | 8.6 KB (6 KB share of the block proof + 2.6 KB notes) |
+| chain growth a day | 77 MB | 4.0 GB | 260 MB, computed |
+| chain growth a year | 28 GB | 1.4 TB | 95 GB, computed |
+| full node in 5 years | 440 GB | 7.5 TB | about 775 GB, computed (about 440 GB if block proofs are deleted after checking, but then new nodes cannot re-check old blocks) |
+| relay traffic a day, each transaction once | 77 MB | 4.0 GB | 4.0 GB |
+| check | 13 ms a transaction | 7.7 ms a transaction | 15 ms a block, whatever its size |
+| CPU a day, running node | about 7 min | about 4 min | about 4 min checking relayed transactions + 11 s checking blocks |
+| initial sync of one year: download at 100 Mbit/s | 37 min | 32 h | 2.1 h, computed |
+| initial sync of one year: checking, 1 thread | 40 h | 24 h | about 1 h, computed |
+
+The sync rows compare a full re-check on one thread. monerod today uses every core and skips most checks below its
+checkpoints, so a real sync today is much faster than 40 h.
+
+**Miner (block producer)**
+
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block |
+|---|---|---|---|
+| proof-of-work | unchanged | unchanged | unchanged |
+| extra work for each block | none | none | fold the block's transaction proofs into one: 42 proofs in 109 s on a 36-core server with pairs folded in parallel (16 GB RAM); 180 s one at a time (1.5 GB) |
+| left to do once the block's last transaction is in | none | none | 15 s, if it folds each transaction as it arrives. The 158 s of folding before that is more than the 2-minute block time on this server, so it needs one about 1.5 times faster (or two) to keep up |
+| hardware | any | any | a server; a rented 36-core one costs about $0.11 an hour |
+
+### How one proof per block keeps every transaction proven
+
+Nothing is given up in post-quantum security. Every transaction is still proven by its own STARK, made by the wallet
+and checked by every node that relays it. The block producer then proves, with another STARK, "I checked every
+transaction proof in this block and each was valid": the STARK verifier itself runs inside a circuit (recursion). That
+proof is hash-based too (Poseidon2, the same hashes), at 100 bits proven at every layer, so a node that checks it
+knows every transaction proof was valid and the proofs themselves need not be kept.
+
+Each transaction's key images (so double spends are still caught), output commitments and notes stay on the chain;
+only the proofs go. The block proof is checked against a hash chain of exactly those transactions' statements, so it
+cannot be used for other transactions, a changed one, another order or a missing one (all four are tested).
+
+What it costs instead:
+
+- **Work for the block producer**: folding takes a server (table above).
+- **More code to trust**: the recursion library (Plonky3 recursion) is unaudited, and this PoC patches it.
+- **Old proofs are gone**: a transaction's own proof cannot be re-checked later, only its block's proof, which proves
+  the same thing.
+- **Relay traffic is unchanged**: the per-transaction proofs still cross the network once.
+- **Privacy**: each transaction proof is zero-knowledge. The folding layers are not, but all they take in is
+  transaction proofs that were public in the mempool, not keys or amounts.
+
+How it is built: [pq-zk/p3-block](https://github.com/plowsof/monero-pq-regtest/tree/v0.3-block/pq-zk/p3-block);
+results in [bench/results/p3-block.txt](https://github.com/plowsof/monero-pq-regtest/blob/v0.3-block/bench/results/p3-block.txt)
+and [bench/results/scan.txt](https://github.com/plowsof/monero-pq-regtest/blob/v0.3-block/bench/results/scan.txt).
 
 ## Read this first: these are SP1 numbers, not the floor for post-quantum Monero
 
