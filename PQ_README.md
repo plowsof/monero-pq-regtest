@@ -8,6 +8,8 @@ built into the daemon, so it can be tried on a local regtest chain.
 
 ## Post-quantum vs today's Monero
 
+All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md).
+
 | | standard Monero tx, 1 in -> 2 out | PQ transfer, 1 in -> 2 out | PQ migration of 1 output | PQ migration, 8 outputs in one proof |
 |---|---|---|---|---|
 | size | **1.5 KB** (whole tx) | **1.27 MB** proof + 2.3 KB notes (~800 KB with zstd) | **1.27 MB** + 40 B note | **1.27 MB** in all, 159 KB per output |
