@@ -39,15 +39,16 @@ checked by monerod passed in round 5 ([bench/results/round5-full.txt](bench/resu
 
 ![Projected full node size over 5 years for each design](bench/charts/chain-growth.png)
 
-| | Monero today | PQ, dedicated STARK in every tx (v0.2) | PQ, one SP1 proof per block | PQ, per block, proofs pruned |
-|---|---|---|---|---|
-| on chain per 1 in -> 2 out tx | 1.5 KB | 131 KB (128 KB proof + 2.3 KB notes) | 21 KB (2.6 KB + its share of the block proof) | 2.6 KB |
-| chain growth a day | 77 MB | 4.0 GB | 649 MB | 78 MB |
-| chain growth a year | 28 GB | 1.4 TB | 237 GB | 29 GB |
-| full node in 5 years | 440 GB | 7.5 TB | 1.5 TB | 442 GB |
-| a node's CPU to check a day of txs | about 7 min | about 4 min | about 1 min | about 1 min |
+| | Monero today | PQ, dedicated STARK in every tx, 100 bits (v0.2) | PQ, dedicated STARK, 128 bits | PQ, one SP1 proof per block | PQ, per block, proofs pruned |
+|---|---|---|---|---|---|
+| on chain per 1 in -> 2 out tx | 1.5 KB | 131 KB (128 KB proof + 2.3 KB notes) | 181 KB | 21 KB (2.6 KB + its share of the block proof) | 2.6 KB |
+| chain growth a day | 77 MB | 4.0 GB | 5.5 GB | 649 MB | 78 MB |
+| chain growth a year | 28 GB | 1.4 TB | 2.0 TB | 237 GB | 29 GB |
+| full node in 5 years | 440 GB | 7.5 TB | 10.3 TB | 1.5 TB | 442 GB |
+| a node's CPU to check a day of txs | about 7 min | about 4 min | about 5 min | about 1 min | about 1 min |
 
-The dedicated STARK is at 100 bits of proven security (round 5). SP1 proofs in every transaction (v0.1.0, 8.8 TB a
+The dedicated STARK's security is proven (round 5); 100 bits is the default, 128 bits matches Monero's classical
+security today. SP1 proofs in every transaction (v0.1.0, 8.8 TB a
 year) are no longer projected: on v0.2, transfers use the dedicated STARK.
 
 Today's numbers are mainnet, read from a node: 30 days to 2026-12-14, 30,347 transactions and 77 MB a day, full node

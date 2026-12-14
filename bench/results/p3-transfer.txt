@@ -22,7 +22,7 @@ threads 2
 16 in -> 16 out  proof  168544 bytes  prove   1673.1 ms  check   9.90 ms  (best of 5)
 peak RAM 73220 KB
 
-128 bits proven (blowup 16, 56 queries), 1 in -> 2 out, 1 thread: proof 179,965 bytes, prove 0.79 s, check 10.4 ms.
+128 bits proven (blowup 16, 56 queries), 1 in -> 2 out, 1 thread, 6 proofs: 175,643-179,965 bytes (mean 178,652), prove 0.66-0.81 s, check 9.7-10.5 ms; peak RAM 20 MB (examples/bits128.rs).
 
 What a proof is made of, 1 in -> 2 out, before this round (examples/breakdown.rs): main trace openings 46%,
 quotient 17%, Merkle paths of the other trees 18%, out-of-domain values 9%, FRI layers 8%.

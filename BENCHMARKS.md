@@ -24,7 +24,7 @@ same output tree and commitments as monerod on the v0.2 branch. Round 5, laptop
 |---|---|---|---|---|---|
 | SP1 compressed (v0.1.0) | about 100 bits, not zero-knowledge | 1,273 KB (792 KB zstd) | 80 s, 36-core server | 86 ms | 19 GB |
 | **dedicated STARK, zero-knowledge (v0.2)** | **100 bits, proven** | **128 KB** | **0.38 s, 1 thread; 0.21 s, 2** | **7.7 ms** | **73 MB** |
-| dedicated STARK, zero-knowledge | 128 bits, proven | 180 KB | 0.79 s, 1 thread | 10.4 ms | 73 MB |
+| dedicated STARK, zero-knowledge | 128 bits, proven | 179 KB | 0.7 s, 1 thread | 10 ms | 20 MB (one proof) |
 | dedicated STARK, 16 in -> 16 out | 100 bits, proven | 169 KB | 1.7 s, 2 threads | 9.9 ms | 73 MB |
 
 Security is proven FRI security (the Johnson bound): log2(blowup)/2 bits a query, plus 16 bits of grinding; blowup
@@ -54,17 +54,30 @@ post-quantum Monero.
 | | Monero today | PQ, dedicated STARK in every tx (v0.2) | PQ, SP1 proof in every tx (v0.1.0) | PQ, one SP1 proof per block |
 |---|---|---|---|---|
 | post-quantum | no (elliptic curves) | yes (hash-based STARK, zero-knowledge, 100 bits proven) | yes, but not zero-knowledge | yes, but not zero-knowledge |
-| on chain per 1 in -> 2 out tx | 1.5 KB | 131 KB | 795 KB (zstd) | 21 KB (its share of the block proof + 2.6 KB) |
-| chain growth a year, at today's volume | 28 GB | 1.4 TB | (replaced by the dedicated STARK) | 237 GB |
-| wallet: make a tx | 60 ms, laptop, 1 thread | 0.38 s, laptop, 1 thread | 80 s, 36-core server | 80 s, then 14 min for the block producer |
+| on chain per 1 in -> 2 out tx | 1.5 KB | 131 KB (128 bits: 181 KB) | 795 KB (zstd) | 21 KB (its share of the block proof + 2.6 KB) |
+| chain growth a year, at today's volume | 28 GB | 1.4 TB (128 bits: 2.0 TB) | (replaced by the dedicated STARK) | 237 GB |
+| wallet: make a tx | 60 ms, laptop, 1 thread | 0.38 s, laptop, 1 thread (128 bits: 0.7 s) | 80 s, 36-core server | 80 s, then 14 min for the block producer |
 | wallet: peak RAM | 12 MB | 73 MB | 19 GB (16 GB at the least) | as per tx; the block producer 36 GB |
-| node: check a tx | 13 ms | 7.7 ms | 86 ms (103 ms through monerod) | about 3 ms (146 ms for a 42-tx block) |
-| node: check a day of txs | about 7 min | about 4 min | about 44 min | about 1 min |
+| node: check a tx | 13 ms | 7.7 ms (128 bits: 10 ms) | 86 ms (103 ms through monerod) | about 3 ms (146 ms for a 42-tx block) |
+| node: check a day of txs | about 7 min | about 4 min (128 bits: 5 min) | about 44 min | about 1 min |
 | receive: data for each output to be found | 9 bytes (encrypted amount, view tag) + a 32-byte tx key | 1,176-byte ML-KEM-768 note | 1,176-byte ML-KEM-768 note | as per tx |
 
 ## Chain growth
 
 ![Projected full node size over 5 years for each design](bench/charts/chain-growth.png)
+
+| | Monero today | PQ, dedicated STARK in every tx, 100 bits | PQ, dedicated STARK in every tx, 128 bits | PQ, one SP1 proof per block | PQ, per block, proofs pruned |
+|---|---|---|---|---|---|
+| on chain per 1 in -> 2 out tx | 1.5 KB | 131 KB | 181 KB | 21 KB | 2.6 KB |
+| chain growth a day | 77 MB | 4.0 GB | 5.5 GB | 649 MB | 78 MB |
+| chain growth a year | 28 GB | 1.4 TB | 2.0 TB | 237 GB | 29 GB |
+| full node in 5 years | 440 GB | 7.5 TB | 10.3 TB | 1.5 TB | 442 GB |
+| a node's CPU to check a day of txs | about 7 min | about 4 min | about 5 min | about 1 min | about 1 min |
+
+Security is proven, not conjectured (see [Read this first](#read-this-first-these-are-sp1-numbers-not-the-floor-for-post-quantum-monero)).
+Against a quantum attacker each is about half: 100 bits is about 50, 128 bits about 64 (the level of AES-128). Monero
+today is about 128 bits against classical attackers. SP1 proofs in every transaction (8.8 TB a year) are no longer
+projected: on v0.2, transfers use the dedicated STARK.
 
 From a node on mainnet, 30 days to 2026-12-14: 30,347 transactions and 77 MB a day; a full node holds 299 GB. The
 projection holds that volume flat, though it grew 24% over the past year. "Proofs pruned" means a node deletes each
