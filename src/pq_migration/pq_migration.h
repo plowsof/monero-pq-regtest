@@ -127,10 +127,11 @@ namespace pq_migration
     ~manager();
 
     bool migrate(const migrate_request& request, std::vector<migrate_item>& items, std::string& error);
-    // a STARK proof made by pq-prove; the statement comes from its public values
-    // note: the encrypted note of the new output, for its owner's wallet
-    bool submit(const std::vector<std::uint8_t>& proof, const std::vector<std::uint8_t>& note, migrate_item& item,
-                std::string& error);
+    // a STARK proof made by pq-prove or pq-wallet; the statements come from its public values. A batch proof covers
+    // several migrations and commits to the hash of their notes (one per migration, in order); a single migration
+    // proof takes at most one note, which it does not bind.
+    bool submit(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
+                std::vector<migrate_item>& items, std::string& error);
     // a PQ transfer: its STARK proof and the encrypted note of each new output
     bool submit_transfer(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
                          transfer_result& result, std::string& error);
@@ -162,8 +163,10 @@ namespace pq_migration
     static bool transfer_hook(const PQHF16::PQState& state, const PQHF16::PQTransferTransaction& transfer);
     void chain_time_update();
     std::vector<std::array<std::uint8_t, 32>> merkle_path(std::uint64_t index) const;
+    // a migration proof (OK) or a batch of migrations (OKB, with its notes hash)
     bool run_verifier(const std::vector<std::uint8_t>& proof, std::array<std::uint8_t, 32>& root,
-                      PQHF16::MigrationProof::Statement& statement, std::uint64_t& ms, std::string& error);
+                      std::vector<PQHF16::MigrationProof::Statement>& statements, bool& batch,
+                      std::array<std::uint8_t, 32>& notes_hash, std::uint64_t& ms, std::string& error);
     static bool zk_hook(const PQHF16::MigrationProof::Statement& statement, const std::vector<std::uint8_t>& proof);
 
     cryptonote::core& m_core;
@@ -185,7 +188,7 @@ namespace pq_migration
     std::string m_verifier;
     bool m_require_zk;
     // proofs pq-verify accepted, by Keccak of the proof bytes, so a merge does not run it twice
-    std::map<std::array<std::uint8_t, 32>, PQHF16::MigrationProof::Statement> m_verified;
+    std::map<std::array<std::uint8_t, 32>, std::vector<PQHF16::MigrationProof::Statement>> m_verified;
     std::uint64_t m_zk_migrations;
 
     // the Merkle tree of PQ outputs: leaves, and each root with the output count it first had

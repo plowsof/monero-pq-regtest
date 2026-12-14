@@ -20,7 +20,7 @@ pub struct ProveStats {
 impl ProveStats {
     pub fn print(&self, mode: &str) {
         println!("cycles: {}", self.cycles);
-        println!("setup_ms: {}", self.setup_ms);
+        println!("setup_ms: {}", self.setup_ms); // client, execution and keys
         println!("mode: {mode}");
         println!("prove_ms: {}", self.prove_ms);
         println!("verify_ms: {}", self.verify_ms);
@@ -45,13 +45,14 @@ pub fn prove(input: &GuestInput, mode: &str) -> Result<(Vec<u8>, GuestPublic, Pr
     if mode != "core" && mode != "compressed" {
         return Err(format!("mode must be core or compressed (STARKs only), not {mode}"));
     }
-    let (_, cycles, _) = execute(input)?;
-    let mut stats = ProveStats { cycles, ..Default::default() };
+    pq_relation::guest(input).map_err(|e| format!("the relation does not hold: {e}"))?;
     let mut stdin = SP1Stdin::new();
     stdin.write(input);
-    let client = ProverClient::builder().cpu().build();
-
+    // one client for the cycle count, the setup and the proof: building it is the slow part of starting
     let start = std::time::Instant::now();
+    let client = ProverClient::builder().cpu().build();
+    let (_, report) = client.execute(ELF, stdin.clone()).run().map_err(|e| format!("execution failed: {e}"))?;
+    let mut stats = ProveStats { cycles: report.total_instruction_count(), ..Default::default() };
     let pk = client.setup(ELF).map_err(|e| format!("setup failed: {e}"))?;
     stats.setup_ms = start.elapsed().as_millis();
 

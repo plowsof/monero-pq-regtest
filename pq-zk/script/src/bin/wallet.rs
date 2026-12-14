@@ -5,8 +5,9 @@
 //!   pq-wallet <file> refresh | balance          scan the PQ outputs of the daemon
 //!   pq-wallet <file> migrate (--words "25 words" | --scheme S --seed-derived HEX | --keys SPEND VIEW
 //!                            | --spend-key SPEND VIEW)
-//!                            [--only KEY_IMAGE,...]
-//!                                                prove (STARK) and submit the migration of every legacy output
+//!                            [--only KEY_IMAGE,...] [--batch N]
+//!                                                prove (STARK) and submit the migration of every legacy output,
+//!                                                N outputs per proof (default and most: 64)
 //!   pq-wallet <file> transfer <PQ address> <amount> [--fee N] [--save-request FILE]
 //!                                                prove (STARK) and submit a PQ transfer
 //! Options: --daemon http://127.0.0.1:28081 (the unrestricted RPC port), --mode compressed|core.
@@ -14,12 +15,13 @@
 //! Keys, from a 32-byte master secret: spend key k = H("pq_spend_key" || master); address key apk = H("pq_apk" || k);
 //! ML-KEM-768 decapsulation key from the 64-byte seed H("pq_kem_d" || master) || H("pq_kem_z" || master).
 //! Notes (one per output, so its owner finds it): ML-KEM-768 ciphertext || (rho, amount, randomness) encrypted with a
-//! Keccak stream under H("pq_note_key" || shared key) || 16-byte Keccak MAC.
+//! Keccak stream under H("pq_note_key" || shared key) || 16-byte Keccak MAC. A migration pays the wallet itself, so
+//! its note is a 40-byte self-note (pq_relation::selfnote): no KEM, rho and randomness come from k and the key image.
 
 use ml_kem::ml_kem_768::{Ciphertext, DecapsulationKey, EncapsulationKey};
 use ml_kem::{Decapsulate, KeyExport, Seed, B32};
 use pq_relation::transfer::{self as tr, NewOutput, SpentOutput, Transfer};
-use pq_relation::{kdf, keccak, GuestInput, GuestPublic};
+use pq_relation::{kdf, keccak, selfnote, GuestInput, GuestPublic, MigrationBatch, MAX_BATCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -190,7 +192,10 @@ fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
             let amount_c = h32(o["amount_commitment"].as_str().unwrap());
             w.leaves.push(hex::encode(tr::pq_leaf(&owner, &amount_c)));
             let note = hex::decode(o["note"].as_str().unwrap_or("")).unwrap_or_default();
-            if let Some((rho, amount, r)) = decrypt_note(&keys.dk, &note) {
+            let opened = decrypt_note(&keys.dk, &note).or_else(|| {
+                selfnote::open(&keys.k, &note).map(|(ki, a)| (selfnote::rho(&keys.k, &ki), a, selfnote::randomness(&keys.k, &ki)))
+            });
+            if let Some((rho, amount, r)) = opened {
                 if tr::owner_commitment(&keys.apk, &rho) == owner && tr::amount_commitment(amount, &r) == amount_c {
                     w.outputs.push(Owned {
                         index,
@@ -258,42 +263,67 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
     if let Some(m) = opt(args, "--subaddress-minor-max") {
         params["subaddress_minor_max"] = json!(m.parse::<u32>().unwrap_or(50));
     }
+    let batch_size = opt(args, "--batch").map(|b| b.parse::<usize>().unwrap_or_else(|_| die("--batch N"))).unwrap_or(MAX_BATCH);
+    if batch_size == 0 || batch_size > MAX_BATCH {
+        die(format!("--batch is 1 to {MAX_BATCH}"));
+    }
     let listed = rpc(daemon, "pq_build_witness", params.clone()).unwrap_or_else(|e| die(e));
     let entries = listed["migrations"].as_array().cloned().unwrap_or_default();
-    let mut done = 0;
+    let mut todo = Vec::new();
     for e in &entries {
         let ki = e["key_image"].as_str().unwrap_or("").to_string();
-        if !e["accepted"].as_bool().unwrap_or(false) {
+        if e["accepted"].as_bool().unwrap_or(false) {
+            todo.push(ki);
+        } else {
             println!("skipped {ki}: {}", e["reason"].as_str().unwrap_or(""));
-            continue;
         }
-        // a new owner commitment for each new output, so the new outputs of one wallet do not look alike
-        let rho = random32();
-        let mut p = params.clone();
-        p["key_images"] = json!([ki]);
-        p["pq_owner_commitment"] = json!(hex::encode(tr::owner_commitment(&keys.apk, &rho)));
-        let built = rpc(daemon, "pq_build_witness", p).unwrap_or_else(|e| die(e));
-        let entry = &built["migrations"][0];
-        let witness: Value = serde_json::from_str(entry["witness_json"].as_str().unwrap_or("")).unwrap_or_else(|e| die(e));
-        let input = pq_zk_tools::input_from_json(&witness).unwrap_or_else(|e| die(e));
-        let amount = input.witness.amount;
-        let note = encrypt_note(&keys.ek, &rho, amount, &input.witness.pq_amount_randomness);
-        let (proof, _, stats) = pq_zk_tools::prove(&GuestInput::Migration(input), mode).unwrap_or_else(|e| die(e));
-        let r = rpc(daemon, "pq_submit_migration", json!({"proof": hex::encode(&proof), "note": hex::encode(&note)})).unwrap_or_else(|e| die(e));
-        let m = &r["migration"];
-        if !m["accepted"].as_bool().unwrap_or(false) {
-            die(format!("migration of {ki} refused: {}", m["reason"].as_str().unwrap_or("")));
+    }
+    let mut done = 0;
+    for chunk in todo.chunks(batch_size) {
+        // each new output gets its own owner commitment (rho from k and the key image), so they do not look alike
+        let mut inputs = Vec::new();
+        let mut notes = Vec::new();
+        let mut amounts = Vec::new();
+        for ki in chunk {
+            let ki_bytes = h32(ki);
+            let mut p = params.clone();
+            p["key_images"] = json!([ki]);
+            p["pq_owner_commitment"] = json!(hex::encode(tr::owner_commitment(&keys.apk, &selfnote::rho(&keys.k, &ki_bytes))));
+            let built = rpc(daemon, "pq_build_witness", p).unwrap_or_else(|e| die(e));
+            let entry = &built["migrations"][0];
+            let witness: Value = serde_json::from_str(entry["witness_json"].as_str().unwrap_or("")).unwrap_or_else(|e| die(e));
+            let mut input = pq_zk_tools::input_from_json(&witness).unwrap_or_else(|e| die(e));
+            let amount = input.witness.amount;
+            input.witness.pq_amount_randomness = selfnote::randomness(&keys.k, &ki_bytes);
+            input.statement.pq_amount_commitment = tr::amount_commitment(amount, &input.witness.pq_amount_randomness);
+            notes.push(selfnote::make(&keys.k, &ki_bytes, amount));
+            amounts.push(amount);
+            inputs.push(input);
         }
-        let status = rpc(daemon, "pq_migration_status", json!({"key_images": [ki]})).unwrap_or_else(|e| die(e));
+        let batch = MigrationBatch { inputs, notes_hash: tr::notes_hash(&notes) };
+        let (proof, _, stats) = pq_zk_tools::prove(&GuestInput::MigrationBatch(batch), mode).unwrap_or_else(|e| die(e));
+        let notes_hex: Vec<String> = notes.iter().map(hex::encode).collect();
+        let r = rpc(daemon, "pq_submit_migration", json!({"proof": hex::encode(&proof), "notes": notes_hex})).unwrap_or_else(|e| die(e));
+        let results = r["migrations"].as_array().cloned().unwrap_or_default();
+        let status = rpc(daemon, "pq_migration_status", json!({"key_images": chunk})).unwrap_or_else(|e| die(e));
+        for (i, ki) in chunk.iter().enumerate() {
+            let m = results.iter().find(|m| m["key_image"].as_str() == Some(ki.as_str())).unwrap_or(&Value::Null);
+            if !m["accepted"].as_bool().unwrap_or(false) {
+                die(format!("migration of {ki} refused: {}", m["reason"].as_str().unwrap_or("no answer")));
+            }
+            println!("migration {ki}: amount {}, {}", amounts[i], status["statuses"][i]["status"].as_str().unwrap_or("?"));
+            done += 1;
+        }
         println!(
-            "migration {ki}: amount {amount}, {}, cycles {}, prove_ms {}, proof_bytes {}, daemon_verify_ms {}",
-            status["statuses"][0]["status"].as_str().unwrap_or("?"),
+            "batch: {} migrations, cycles {}, setup_ms {}, prove_ms {}, proof_bytes {}, note_bytes {}, daemon_verify_ms {}",
+            chunk.len(),
             stats.cycles,
+            stats.setup_ms,
             stats.prove_ms,
             stats.proof_bytes,
-            m["verify_ms"]
+            notes.iter().map(Vec::len).sum::<usize>(),
+            results.first().map(|m| m["verify_ms"].clone()).unwrap_or(Value::Null)
         );
-        done += 1;
     }
     println!("migrated: {done}");
     refresh(w, keys, daemon);

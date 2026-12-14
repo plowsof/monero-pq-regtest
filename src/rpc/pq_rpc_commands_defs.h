@@ -87,11 +87,13 @@ namespace cryptonote
     {
       std::string proof;
       std::string note;
+      std::vector<std::string> notes;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_request_base)
         KV_SERIALIZE(proof)
         KV_SERIALIZE_OPT(note, std::string())
+        KV_SERIALIZE_OPT(notes, std::vector<std::string>())
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<request_t> request;
@@ -99,10 +101,12 @@ namespace cryptonote
     struct response_t: public rpc_response_base
     {
       pq_migration_entry migration;
+      std::vector<pq_migration_entry> migrations;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
         KV_SERIALIZE(migration)
+        KV_SERIALIZE(migrations)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;

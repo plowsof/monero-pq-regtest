@@ -13,6 +13,7 @@ mod hash_to_point;
 pub mod kdf;
 pub mod address;
 pub mod transfer;
+pub mod selfnote;
 pub use hash_to_point::hash_to_ec;
 
 #[cfg(feature = "json")]
@@ -199,18 +200,100 @@ pub fn zero_hashes() -> Vec<[u8; 32]> {
     z
 }
 
-/// What the guest program reads: a migration or a PQ transfer.
+/// The most legacy outputs one migration proof may cover.
+pub const MAX_BATCH: usize = 64;
+
+/// Several migrations in one proof, against one legacy root, bound to the hash of their notes (as a transfer is),
+/// so nobody who relays the proof can swap a note.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MigrationBatch {
+    pub inputs: Vec<Input>,
+    pub notes_hash: [u8; 32],
+}
+
+/// What a batch proof makes public: the root, the notes hash, and each migration's statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchPublic {
+    pub legacy_root: [u8; 32],
+    pub notes_hash: [u8; 32],
+    pub items: Vec<PublicValues>,
+}
+
+impl BatchPublic {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.legacy_root.to_vec();
+        out.extend_from_slice(&self.notes_hash);
+        out.extend_from_slice(&(self.items.len() as u32).to_le_bytes());
+        for p in &self.items {
+            out.extend_from_slice(&p.statement_key_image);
+            out.extend_from_slice(&p.pq_owner_commitment);
+            out.extend_from_slice(&p.pq_amount_commitment);
+            out.push(p.path);
+        }
+        out
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        if b.len() < 68 {
+            return None;
+        }
+        let n = u32::from_le_bytes(b[64..68].try_into().ok()?) as usize;
+        if n == 0 || n > MAX_BATCH || b.len() != 68 + 97 * n {
+            return None;
+        }
+        let legacy_root: [u8; 32] = b[..32].try_into().ok()?;
+        let a = |off: usize| -> [u8; 32] { b[off..off + 32].try_into().unwrap() };
+        let items = (0..n)
+            .map(|i| {
+                let o = 68 + 97 * i;
+                PublicValues {
+                    legacy_root,
+                    statement_key_image: a(o),
+                    pq_owner_commitment: a(o + 32),
+                    pq_amount_commitment: a(o + 64),
+                    path: b[o + 96],
+                }
+            })
+            .collect();
+        Some(Self { legacy_root, notes_hash: b[32..64].try_into().ok()?, items })
+    }
+}
+
+/// Every migration of the batch holds, all against one root, with distinct key images.
+pub fn batch_relation(batch: &MigrationBatch) -> Result<BatchPublic, &'static str> {
+    if batch.inputs.is_empty() || batch.inputs.len() > MAX_BATCH {
+        return Err("a batch has 1 to MAX_BATCH migrations");
+    }
+    let mut items: Vec<PublicValues> = Vec::with_capacity(batch.inputs.len());
+    for input in &batch.inputs {
+        let p = relation(input)?;
+        if let Some(first) = items.first() {
+            if p.legacy_root != first.legacy_root {
+                return Err("the migrations of a batch use one legacy root");
+            }
+        }
+        if items.iter().any(|q| q.statement_key_image == p.statement_key_image) {
+            return Err("a key image twice in one batch");
+        }
+        items.push(p);
+    }
+    Ok(BatchPublic { legacy_root: items[0].legacy_root, notes_hash: batch.notes_hash, items })
+}
+
+/// What the guest program reads: a migration, a PQ transfer, or a batch of migrations.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum GuestInput {
     Migration(Input),
     Transfer(transfer::Transfer),
+    MigrationBatch(MigrationBatch),
 }
 
-/// What the guest program commits: a tag byte (0 migration, 1 transfer), then the public values.
+/// What the guest program commits: a tag byte (0 migration, 1 transfer, 2 migration batch), then the public values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GuestPublic {
     Migration(PublicValues),
     Transfer(transfer::TransferPublic),
+    MigrationBatch(BatchPublic),
 }
 
 impl GuestPublic {
@@ -218,6 +301,7 @@ impl GuestPublic {
         match self {
             GuestPublic::Migration(p) => [vec![0u8], p.to_bytes()].concat(),
             GuestPublic::Transfer(p) => [vec![1u8], p.to_bytes()].concat(),
+            GuestPublic::MigrationBatch(p) => [vec![2u8], p.to_bytes()].concat(),
         }
     }
 
@@ -225,6 +309,7 @@ impl GuestPublic {
         match b.first()? {
             0 => PublicValues::from_bytes(&b[1..]).map(GuestPublic::Migration),
             1 => transfer::TransferPublic::from_bytes(&b[1..]).map(GuestPublic::Transfer),
+            2 => BatchPublic::from_bytes(&b[1..]).map(GuestPublic::MigrationBatch),
             _ => None,
         }
     }
@@ -234,6 +319,7 @@ pub fn guest(input: &GuestInput) -> Result<GuestPublic, &'static str> {
     match input {
         GuestInput::Migration(i) => relation(i).map(GuestPublic::Migration),
         GuestInput::Transfer(t) => transfer::transfer_relation(t).map(GuestPublic::Transfer),
+        GuestInput::MigrationBatch(b) => batch_relation(b).map(GuestPublic::MigrationBatch),
     }
 }
 

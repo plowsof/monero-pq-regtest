@@ -849,35 +849,50 @@ bool manager::run_verifier_line(const std::vector<std::uint8_t>& proof, std::str
   return true;
 }
 
-bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root, MigrationProof::Statement& statement,
+bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root,
+                           std::vector<MigrationProof::Statement>& statements, bool& batch, node32& notes,
                            std::uint64_t& ms, std::string& error)
 {
   std::string line;
   if (!run_verifier_line(proof, line, ms, error))
     return false;
-  if (line.compare(0, 3, "OK ") != 0)
+  batch = line.compare(0, 4, "OKB ") == 0;
+  if (!batch && line.compare(0, 3, "OK ") != 0)
   {
     error = "this is not a migration proof";
     return false;
   }
-  std::istringstream fields(line.substr(3));
-  std::string root_hex, ki_hex, owner_hex, amount_hex;
-  unsigned path = 0;
-  if (!(fields >> root_hex >> ki_hex >> owner_hex >> amount_hex >> path) || path > 2
-      || !parse_key32(root_hex, root) || !parse_key32(ki_hex, statement.legacy_key_image.bytes))
+  std::istringstream fields(line.substr(batch ? 4 : 3));
+  std::string root_hex;
+  std::size_t n = 1;
+  bool ok = static_cast<bool>(fields >> root_hex) && parse_key32(root_hex, root);
+  if (ok && batch)
   {
-    error = "cannot read the verifier output: " + line;
+    std::string notes_hex;
+    ok = static_cast<bool>(fields >> notes_hex >> n) && parse_key32(notes_hex, notes) && n >= 1 && n <= 64;
+  }
+  statements.clear();
+  for (std::size_t i = 0; ok && i < n; ++i)
+  {
+    std::string ki_hex, owner_hex, amount_hex;
+    unsigned path = 0;
+    std::array<std::uint8_t, 32> owner, amount;
+    MigrationProof::Statement st = {};
+    ok = static_cast<bool>(fields >> ki_hex >> owner_hex >> amount_hex >> path) && path <= 2
+         && parse_key32(ki_hex, st.legacy_key_image.bytes) && parse_key32(owner_hex, owner)
+         && parse_key32(amount_hex, amount);
+    if (!ok)
+      break;
+    st.pq_output.owner_commitment.bytes.assign(owner.begin(), owner.end());
+    st.pq_output.amount_commitment.bytes.assign(amount.begin(), amount.end());
+    st.path = static_cast<MigrationPath>(path);
+    statements.push_back(st);
+  }
+  if (!ok)
+  {
+    error = "cannot read the verifier output: " + line.substr(0, 300);
     return false;
   }
-  std::array<std::uint8_t, 32> owner, amount;
-  if (!parse_key32(owner_hex, owner) || !parse_key32(amount_hex, amount))
-  {
-    error = "cannot read the verifier output: " + line;
-    return false;
-  }
-  statement.pq_output.owner_commitment.bytes.assign(owner.begin(), owner.end());
-  statement.pq_output.amount_commitment.bytes.assign(amount.begin(), amount.end());
-  statement.path = static_cast<MigrationPath>(path);
   return true;
 }
 
@@ -888,16 +903,17 @@ bool manager::zk_hook(const MigrationProof::Statement& statement, const std::vec
   if (!self)
     return false;
   const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()));
-  MigrationProof::Statement proved;
+  std::vector<MigrationProof::Statement> proved;
   auto it = self->m_verified.find(id);
   if (it != self->m_verified.end())
     proved = it->second;
   else
   {
-    node32 root;
+    node32 root, notes;
+    bool batch = false;
     std::uint64_t ms = 0;
     std::string error;
-    if (!self->run_verifier(proof, root, proved, ms, error))
+    if (!self->run_verifier(proof, root, proved, batch, notes, ms, error))
     {
       MWARNING("PQ migration: " << error);
       return false;
@@ -907,10 +923,14 @@ bool manager::zk_hook(const MigrationProof::Statement& statement, const std::vec
       MWARNING("PQ migration: the proof is against a legacy root this node does not know");
       return false;
     }
+    self->m_verified[id] = proved;
   }
-  return proved.legacy_key_image.bytes == statement.legacy_key_image.bytes && proved.path == statement.path
-      && proved.pq_output.owner_commitment.bytes == statement.pq_output.owner_commitment.bytes
-      && proved.pq_output.amount_commitment.bytes == statement.pq_output.amount_commitment.bytes;
+  for (const MigrationProof::Statement& p : proved)
+    if (p.legacy_key_image.bytes == statement.legacy_key_image.bytes && p.path == statement.path
+        && p.pq_output.owner_commitment.bytes == statement.pq_output.owner_commitment.bytes
+        && p.pq_output.amount_commitment.bytes == statement.pq_output.amount_commitment.bytes)
+      return true;
+  return false;
 }
 
 // pq-verify on a transfer proof prints "OKT <pq_root> <fee> <notes_hash> <n_in> <key_image>... <n_out>
@@ -1218,8 +1238,8 @@ bool manager::apply_rollback(bool by_pq_merge, std::uint64_t merge_id, bool writ
   return true;
 }
 
-bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<std::uint8_t>& note, migrate_item& item,
-                     std::string& error)
+bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
+                     std::vector<migrate_item>& items, std::string& error)
 {
   std::lock_guard<std::mutex> guard(m_lock);
   if (!prepare(error))
@@ -1230,56 +1250,84 @@ bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<s
     return false;
   }
 
-  node32 root;
-  MigrationProof::Statement statement = {};
+  node32 root, proved_notes;
+  std::vector<MigrationProof::Statement> statements;
+  bool batch = false;
   std::uint64_t ms = 0;
-  if (!run_verifier(proof, root, statement, ms, error))
+  if (!run_verifier(proof, root, statements, batch, proved_notes, ms, error))
     return false;
-  item = {};
-  item.verify_ms = ms;
-  item.key_image = to_hex(statement.legacy_key_image.bytes);
-  item.legacy_root = to_hex(root);
-  item.pq_owner_commitment = to_hex(statement.pq_output.owner_commitment.bytes);
-  item.pq_amount_commitment = to_hex(statement.pq_output.amount_commitment.bytes);
-  if (m_known_roots.count(root) == 0)
+  if (batch)
   {
-    item.reason = "the proof is against a legacy root this node does not know";
-    return true;
+    // the proof commits to its notes: a relay cannot swap them
+    std::vector<PQOwnedOutput> with_notes(notes.size());
+    for (std::size_t i = 0; i < notes.size(); ++i)
+      with_notes[i].note.bytes = notes[i];
+    if (notes.size() != statements.size())
+    {
+      error = "give one note per migration of the batch";
+      return false;
+    }
+    if (notes_hash(with_notes) != proved_notes)
+    {
+      error = "the notes do not match the proof";
+      return false;
+    }
   }
-
-  const MigrationStatus before = migration_status(m_legacy_state, m_migration_state, statement.legacy_key_image);
-  if (before.type == MigrationStatusType::spent)
+  else if (notes.size() > 1)
   {
-    item.reason = "the legacy output is spent";
-    return true;
-  }
-  if (before.type == MigrationStatusType::migrated)
-  {
-    item.reason = "already migrated";
-    return true;
-  }
-  std::vector<bool> in_pool;
-  if (m_core.are_key_images_spent_in_pool({from32<crypto::key_image>(statement.legacy_key_image.bytes)}, in_pool)
-      && !in_pool.empty() && in_pool[0])
-  {
-    item.reason = "a legacy spend of this output is in the pool";
-    return true;
+    error = "a single migration proof takes one note";
+    return false;
   }
 
   const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()));
-  m_verified[id] = statement;
-  MigrationTransaction t = {};
-  t.type = MigrationTransactionType::legacy_output;
-  t.legacy_output.legacy_key_image = statement.legacy_key_image;
-  t.legacy_output.pq_output = statement.pq_output;
-  t.legacy_output.path = statement.path;
-  t.legacy_output.pq_output.note.bytes = note;
-  t.legacy_output.proof.zk_proof = proof;
-  if (apply({t}, true))
-    item.accepted = true;
-  else
-    item.reason = before.type == MigrationStatusType::waiting ? "already waiting; only the seed path can replace it"
-                                                              : "refused by the migration state";
+  m_verified[id] = statements;
+  items.assign(statements.size(), migrate_item{});
+  for (std::size_t i = 0; i < statements.size(); ++i)
+  {
+    const MigrationProof::Statement& statement = statements[i];
+    migrate_item& item = items[i];
+    item.verify_ms = ms;
+    item.key_image = to_hex(statement.legacy_key_image.bytes);
+    item.legacy_root = to_hex(root);
+    item.pq_owner_commitment = to_hex(statement.pq_output.owner_commitment.bytes);
+    item.pq_amount_commitment = to_hex(statement.pq_output.amount_commitment.bytes);
+    if (m_known_roots.count(root) == 0)
+    {
+      item.reason = "the proof is against a legacy root this node does not know";
+      continue;
+    }
+    const MigrationStatus before = migration_status(m_legacy_state, m_migration_state, statement.legacy_key_image);
+    if (before.type == MigrationStatusType::spent)
+    {
+      item.reason = "the legacy output is spent";
+      continue;
+    }
+    if (before.type == MigrationStatusType::migrated)
+    {
+      item.reason = "already migrated";
+      continue;
+    }
+    std::vector<bool> in_pool;
+    if (m_core.are_key_images_spent_in_pool({from32<crypto::key_image>(statement.legacy_key_image.bytes)}, in_pool)
+        && !in_pool.empty() && in_pool[0])
+    {
+      item.reason = "a legacy spend of this output is in the pool";
+      continue;
+    }
+    MigrationTransaction t = {};
+    t.type = MigrationTransactionType::legacy_output;
+    t.legacy_output.legacy_key_image = statement.legacy_key_image;
+    t.legacy_output.pq_output = statement.pq_output;
+    t.legacy_output.path = statement.path;
+    if (i < notes.size())
+      t.legacy_output.pq_output.note.bytes = notes[i];
+    t.legacy_output.proof.zk_proof = proof;
+    if (apply({t}, true))
+      item.accepted = true;
+    else
+      item.reason = before.type == MigrationStatusType::waiting ? "already waiting; only the seed path can replace it"
+                                                                : "refused by the migration state";
+  }
   return true;
 }
 

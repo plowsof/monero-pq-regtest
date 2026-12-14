@@ -50,29 +50,43 @@ namespace cryptonote
       error_resp.message = "proof must be the hex of a pq-prove proof file";
       return false;
     }
-    std::string note;
-    if (!epee::string_tools::parse_hexstr_to_binbuff(req.note, note))
+    std::vector<std::string> hex_notes = req.notes;
+    if (!req.note.empty())
+      hex_notes.insert(hex_notes.begin(), req.note);
+    std::vector<std::vector<std::uint8_t>> notes;
+    for (const std::string& h : hex_notes)
     {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
-      error_resp.message = "note must be hex";
-      return false;
+      std::string note;
+      if (!epee::string_tools::parse_hexstr_to_binbuff(h, note))
+      {
+        error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+        error_resp.message = "notes must be hex";
+        return false;
+      }
+      notes.emplace_back(note.begin(), note.end());
     }
-    pq_migration::migrate_item item = {};
+    std::vector<pq_migration::migrate_item> items;
     std::string error;
-    if (!m_pq->submit(std::vector<std::uint8_t>(bin.begin(), bin.end()), std::vector<std::uint8_t>(note.begin(), note.end()),
-                      item, error))
+    if (!m_pq->submit(std::vector<std::uint8_t>(bin.begin(), bin.end()), notes, items, error))
     {
       error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
       error_resp.message = error;
       return false;
     }
-    res.migration.key_image = item.key_image;
-    res.migration.accepted = item.accepted;
-    res.migration.reason = item.reason;
-    res.migration.pq_owner_commitment = item.pq_owner_commitment;
-    res.migration.pq_amount_commitment = item.pq_amount_commitment;
-    res.migration.legacy_root = item.legacy_root;
-    res.migration.verify_ms = item.verify_ms;
+    for (const pq_migration::migrate_item& item : items)
+    {
+      pq_migration_entry e = {};
+      e.key_image = item.key_image;
+      e.accepted = item.accepted;
+      e.reason = item.reason;
+      e.pq_owner_commitment = item.pq_owner_commitment;
+      e.pq_amount_commitment = item.pq_amount_commitment;
+      e.legacy_root = item.legacy_root;
+      e.verify_ms = item.verify_ms;
+      res.migrations.push_back(e);
+    }
+    if (!res.migrations.empty())
+      res.migration = res.migrations.front();
     res.status = CORE_RPC_STATUS_OK;
     return true;
   }

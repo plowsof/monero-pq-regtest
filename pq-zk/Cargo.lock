@@ -2711,6 +2711,7 @@ dependencies = [
 name = "pq-zk-tools"
 version = "0.1.0"
 dependencies = [
+ "bincode",
  "hex",
  "ml-kem",
  "pq-relation",
@@ -2718,6 +2719,7 @@ dependencies = [
  "serde_json",
  "sp1-build",
  "sp1-sdk",
+ "sp1-verifier",
 ]
 
 [[package]]

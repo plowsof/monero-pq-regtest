@@ -60,13 +60,14 @@ timed() {
   /usr/bin/time -v "$@" > "$DATA/$name.out" 2> "$DATA/$name.time" || { tail -30 "$DATA/$name.time"; cat "$DATA/$name.out"; fail "$name"; }
 }
 peak() { awk -F': ' '/Maximum resident/{printf "%.1f", $2/1048576}' "$DATA/$1.time"; }
-mig_rows() { # name, label: one row per migration line of pq-wallet migrate
-  local m
+mig_rows() { # name, label: one row per proof (batch line) of pq-wallet migrate
+  local m n
   while read -r m; do
-    row "$2" "$(sed -n 's/.*cycles \([0-9]*\).*/\1/p' <<<"$m")" - \
+    n=$(sed -n 's/^batch: \([0-9]*\) migrations.*/\1/p' <<<"$m")
+    row "$2, $n in one proof" "$(sed -n 's/.*cycles \([0-9]*\).*/\1/p' <<<"$m")" - \
       "$(sed -n 's/.*prove_ms \([0-9]*\).*/\1/p' <<<"$m" | awk '{printf "%.1f", $1/1000}')" "$(peak "$1")" \
       "$(sed -n 's/.*proof_bytes \([0-9]*\).*/\1/p' <<<"$m")"
-  done < <(grep '^migration ' "$DATA/$1.out")
+  done < <(grep '^batch: ' "$DATA/$1.out")
 }
 tx_row() { # name
   local t
@@ -168,6 +169,17 @@ d pq_time_update "{\"time\":$(( $(date +%s) + 7200 ))}" >/dev/null
 [ "$(g unspent_outputs "$(pqw bob balance)")" = 2 ] || fail "the delay did not end the wait"
 ok "paths 2 and 1: waiting, then migrated after the delay"
 
+# batching: 8 of X's coinbase outputs (path 2) in one proof, to Carol
+X_KIS=$(d pq_build_witness "{\"path\":\"spend_key_and_view_key\",\"spend_secret_key\":\"$(g sk_spend "$X")\",\"view_secret_key\":\"$(g sk_view "$X")\"}" \
+  | jq -r '[.result.migrations[] | select(.accepted) | .key_image][0:8] | join(",")')
+[ "$(tr ',' '\n' <<<"$X_KIS" | grep -c .)" = 8 ] || fail "X has fewer than 8 unspent outputs"
+pqw carol new >/dev/null
+echo "proving 8 migrations in one proof..."
+timed mig_batch8 pqw carol migrate --keys "$(g sk_spend "$X")" "$(g sk_view "$X")" --only "$X_KIS"
+[ "$(grep -c '^migration .*waiting' "$DATA/mig_batch8.out")" = 8 ] || { cat "$DATA/mig_batch8.out"; fail "batch of 8"; }
+mig_rows mig_batch8 "path 2 spend + view key"
+ok "8 legacy outputs migrated by one STARK"
+
 # the legacy outputs are frozen: H cannot spend them on the legacy chain any more
 # (10 blocks first, so the wallet sees them unlocked and the daemon is what refuses)
 d generateblocks "{\"amount_of_blocks\":10,\"wallet_address\":\"$(g address "$X")\"}" >/dev/null
@@ -204,6 +216,7 @@ ok "the same transfer again: refused ($(jq -r '.result.reason' <<<"$R" | cut -c1
 # rollback of the last PQ merge (transfer 2): Alice's new output goes, Bob's inputs are unspent again
 I=$(d pq_migration_info '{}')
 [ "$(jq '.result.pq_transfers' <<<"$I")" = 2 ] || { echo "$I"; fail "info pq_transfers"; }
+ZK_BEFORE=$(jq '.result.zk_migrations' <<<"$I")
 d pq_rollback "{\"state\":\"pq\",\"merge\":$(( $(jq '.result.pq_merges' <<<"$I") - 1 ))}" >/dev/null
 [ "$(jq '.result.pq_transfers' <<<"$(d pq_migration_info '{}')")" = 1 ] || fail "rollback"
 [ "$(bal alice)" = "$A1" ] || fail "Alice's wallet did not follow the rollback"
@@ -227,18 +240,20 @@ start
 t=$(date +%s%N)
 I=$(d pq_migration_info '{}')
 replay_ms=$(( ($(date +%s%N) - t) / 1000000 ))
-[ "$(jq '.result.zk_migrations' <<<"$I")" = 6 ] && [ "$(jq '.result.pq_transfers' <<<"$I")" = 2 ] || { echo "$I"; fail "replay"; }
+[ "$(jq '.result.zk_migrations' <<<"$I")" = "$ZK_BEFORE" ] && [ "$(jq '.result.pq_transfers' <<<"$I")" = 2 ] || { echo "$I"; fail "replay"; }
 [ "$(bal alice)" = $(( A1 + 1000000000000 )) ] || fail "Alice's balance after the restart"
-ok "restart: 6 migrations, 3 transfers and a rollback replayed; every proof verified again in ${replay_ms} ms"
+ok "restart: $ZK_BEFORE migrations, 3 transfers and a rollback replayed; every proof verified again in ${replay_ms} ms"
 
 VERIFY_MS=$(grep -o 'daemon_verify_ms [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{print $2}')
+NOTE_BYTES=$(grep -o 'note_bytes [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{print $2}')
 {
   echo
   echo "Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path"
   echo "(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key"
-  echo "images and the amount balance. Each PQ output also has a $(( 1088 + 72 + 16 ))-byte ML-KEM-768 note for its owner."
-  echo "monerod checks a proof by running pq-verify (program start, setup, check): ${VERIFY_MS} ms."
-  echo "Restart with 6 migrations and 3 transfers in the log, all proofs checked again: ${replay_ms} ms."
+  echo "images and the amount balance. A transfer output has a $(( 1088 + 72 + 16 ))-byte ML-KEM-768 note for its owner;"
+  echo "a migration output has a 40-byte self-note (the default wallet's two: ${NOTE_BYTES} bytes), bound by the proof."
+  echo "monerod checks a proof by running pq-verify (program start and check, verifying key cached): ${VERIFY_MS} ms."
+  echo "Restart with $ZK_BEFORE migrations and 3 transfers in the log, all proofs checked again: ${replay_ms} ms."
   echo "For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms"
   echo "to make and 10-13 ms to check (pq-bench, one thread)."
 } >> "$RESULTS"
