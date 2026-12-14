@@ -111,7 +111,7 @@ def main():
     )
     dot_chart(
         "verify-tx.png",
-        "An SP1 proof takes 7 times longer to check; one per block is about 3 ms a tx, under today's 13 ms",
+        "An SP1 proof takes 7 times longer to check; one per block, 3 ms a tx",
         "Time for a node to check one transaction",
         [
             ("Monero today (laptop, 1 thread)", 0.013, TODAY),
@@ -122,8 +122,8 @@ def main():
         human_seconds,
         "seconds (log scale)",
         [0.001, 0.01, 0.1, 1],
-        "Today: pq-bench, the checks monerod runs. PQ: round 2 check time; round 3 restart (9 proofs, 927 ms). "
-        "Per block: a 42-proof aggregate, 146 ms (bench/results/agg-scaling.txt).",
+        "Today: pq-bench, the checks monerod runs. PQ: round 2 check; round 3 restart. "
+        "Per block: 42-proof aggregate, 146 ms.",
     )
 
     # bench/results/ram-sweep.txt: peak RAM of pq-prove under SP1 settings (same 36-core box)
