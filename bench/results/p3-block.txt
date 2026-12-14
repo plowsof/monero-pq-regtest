@@ -1,0 +1,70 @@
+Block proofs: dedicated transfer proofs folded by Plonky3 recursion (rev 3a69ba61), 100 bits proven per layer.
+vast box: Xeon Gold 6138, 80 threads, 125 GB; 14 Dec 2026
+
+== 2
+2 transfer proofs, 257992 bytes: 154.5ms
+  2 transfer proofs checked in 1 circuits: 1.2s
+  root re-proved small: 4.9s
+block proof: 416981 bytes for 2 transfers; folding 6.1s; check 17.8ms
+refused for a changed statement
+peak 2012992 KB, 6.26 s
+== 4
+4 transfer proofs, 514112 bytes: 265.7ms
+  4 transfer proofs checked in 2 circuits: 2.3s
+  folded to 1: 4.4s
+  root re-proved small: 8.1s
+block proof: 564502 bytes for 4 transfers; folding 14.8s; check 21.5ms
+refused for a changed statement
+peak 3817636 KB, 15.17 s
+== 8
+8 transfer proofs, 1023264 bytes: 577.3ms
+  8 transfer proofs checked in 4 circuits: 4.1s
+  folded to 2: 8.7s
+  folded to 1: 6.9s
+  root re-proved small: 14.0s
+block proof: 888744 bytes for 8 transfers; folding 33.7s; check 30.9ms
+refused for a changed statement
+peak 6674308 KB, 34.42 s
+== 16
+16 transfer proofs, 2054336 bytes: 1.5s
+  16 transfer proofs checked in 8 circuits: 8.9s
+  folded to 4: 16.9s
+  folded to 2: 14.0s
+  folded to 1: 11.5s
+  root re-proved small: 28.4s
+block proof: 1499656 bytes for 16 transfers; folding 79.7s; check 59.2ms
+refused for a changed statement
+peak 13086160 KB, 81.38 s
+== 42
+42 transfer proofs, 5399272 bytes: 4.7s
+  42 transfer proofs checked in 21 circuits: 22.9s
+  folded to 11: 42.0s
+  folded to 6: 33.7s
+  folded to 3: 33.0s
+  folded to 2: 23.7s
+  folded to 1: 25.2s
+  root re-proved small: 57.4s
+block proof: 3484584 bytes for 42 transfers; folding 238.0s; check 159.4ms
+refused for a changed statement
+peak 26336852 KB, 242.96 s
+== test
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.71s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+peak 2218196 KB, 41.07 s
+DONE
+
+Root tables, 2 and 8 transfers (the last is the statement row: one column per public value):
+2: rows 2^9 w4 | 2^8 w4 | 2^16 w76 | 2^15 w165 | 2^16 w4 | 1 row w144 (580 lookup columns); 420 KB
+8: rows 2^9 w4 | 2^10 w4 | 2^18 w76 | 2^16 w165 | 2^17 w4 | 1 row w512 (2052 lookup columns); 895 KB
