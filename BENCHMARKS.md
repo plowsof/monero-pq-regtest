@@ -15,11 +15,26 @@ The proofs here come from SP1, a general zkVM: it proves that a RISC-V program r
 recursion, so every proof is about 1.27 MB (790 KB with zstd) and costs about 2 minutes and 16+ GB of RAM whatever it
 proves. A PQ transfer is only 90,000 cycles of work; nearly all of its cost is SP1's.
 
-Designs built for the job are much smaller. A STARK made only for the transfer's checks, with a proof-friendly hash
-(such as Poseidon2), is typically 100-300 KB; lattice-based ring signatures are tens of KB, on different security
-assumptions. A dedicated transfer prover for this PoC is planned, to measure that here. The notes (1,176 bytes per
-output, ML-KEM-768) and the migration (one time for each output, and it must check today's elliptic-curve keys) are
-the same in any design.
+Designs built for the job are much smaller. [pq-zk/p3-transfer](pq-zk/p3-transfer) is the same 1 in -> 2 out
+transfer relation as a STARK made only for it (Plonky3, Poseidon2 over KoalaBear, Merkle depth 32), measured on the
+laptop with 2 threads ([bench/results/p3-transfer.txt](bench/results/p3-transfer.txt)):
+
+| PQ transfer proof | size | zstd | prove | check | peak RAM |
+|---|---|---|---|---|---|
+| SP1 compressed (this PoC) | 1,273 KB | 792 KB | 80 s, 36-core server | 86 ms | 19 GB |
+| dedicated STARK, zero-knowledge | 302 KB | 280 KB | 0.12 s, laptop | 16 ms | 0.1 GB |
+| dedicated STARK, not hiding | 174 KB | 87 KB | 0.01 s, laptop | 7 ms | 0.1 GB |
+
+A transaction with the zero-knowledge proof is about 283 KB with its notes: 190 times today's 1.5 KB rather than 530.
+The prototype is not wired into monerod yet: it uses Poseidon2 where the daemon and the migration use Keccak, and
+values are field elements. Lattice-based ring signatures are smaller still (tens of KB), on different security
+assumptions. The notes (1,176 bytes per output, ML-KEM-768) and the migration (one time for each output, and it must
+check today's elliptic-curve keys) are the same in any design.
+
+**SP1's compressed proofs are not zero-knowledge.** They show the relation holds, but their FRI openings are not
+masked, so they do not formally hide the private inputs (spend key, amounts, leaf index). SP1 gets zero-knowledge
+only by wrapping in Groth16 or PLONK, which are not post-quantum. So this PoC's SP1 transfers and migrations are
+correct but not private; a real design needs a hiding STARK, as in the dedicated prototype.
 
 So read the PQ columns as "what a working PoC with off-the-shelf tools costs today", not as the price of
 post-quantum Monero.

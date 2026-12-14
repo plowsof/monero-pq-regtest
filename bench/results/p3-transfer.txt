@@ -1,0 +1,16 @@
+Dedicated Plonky3 STARK for a PQ transfer (1 in -> 2 out, Merkle depth 32), 2026-12-14, Intel i5-10210U laptop
+FRI: 100 queries + 16 bits grinding; blowup 2 (plain), 4 (zero-knowledge). Poseidon2 over KoalaBear for the relation and the commitments.
+
+RAYON_NUM_THREADS=1:
+plain              64 rows  proof   173151 bytes, zstd    99244  prove     47.4 ms  verify   7.16 ms  (best of 5)
+zero-knowledge    256 rows  proof   306593 bytes, zstd   289345  prove    220.8 ms  verify  14.91 ms  (best of 5)
+zero-knowledge    512 rows  proof   329879 bytes, zstd   315783  prove    442.0 ms  verify  16.90 ms  (best of 5)
+zero-knowledge   1024 rows  proof   359117 bytes, zstd   342729  prove    840.6 ms  verify  18.62 ms  (best of 5)
+peak RAM of the whole run: 107308 KB
+
+RAYON_NUM_THREADS=2:
+plain              64 rows  proof   174303 bytes, zstd    86733  prove     10.0 ms  verify   6.84 ms  (best of 5)
+zero-knowledge    256 rows  proof   302433 bytes, zstd   280274  prove    124.1 ms  verify  15.71 ms  (best of 5)
+zero-knowledge    512 rows  proof   329783 bytes, zstd   313420  prove    264.1 ms  verify  17.81 ms  (best of 5)
+zero-knowledge   1024 rows  proof   359437 bytes, zstd   345314  prove    492.2 ms  verify  19.37 ms  (best of 5)
+peak RAM of the whole run: 107008 KB

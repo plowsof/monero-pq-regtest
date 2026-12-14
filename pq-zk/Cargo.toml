@@ -2,5 +2,5 @@
 # built for SP1 by script/build.rs.
 [workspace]
 members = ["relation", "script"]
-exclude = ["program"]
+exclude = ["program", "p3-transfer"]
 resolver = "2"
