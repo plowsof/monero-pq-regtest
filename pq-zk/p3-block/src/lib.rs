@@ -329,3 +329,66 @@ pub fn check(pinned_verifier: &[u8], proof: &[u8], statement: &[F]) -> Result<()
         .map_err(err)?;
     v.verify_encoded(proof, CanonicalStatement::new(&statement_bytes(statement), statement.len())).map_err(err)
 }
+
+/// A block proof file: "PQB1", u16 count, then for each transfer a u32 length and its statement
+/// (TransferPublic::to_bytes), then the block proof (portable artifact).
+pub const BLOCK_MAGIC: &[u8; 4] = b"PQB1";
+
+pub fn is_block_proof(b: &[u8]) -> bool {
+    b.starts_with(BLOCK_MAGIC)
+}
+
+pub fn block_file(publics: &[pq_relation::transfer::TransferPublic], proof: &[u8]) -> Vec<u8> {
+    let mut out = BLOCK_MAGIC.to_vec();
+    out.extend((publics.len() as u16).to_le_bytes());
+    for p in publics {
+        let b = p.to_bytes();
+        out.extend((b.len() as u32).to_le_bytes());
+        out.extend(b);
+    }
+    out.extend(proof);
+    out
+}
+
+/// The transfers' statements and the proof bytes.
+pub fn parse_block_file(b: &[u8]) -> Result<(Vec<pq_relation::transfer::TransferPublic>, &[u8]), E> {
+    if !is_block_proof(b) || b.len() < 6 {
+        return Err("not a block proof".into());
+    }
+    let n = u16::from_le_bytes([b[4], b[5]]) as usize;
+    if n == 0 {
+        return Err("no transfers".into());
+    }
+    let mut at = 6;
+    let mut publics = Vec::with_capacity(n);
+    for _ in 0..n {
+        let len = b.get(at..at + 4).ok_or("short file")?;
+        let len = u32::from_le_bytes(len.try_into().unwrap()) as usize;
+        at += 4;
+        let s = b.get(at..at + len).ok_or("short file")?;
+        publics.push(pq_relation::transfer::TransferPublic::from_bytes(s).ok_or("bad statement")?);
+        at += len;
+    }
+    Ok((publics, &b[at..]))
+}
+
+/// The pinned verifier for blocks of these shapes, in order: read from `dir`, or made from sample transfers of the
+/// same shapes (minutes) and kept there. The verifier depends only on the shapes, so it never comes from the prover.
+pub fn pinned_verifier(dir: &std::path::Path, shapes: &[pq_p3_transfer::Shape]) -> Result<Vec<u8>, E> {
+    let name: Vec<String> = shapes.iter().map(|s| format!("{}x{}", s.inputs, s.outputs)).collect();
+    let path = dir.join(format!("{}.verifier", name.join("-")));
+    if let Ok(b) = std::fs::read(&path) {
+        return Ok(b);
+    }
+    let leaves: Vec<Leaf> = shapes
+        .iter()
+        .enumerate()
+        .map(|(i, s)| Leaf::prove(&pq_p3_transfer::sample::transfer(s.inputs, s.outputs, 1000 + i as u64)))
+        .collect::<Result<_, _>>()?;
+    let v = prove_block(&leaves, &mut |_| {})?.verifier_bytes()?;
+    std::fs::create_dir_all(dir).map_err(err)?;
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, &v).map_err(err)?;
+    std::fs::rename(&tmp, &path).map_err(err)?;
+    Ok(v)
+}
