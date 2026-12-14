@@ -280,20 +280,87 @@ pub fn batch_relation(batch: &MigrationBatch) -> Result<BatchPublic, &'static st
     Ok(BatchPublic { legacy_root: items[0].legacy_root, notes_hash: batch.notes_hash, items })
 }
 
-/// What the guest program reads: a migration, a PQ transfer, or a batch of migrations.
+/// The most proofs one aggregate proof may cover.
+pub const MAX_AGGREGATE: usize = 256;
+
+/// Many proofs of this program in one: the program's verifying key hash and each proof's public values. The guest
+/// checks every proof (SP1 deferred proofs) before it commits; the relation here only checks the shape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Aggregate {
+    pub vk: [u32; 8],
+    pub items: Vec<Vec<u8>>,
+}
+
+impl Aggregate {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = self.vk.iter().flat_map(|w| w.to_le_bytes()).collect();
+        out.extend_from_slice(&(self.items.len() as u32).to_le_bytes());
+        for item in &self.items {
+            out.extend_from_slice(&(item.len() as u32).to_le_bytes());
+            out.extend_from_slice(item);
+        }
+        out
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        let word = |o: usize| -> Option<u32> { Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?)) };
+        let mut vk = [0u32; 8];
+        for (i, w) in vk.iter_mut().enumerate() {
+            *w = word(4 * i)?;
+        }
+        let n = word(32)? as usize;
+        if n == 0 || n > MAX_AGGREGATE {
+            return None;
+        }
+        let mut items = Vec::with_capacity(n);
+        let mut o = 36;
+        for _ in 0..n {
+            let len = word(o)? as usize;
+            items.push(b.get(o + 4..o + 4 + len)?.to_vec());
+            o += 4 + len;
+        }
+        (o == b.len()).then_some(Self { vk, items })
+    }
+}
+
+/// An aggregate holds 1 to MAX_AGGREGATE proofs of migrations, batches or transfers (not of other aggregates).
+pub fn aggregate_relation(a: &Aggregate) -> Result<Aggregate, &'static str> {
+    if a.items.is_empty() || a.items.len() > MAX_AGGREGATE {
+        return Err("an aggregate has 1 to MAX_AGGREGATE proofs");
+    }
+    for item in &a.items {
+        match GuestPublic::from_bytes(item) {
+            None => return Err("an aggregated proof has public values of an unknown shape"),
+            Some(GuestPublic::Aggregate(_)) => return Err("an aggregate of aggregates"),
+            Some(_) => {}
+        }
+    }
+    Ok(a.clone())
+}
+
+/// SHA-256, the hash SP1 uses for the public values a proof commits.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(data).into()
+}
+
+/// What the guest program reads: a migration, a PQ transfer, a batch of migrations, or an aggregate of proofs.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum GuestInput {
     Migration(Input),
     Transfer(transfer::Transfer),
     MigrationBatch(MigrationBatch),
+    Aggregate(Aggregate),
 }
 
-/// What the guest program commits: a tag byte (0 migration, 1 transfer, 2 migration batch), then the public values.
+/// What the guest program commits: a tag byte (0 migration, 1 transfer, 2 migration batch, 3 aggregate), then the
+/// public values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GuestPublic {
     Migration(PublicValues),
     Transfer(transfer::TransferPublic),
     MigrationBatch(BatchPublic),
+    Aggregate(Aggregate),
 }
 
 impl GuestPublic {
@@ -302,6 +369,7 @@ impl GuestPublic {
             GuestPublic::Migration(p) => [vec![0u8], p.to_bytes()].concat(),
             GuestPublic::Transfer(p) => [vec![1u8], p.to_bytes()].concat(),
             GuestPublic::MigrationBatch(p) => [vec![2u8], p.to_bytes()].concat(),
+            GuestPublic::Aggregate(p) => [vec![3u8], p.to_bytes()].concat(),
         }
     }
 
@@ -310,6 +378,7 @@ impl GuestPublic {
             0 => PublicValues::from_bytes(&b[1..]).map(GuestPublic::Migration),
             1 => transfer::TransferPublic::from_bytes(&b[1..]).map(GuestPublic::Transfer),
             2 => BatchPublic::from_bytes(&b[1..]).map(GuestPublic::MigrationBatch),
+            3 => Aggregate::from_bytes(&b[1..]).map(GuestPublic::Aggregate),
             _ => None,
         }
     }
@@ -320,6 +389,7 @@ pub fn guest(input: &GuestInput) -> Result<GuestPublic, &'static str> {
         GuestInput::Migration(i) => relation(i).map(GuestPublic::Migration),
         GuestInput::Transfer(t) => transfer::transfer_relation(t).map(GuestPublic::Transfer),
         GuestInput::MigrationBatch(b) => batch_relation(b).map(GuestPublic::MigrationBatch),
+        GuestInput::Aggregate(a) => aggregate_relation(a).map(GuestPublic::Aggregate),
     }
 }
 

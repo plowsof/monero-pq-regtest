@@ -81,6 +81,23 @@ namespace pq_migration
     std::uint64_t verify_ms;
   };
 
+  // what pq-verify proved for a migration proof (OK) or a batch (OKB)
+  struct proved_migration
+  {
+    std::array<std::uint8_t, 32> root;
+    std::vector<PQHF16::MigrationProof::Statement> statements;
+    bool batch;
+    std::array<std::uint8_t, 32> notes_hash;
+  };
+
+  // one proof inside an aggregate: a transfer, or a migration proof with its migrations
+  struct aggregate_item
+  {
+    bool is_transfer;
+    std::vector<migrate_item> migrations;
+    transfer_result transfer;
+  };
+
   struct pq_output_entry
   {
     std::uint64_t index;
@@ -135,6 +152,10 @@ namespace pq_migration
     // a PQ transfer: its STARK proof and the encrypted note of each new output
     bool submit_transfer(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
                          transfer_result& result, std::string& error);
+    // one proof that checks many (pq-aggregate): each proof inside is taken as if it came alone, with its notes
+    bool submit_aggregate(const std::vector<std::uint8_t>& proof,
+                          const std::vector<std::vector<std::vector<std::uint8_t>>>& notes,
+                          std::vector<aggregate_item>& items, std::uint64_t& verify_ms, std::string& error);
     bool get_outputs(std::uint64_t start, std::uint64_t count, std::vector<pq_output_entry>& outputs,
                      std::uint64_t& total, std::string& error);
     bool key_images_spent(const std::vector<std::string>& key_images, std::vector<bool>& spent, std::string& error);
@@ -156,8 +177,22 @@ namespace pq_migration
     void refresh_frozen();
     // the Merkle tree of PQ outputs, brought in line with these outputs (a prefix-extension of the last call, or rebuilt)
     void refresh_pq_tree(const std::vector<PQHF16::PQOwnedOutput>& outputs);
-    bool run_verifier_line(const std::vector<std::uint8_t>& proof, std::string& line, std::uint64_t& ms,
-                           std::string& error);
+    // pq-verify's lines: one for a proof, or one per proof inside an aggregate (aggregate true)
+    bool run_verifier_lines(const std::vector<std::uint8_t>& proof, std::vector<std::string>& lines, bool& aggregate,
+                            std::uint64_t& ms, std::string& error);
+    static bool parse_migration_line(const std::string& line, proved_migration& proved);
+    static bool parse_transfer_line(const std::string& line, proved_transfer& proved);
+    // for the merge hooks: run pq-verify on a proof not seen yet, and keep what it proved
+    bool verify_proof(const std::vector<std::uint8_t>& proof, const std::array<std::uint8_t, 32>& id,
+                      std::vector<PQHF16::MigrationProof::Statement>& statements,
+                      std::vector<proved_transfer>& transfers);
+    // the parts of submit and submit_transfer after pq-verify; the lock is held
+    bool submit_verified(const std::vector<std::uint8_t>& proof, const proved_migration& proved,
+                         const std::vector<std::vector<std::uint8_t>>& notes, std::uint64_t ms,
+                         std::vector<migrate_item>& items, std::string& error);
+    void submit_verified_transfer(const std::vector<std::uint8_t>& proof, const proved_transfer& proved,
+                                  const std::vector<std::vector<std::uint8_t>>& notes, std::uint64_t ms,
+                                  transfer_result& result);
     bool run_transfer_verifier(const std::vector<std::uint8_t>& proof, proved_transfer& proved, std::uint64_t& ms,
                                std::string& error);
     static bool transfer_hook(const PQHF16::PQState& state, const PQHF16::PQTransferTransaction& transfer);
@@ -194,7 +229,8 @@ namespace pq_migration
     // the Merkle tree of PQ outputs: leaves, and each root with the output count it first had
     std::vector<std::array<std::uint8_t, 32>> m_pq_leaves;
     std::map<std::array<std::uint8_t, 32>, std::uint64_t> m_pq_roots;
-    std::map<std::array<std::uint8_t, 32>, proved_transfer> m_verified_transfers;
+    // transfers pq-verify proved, by Keccak of the proof bytes (an aggregate proves several)
+    std::map<std::array<std::uint8_t, 32>, std::vector<proved_transfer>> m_verified_transfers;
     std::uint64_t m_pq_transfers;
     std::uint64_t m_last_verify_ms;
 

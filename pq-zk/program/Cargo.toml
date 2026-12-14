@@ -5,7 +5,7 @@ edition = "2021"
 license = "BSD-3-Clause"
 
 [dependencies]
-sp1-zkvm = "6.10.0"
+sp1-zkvm = { version = "6.10.0", features = ["verify"] }
 pq-relation = { path = "../relation" }
 
 [workspace]

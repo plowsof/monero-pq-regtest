@@ -10,6 +10,8 @@
 //!                                                N outputs per proof (default and most: 64)
 //!   pq-wallet <file> transfer <PQ address> <amount> [--fee N] [--save-request FILE]
 //!                                                prove (STARK) and submit a PQ transfer
+//!   migrate and transfer: --save-request FILE keeps the request; with --no-submit it is only saved (for
+//!   pq-aggregate, which proves many requests as one)
 //! Options: --daemon http://127.0.0.1:28081 (the unrestricted RPC port), --mode compressed|core.
 //!
 //! Keys, from a 32-byte master secret: spend key k = H("pq_spend_key" || master); address key apk = H("pq_apk" || k);
@@ -278,8 +280,13 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
             println!("skipped {ki}: {}", e["reason"].as_str().unwrap_or(""));
         }
     }
+    let save = opt(args, "--save-request");
+    let no_submit = args.iter().any(|a| a == "--no-submit");
+    if no_submit && save.is_none() {
+        die("--no-submit needs --save-request FILE");
+    }
     let mut done = 0;
-    for chunk in todo.chunks(batch_size) {
+    for (n, chunk) in todo.chunks(batch_size).enumerate() {
         // each new output gets its own owner commitment (rho from k and the key image), so they do not look alike
         let mut inputs = Vec::new();
         let mut notes = Vec::new();
@@ -303,7 +310,20 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
         let batch = MigrationBatch { inputs, notes_hash: tr::notes_hash(&notes) };
         let (proof, _, stats) = pq_zk_tools::prove(&GuestInput::MigrationBatch(batch), mode).unwrap_or_else(|e| die(e));
         let notes_hex: Vec<String> = notes.iter().map(hex::encode).collect();
-        let r = rpc(daemon, "pq_submit_migration", json!({"proof": hex::encode(&proof), "notes": notes_hex})).unwrap_or_else(|e| die(e));
+        let request = json!({"proof": hex::encode(&proof), "notes": notes_hex});
+        if let Some(path) = save {
+            let path = if n == 0 { path.to_string() } else { format!("{path}.{n}") };
+            std::fs::write(&path, json!({"jsonrpc": "2.0", "id": 0, "method": "pq_submit_migration", "params": request}).to_string())
+                .unwrap_or_else(|e| die(e));
+        }
+        if no_submit {
+            println!(
+                "saved: {} migrations, cycles {}, setup_ms {}, prove_ms {}, proof_bytes {}, raw_bytes {}",
+                chunk.len(), stats.cycles, stats.setup_ms, stats.prove_ms, stats.proof_bytes, stats.raw_bytes
+            );
+            continue;
+        }
+        let r = rpc(daemon, "pq_submit_migration", request).unwrap_or_else(|e| die(e));
         let results = r["migrations"].as_array().cloned().unwrap_or_default();
         let status = rpc(daemon, "pq_migration_status", json!({"key_images": chunk})).unwrap_or_else(|e| die(e));
         for (i, ki) in chunk.iter().enumerate() {
@@ -327,12 +347,19 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
             results.first().map(|m| m["verify_ms"].clone()).unwrap_or(Value::Null)
         );
     }
+    if no_submit {
+        return;
+    }
     println!("migrated: {done}");
     refresh(w, keys, daemon);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str, amount: u64, fee: u64, save: Option<&str>) {
+#[allow(clippy::too_many_arguments)]
+fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str, amount: u64, fee: u64, save: Option<&str>, no_submit: bool) {
+    if no_submit && save.is_none() {
+        die("--no-submit needs --save-request FILE");
+    }
     refresh(w, keys, daemon);
     let (to_apk, to_ek) = parse_address(to);
     let mut unspent: Vec<Owned> = w.outputs.iter().filter(|o| !o.spent).cloned().collect();
@@ -383,6 +410,11 @@ fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str,
         std::fs::write(path, json!({"jsonrpc": "2.0", "id": 0, "method": "pq_submit_transfer", "params": request}).to_string())
             .unwrap_or_else(|e| die(e));
     }
+    if no_submit {
+        println!("saved: transfer, {} in, {} out, amount {amount}, fee {fee}", public.key_images.len(), public.outputs.len());
+        stats.print(mode);
+        return;
+    }
     let r = rpc(daemon, "pq_submit_transfer", request).unwrap_or_else(|e| die(e));
     if !r["accepted"].as_bool().unwrap_or(false) {
         die(format!("transfer refused: {}", r["reason"].as_str().unwrap_or("")));
@@ -430,7 +462,7 @@ fn main() {
             let to = args.get(3).unwrap_or_else(|| die("transfer <PQ address> <amount>"));
             let amount: u64 = args.get(4).and_then(|a| a.parse().ok()).unwrap_or_else(|| die("transfer <PQ address> <amount>"));
             let fee: u64 = opt(&args, "--fee").and_then(|f| f.parse().ok()).unwrap_or(0);
-            transfer(&mut w, &keys, &daemon, &mode, to, amount, fee, opt(&args, "--save-request"));
+            transfer(&mut w, &keys, &daemon, &mode, to, amount, fee, opt(&args, "--save-request"), args.iter().any(|a| a == "--no-submit"));
         }
         other => die(format!("unknown command {other}")),
     }

@@ -265,6 +265,66 @@ namespace cryptonote
     typedef epee::misc_utils::struct_init<response_t> response;
   };
 
+  struct pq_aggregate_request_item
+  {
+    std::vector<std::string> notes;
+
+    BEGIN_KV_SERIALIZE_MAP()
+      KV_SERIALIZE(notes)
+    END_KV_SERIALIZE_MAP()
+  };
+
+  struct pq_aggregate_result
+  {
+    std::string kind;
+    std::vector<pq_migration_entry> migrations;
+    bool accepted;
+    std::string reason;
+    std::vector<std::string> key_images;
+    std::vector<uint64_t> output_indices;
+    uint64_t fee;
+
+    BEGIN_KV_SERIALIZE_MAP()
+      KV_SERIALIZE(kind)
+      KV_SERIALIZE(migrations)
+      KV_SERIALIZE(accepted)
+      KV_SERIALIZE(reason)
+      KV_SERIALIZE(key_images)
+      KV_SERIALIZE(output_indices)
+      KV_SERIALIZE(fee)
+    END_KV_SERIALIZE_MAP()
+  };
+
+  // one proof that checks many (pq-aggregate): the notes of each proof inside, in order
+  struct COMMAND_RPC_PQ_SUBMIT_AGGREGATE
+  {
+    struct request_t: public rpc_request_base
+    {
+      std::string proof;
+      std::vector<pq_aggregate_request_item> items;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_PARENT(rpc_request_base)
+        KV_SERIALIZE(proof)
+        KV_SERIALIZE(items)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<request_t> request;
+
+    struct response_t: public rpc_response_base
+    {
+      std::vector<pq_aggregate_result> results;
+      uint64_t verify_ms;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_PARENT(rpc_response_base)
+        KV_SERIALIZE(results)
+        KV_SERIALIZE(verify_ms)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<response_t> response;
+  };
+
   struct pq_output_info
   {
     uint64_t index;

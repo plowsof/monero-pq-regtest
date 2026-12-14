@@ -239,15 +239,57 @@ jq -e '.result.accepted' <<<"$R" >/dev/null || { echo "$R" | head -c 500; fail "
 [ "$(bal alice)" = $(( A1 + 1000000000000 )) ] || fail "Alice after transfer 2 again"
 ok "transfer 2 submitted again after the rollback: accepted"
 
+# one proof for many (what a block producer would do): two PQ transfers to Carol and the migration of two more of
+# X's outputs to Dave, each proved and saved, not submitted; then pq-aggregate proves all three in one STARK
+CAROL=$(g address "$(pqw carol address)")
+pqw dave new >/dev/null
+C0=$(bal carol)
+A2=$(bal alice)
+B2=$(bal bob)
+echo "proving 3 proofs for one aggregate..."
+timed agg_tx1 pqw alice transfer "$CAROL" 1000000000000 --save-request "$DATA/agg1.req" --no-submit
+timed agg_tx2 pqw bob transfer "$CAROL" 2000000000000 --save-request "$DATA/agg2.req" --no-submit
+X2_KIS=$(d pq_build_witness "{\"path\":\"spend_key_and_view_key\",\"spend_secret_key\":\"$(g sk_spend "$X")\",\"view_secret_key\":\"$(g sk_view "$X")\"}" \
+  | jq -r '[.result.migrations[] | select(.accepted) | .key_image][0:2] | join(",")')
+timed agg_mig pqw dave migrate --keys "$(g sk_spend "$X")" "$(g sk_view "$X")" --only "$X2_KIS" --save-request "$DATA/agg3.req" --no-submit
+[ "$(bal carol)" = "$C0" ] && [ "$(bal alice)" = "$A2" ] || fail "a saved (not submitted) proof changed a balance"
+echo "proving the aggregate..."
+timed agg "$ZK/pq-aggregate" "$DATA/agg.req" "$DATA/agg1.req" "$DATA/agg2.req" "$DATA/agg3.req"
+AG=$(cat "$DATA/agg.out")
+row "aggregate: 2 transfers + 1 migration proof" "$(g cycles "$AG")" - "$(g prove_ms "$AG" | awk '{printf "%.1f", $1/1000}')" \
+  "$(peak agg)" "$(g proof_bytes "$AG")" "$(g raw_bytes "$AG")"
+INNER_BYTES=$(g inner_proof_bytes "$AG")
+R=$(dfile "$DATA/agg.req")
+[ "$(jq '[.result.results[] | select(.accepted)] | length' <<<"$R")" = 3 ] || { echo "$R" | head -c 800; fail "aggregate refused"; }
+AGG_VERIFY_MS=$(jq '.result.verify_ms' <<<"$R")
+[ "$(bal carol)" = $(( C0 + 3000000000000 )) ] || fail "Carol did not receive the aggregated transfers"
+[ "$(bal alice)" = $(( A2 - 1000000000000 )) ] && [ "$(bal bob)" = $(( B2 - 2000000000000 )) ] || fail "payers after the aggregate"
+[ "$(d pq_migration_status "{\"key_images\":[\"${X2_KIS%%,*}\"]}" | jq -r '.result.statuses[0].status')" = waiting ] || fail "aggregated migration"
+ok "one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs"
+R=$(dfile "$DATA/agg.req")
+[ "$(jq '[.result.results[] | select(.accepted)] | length' <<<"$R")" = 0 ] || fail "a replayed aggregate was accepted"
+jq -c '.params.items[0].notes[0] |= (if .[0:2] == "00" then "01" else "00" end) + .[2:]' "$DATA/agg.req" > "$DATA/agg-bad.req"
+d pq_rollback "{\"state\":\"pq\",\"merge\":$(( $(jq '.result.pq_merges' <<<"$(d pq_migration_info '{}')") - 2 ))}" >/dev/null
+# each proof inside counts alone: Alice's note changed refuses only Alice's transfer
+R=$(dfile "$DATA/agg-bad.req")
+[ "$(jq -c '[.result.results[0].accepted, .result.results[1].accepted]' <<<"$R")" = '[false,true]' ] || { echo "$R" | head -c 800; fail "aggregate with a changed note"; }
+R=$(dfile "$DATA/agg.req")
+[ "$(jq -c '[.result.results[0].accepted, .result.results[1].accepted]' <<<"$R")" = '[true,false]' ] || { echo "$R" | head -c 800; fail "aggregate after rollback"; }
+[ "$(bal carol)" = $(( C0 + 3000000000000 )) ] || fail "Carol after the rollback and the aggregate again"
+ok "the aggregate again: refused; after a rollback, a changed note refuses only that transfer; the rest stands"
+I=$(d pq_migration_info '{}')
+ZK_BEFORE=$(jq '.result.zk_migrations' <<<"$I")
+TX_BEFORE=$(jq '.result.pq_transfers' <<<"$I")
+
 # restart: the log is replayed and every STARK checked again by pq-verify
 kill "$PID"; wait "$PID" || true; PID=
 start
 t=$(date +%s%N)
 I=$(d pq_migration_info '{}')
 replay_ms=$(( ($(date +%s%N) - t) / 1000000 ))
-[ "$(jq '.result.zk_migrations' <<<"$I")" = "$ZK_BEFORE" ] && [ "$(jq '.result.pq_transfers' <<<"$I")" = 2 ] || { echo "$I"; fail "replay"; }
-[ "$(bal alice)" = $(( A1 + 1000000000000 )) ] || fail "Alice's balance after the restart"
-ok "restart: $ZK_BEFORE migrations, 3 transfers and a rollback replayed; every proof verified again in ${replay_ms} ms"
+[ "$(jq '.result.zk_migrations' <<<"$I")" = "$ZK_BEFORE" ] && [ "$(jq '.result.pq_transfers' <<<"$I")" = "$TX_BEFORE" ] || { echo "$I"; fail "replay"; }
+[ "$(bal alice)" = $(( A2 - 1000000000000 )) ] && [ "$(bal carol)" = $(( C0 + 3000000000000 )) ] || fail "balances after the restart"
+ok "restart: $ZK_BEFORE migrations, $TX_BEFORE transfers, an aggregate and rollbacks replayed; every proof verified again in ${replay_ms} ms"
 
 VERIFY_MS=$(grep -o 'daemon_verify_ms [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{print $2}')
 NOTE_BYTES=$(grep -o 'note_bytes [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{print $2}')
@@ -258,7 +300,9 @@ NOTE_BYTES=$(grep -o 'note_bytes [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{
   echo "images and the amount balance. A transfer output has a $(( 1088 + 72 + 16 ))-byte ML-KEM-768 note for its owner;"
   echo "a migration output has a 40-byte self-note (the default wallet's two: ${NOTE_BYTES} bytes), bound by the proof."
   echo "monerod checks a proof by running pq-verify (program start and check, verifying key cached): ${VERIFY_MS} ms."
-  echo "Restart with $ZK_BEFORE migrations and 3 transfers in the log, all proofs checked again: ${replay_ms} ms."
+  echo "Restart with $ZK_BEFORE migrations and $TX_BEFORE transfers in the log, all proofs checked again: ${replay_ms} ms."
+  echo "Aggregate: one proof checks 3 proofs (2 transfers, 1 migration of 2 outputs) inside SP1. The 3 proofs were"
+  echo "${INNER_BYTES} bytes together; the aggregate is $(g proof_bytes "$AG") bytes. monerod checks it in ${AGG_VERIFY_MS} ms."
   echo "For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms"
   echo "to make and 10-13 ms to check (pq-bench, one thread)."
 } >> "$RESULTS"

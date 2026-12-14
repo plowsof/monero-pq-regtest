@@ -800,8 +800,8 @@ std::vector<node32> manager::merkle_path(std::uint64_t index) const
   return path;
 }
 
-bool manager::run_verifier_line(const std::vector<std::uint8_t>& proof, std::string& line, std::uint64_t& ms,
-                                std::string& error)
+bool manager::run_verifier_lines(const std::vector<std::uint8_t>& proof, std::vector<std::string>& result,
+                                 bool& aggregate, std::uint64_t& ms, std::string& error)
 {
   if (m_verifier.find('\'') != std::string::npos || m_data_dir.find('\'') != std::string::npos)
   {
@@ -835,43 +835,57 @@ bool manager::run_verifier_line(const std::vector<std::uint8_t>& proof, std::str
   boost::system::error_code ec;
   boost::filesystem::remove(file, ec);
 
-  // the result is the last line starting with OK, OKB, OKT or FAIL
-  line.clear();
+  // OK, OKB, OKT: one proved statement each; OKA <n>: an aggregate of the n lines before it; FAIL: refused.
+  // The result is the last of these lines.
+  std::vector<std::string> proved;
+  std::string last;
   std::istringstream lines(output);
   for (std::string l; std::getline(lines, l);)
-    if (l.compare(0, 3, "OK ") == 0 || l.compare(0, 4, "OKB ") == 0 || l.compare(0, 4, "OKT ") == 0 || l.compare(0, 5, "FAIL ") == 0)
-      line = l;
-  if (status != 0 || line.compare(0, 2, "OK") != 0)
   {
-    error = "the proof does not verify: " + (line.empty() ? output.substr(0, 300) : line);
+    const bool statement = l.compare(0, 3, "OK ") == 0 || l.compare(0, 4, "OKB ") == 0 || l.compare(0, 4, "OKT ") == 0;
+    if (statement)
+      proved.push_back(l);
+    if (statement || l.compare(0, 4, "OKA ") == 0 || l.compare(0, 5, "FAIL ") == 0)
+      last = l;
+  }
+  if (status != 0 || last.compare(0, 2, "OK") != 0)
+  {
+    error = "the proof does not verify: " + (last.empty() ? output.substr(0, 300) : last);
     return false;
   }
+  aggregate = last.compare(0, 4, "OKA ") == 0;
+  result.clear();
+  if (aggregate)
+  {
+    std::istringstream fields(last.substr(4));
+    std::size_t n = 0;
+    if (!(fields >> n) || n == 0 || n != proved.size())
+    {
+      error = "cannot read the verifier output: " + last.substr(0, 300);
+      return false;
+    }
+    result = proved;
+  }
+  else
+    result.push_back(last);
   return true;
 }
 
-bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root,
-                           std::vector<MigrationProof::Statement>& statements, bool& batch, node32& notes,
-                           std::uint64_t& ms, std::string& error)
+bool manager::parse_migration_line(const std::string& line, proved_migration& proved)
 {
-  std::string line;
-  if (!run_verifier_line(proof, line, ms, error))
+  proved = {};
+  proved.batch = line.compare(0, 4, "OKB ") == 0;
+  if (!proved.batch && line.compare(0, 3, "OK ") != 0)
     return false;
-  batch = line.compare(0, 4, "OKB ") == 0;
-  if (!batch && line.compare(0, 3, "OK ") != 0)
-  {
-    error = "this is not a migration proof";
-    return false;
-  }
-  std::istringstream fields(line.substr(batch ? 4 : 3));
+  std::istringstream fields(line.substr(proved.batch ? 4 : 3));
   std::string root_hex;
   std::size_t n = 1;
-  bool ok = static_cast<bool>(fields >> root_hex) && parse_key32(root_hex, root);
-  if (ok && batch)
+  bool ok = static_cast<bool>(fields >> root_hex) && parse_key32(root_hex, proved.root);
+  if (ok && proved.batch)
   {
     std::string notes_hex;
-    ok = static_cast<bool>(fields >> notes_hex >> n) && parse_key32(notes_hex, notes) && n >= 1 && n <= 64;
+    ok = static_cast<bool>(fields >> notes_hex >> n) && parse_key32(notes_hex, proved.notes_hash) && n >= 1 && n <= 64;
   }
-  statements.clear();
   for (std::size_t i = 0; ok && i < n; ++i)
   {
     std::string ki_hex, owner_hex, amount_hex;
@@ -886,12 +900,118 @@ bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root,
     st.pq_output.owner_commitment.bytes.assign(owner.begin(), owner.end());
     st.pq_output.amount_commitment.bytes.assign(amount.begin(), amount.end());
     st.path = static_cast<MigrationPath>(path);
-    statements.push_back(st);
+    proved.statements.push_back(st);
   }
-  if (!ok)
-  {
-    error = "cannot read the verifier output: " + line.substr(0, 300);
+  return ok;
+}
+
+// "OKT <pq_root> <fee> <notes_hash> <n_in> <key_image>... <n_out> (<owner_commitment> <amount_commitment>)... <ms>"
+bool manager::parse_transfer_line(const std::string& line, proved_transfer& proved)
+{
+  proved = {};
+  if (line.compare(0, 4, "OKT ") != 0)
     return false;
+  std::istringstream fields(line.substr(4));
+  std::string root_hex, notes_hex, hex;
+  std::uint64_t n_in = 0, n_out = 0;
+  bool ok = static_cast<bool>(fields >> root_hex >> proved.fee >> notes_hex >> n_in) && n_in <= 1024
+         && parse_key32(root_hex, proved.pq_root) && parse_key32(notes_hex, proved.notes_hash);
+  for (std::uint64_t i = 0; ok && i < n_in; ++i)
+  {
+    node32 k;
+    ok = static_cast<bool>(fields >> hex) && parse_key32(hex, k);
+    proved.key_images.push_back(k);
+  }
+  ok = ok && static_cast<bool>(fields >> n_out) && n_out <= 1024;
+  for (std::uint64_t i = 0; ok && i < n_out; ++i)
+  {
+    node32 owner, amount;
+    std::string owner_hex;
+    ok = static_cast<bool>(fields >> owner_hex >> hex) && parse_key32(owner_hex, owner) && parse_key32(hex, amount);
+    proved.outputs.emplace_back(owner, amount);
+  }
+  return ok;
+}
+
+bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root,
+                           std::vector<MigrationProof::Statement>& statements, bool& batch, node32& notes,
+                           std::uint64_t& ms, std::string& error)
+{
+  std::vector<std::string> lines;
+  bool aggregate = false;
+  if (!run_verifier_lines(proof, lines, aggregate, ms, error))
+    return false;
+  if (aggregate)
+  {
+    error = "this is an aggregate proof: use pq_submit_aggregate";
+    return false;
+  }
+  if (lines[0].compare(0, 4, "OKT ") == 0)
+  {
+    error = "this is not a migration proof";
+    return false;
+  }
+  proved_migration proved;
+  if (!parse_migration_line(lines[0], proved))
+  {
+    error = "cannot read the verifier output: " + lines[0].substr(0, 300);
+    return false;
+  }
+  root = proved.root;
+  statements = proved.statements;
+  batch = proved.batch;
+  notes = proved.notes_hash;
+  return true;
+}
+
+bool manager::verify_proof(const std::vector<std::uint8_t>& proof, const node32& id,
+                           std::vector<MigrationProof::Statement>& statements, std::vector<proved_transfer>& transfers)
+{
+  std::vector<std::string> lines;
+  bool aggregate = false;
+  std::uint64_t ms = 0;
+  std::string error;
+  if (!run_verifier_lines(proof, lines, aggregate, ms, error))
+  {
+    MWARNING("PQ: " << error);
+    return false;
+  }
+  m_last_verify_ms = ms;
+  statements.clear();
+  transfers.clear();
+  bool roots_known = true;
+  for (const std::string& line : lines)
+  {
+    if (line.compare(0, 4, "OKT ") == 0)
+    {
+      proved_transfer t;
+      if (!parse_transfer_line(line, t))
+      {
+        MWARNING("PQ: cannot read the verifier output: " << line.substr(0, 300));
+        return false;
+      }
+      transfers.push_back(t);
+      continue;
+    }
+    proved_migration m;
+    if (!parse_migration_line(line, m))
+    {
+      MWARNING("PQ: cannot read the verifier output: " << line.substr(0, 300));
+      return false;
+    }
+    if (m_known_roots.count(m.root) == 0)
+    {
+      MWARNING("PQ migration: the proof is against a legacy root this node does not know");
+      roots_known = false;
+      continue;
+    }
+    statements.insert(statements.end(), m.statements.begin(), m.statements.end());
+  }
+  // a root may become known later: keep the result only when every root is known
+  if (roots_known)
+  {
+    m_verified[id] = statements;
+    m_verified_transfers[id] = transfers;
   }
   return true;
 }
@@ -909,21 +1029,9 @@ bool manager::zk_hook(const MigrationProof::Statement& statement, const std::vec
     proved = it->second;
   else
   {
-    node32 root, notes;
-    bool batch = false;
-    std::uint64_t ms = 0;
-    std::string error;
-    if (!self->run_verifier(proof, root, proved, batch, notes, ms, error))
-    {
-      MWARNING("PQ migration: " << error);
+    std::vector<proved_transfer> transfers;
+    if (!self->verify_proof(proof, id, proved, transfers))
       return false;
-    }
-    if (self->m_known_roots.count(root) == 0)
-    {
-      MWARNING("PQ migration: the proof is against a legacy root this node does not know");
-      return false;
-    }
-    self->m_verified[id] = proved;
   }
   for (const MigrationProof::Statement& p : proved)
     if (p.legacy_key_image.bytes == statement.legacy_key_image.bytes && p.path == statement.path
@@ -933,42 +1041,26 @@ bool manager::zk_hook(const MigrationProof::Statement& statement, const std::vec
   return false;
 }
 
-// pq-verify on a transfer proof prints "OKT <pq_root> <fee> <notes_hash> <n_in> <key_image>... <n_out>
-// (<owner_commitment> <amount_commitment>)... <ms>"
 bool manager::run_transfer_verifier(const std::vector<std::uint8_t>& proof, proved_transfer& proved, std::uint64_t& ms,
                                     std::string& error)
 {
-  std::string line;
-  if (!run_verifier_line(proof, line, ms, error))
+  std::vector<std::string> lines;
+  bool aggregate = false;
+  if (!run_verifier_lines(proof, lines, aggregate, ms, error))
     return false;
-  if (line.compare(0, 4, "OKT ") != 0)
+  if (aggregate)
+  {
+    error = "this is an aggregate proof: use pq_submit_aggregate";
+    return false;
+  }
+  if (lines[0].compare(0, 4, "OKT ") != 0)
   {
     error = "this is not a transfer proof";
     return false;
   }
-  std::istringstream fields(line.substr(4));
-  std::string root_hex, notes_hex, hex;
-  std::uint64_t n_in = 0, n_out = 0;
-  proved = {};
-  bool ok = static_cast<bool>(fields >> root_hex >> proved.fee >> notes_hex >> n_in) && n_in <= 1024
-         && parse_key32(root_hex, proved.pq_root) && parse_key32(notes_hex, proved.notes_hash);
-  for (std::uint64_t i = 0; ok && i < n_in; ++i)
+  if (!parse_transfer_line(lines[0], proved))
   {
-    node32 k;
-    ok = static_cast<bool>(fields >> hex) && parse_key32(hex, k);
-    proved.key_images.push_back(k);
-  }
-  ok = ok && static_cast<bool>(fields >> n_out) && n_out <= 1024;
-  for (std::uint64_t i = 0; ok && i < n_out; ++i)
-  {
-    node32 owner, amount;
-    std::string owner_hex;
-    ok = static_cast<bool>(fields >> owner_hex >> hex) && parse_key32(owner_hex, owner) && parse_key32(hex, amount);
-    proved.outputs.emplace_back(owner, amount);
-  }
-  if (!ok)
-  {
-    error = "cannot read the verifier output: " + line.substr(0, 300);
+    error = "cannot read the verifier output: " + lines[0].substr(0, 300);
     return false;
   }
   return true;
@@ -1006,40 +1098,41 @@ bool manager::transfer_hook(const PQState& state, const PQTransferTransaction& t
   if (!self || transfer.proof.empty())
     return false;
   const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(transfer.proof.data()), transfer.proof.size()));
-  proved_transfer proved;
+  std::vector<proved_transfer> candidates;
   auto it = self->m_verified_transfers.find(id);
   if (it != self->m_verified_transfers.end())
-    proved = it->second;
+    candidates = it->second;
   else
   {
-    std::uint64_t ms = 0;
-    std::string error;
-    if (!self->run_transfer_verifier(transfer.proof, proved, ms, error))
-    {
-      MWARNING("PQ transfer: " << error);
+    std::vector<MigrationProof::Statement> statements;
+    if (!self->verify_proof(transfer.proof, id, statements, candidates))
       return false;
-    }
-    self->m_last_verify_ms = ms;
-    self->m_verified_transfers[id] = proved;
   }
   self->refresh_pq_tree(state.outputs);
-  const auto root = self->m_pq_roots.find(proved.pq_root);
-  if (root == self->m_pq_roots.end() || root->second > state.outputs.size())
-    return false;
-  if (proved.fee != transfer.fee || proved.key_images.size() != transfer.key_images.size()
-      || proved.outputs.size() != transfer.outputs.size())
-    return false;
-  for (std::size_t i = 0; i < proved.key_images.size(); ++i)
-    if (transfer.key_images[i].bytes != std::vector<std::uint8_t>(proved.key_images[i].begin(), proved.key_images[i].end()))
+  // the proof (alone, or an aggregate) proved this transfer: same root, fee, key images, outputs and notes
+  const auto matches = [&](const proved_transfer& proved) {
+    const auto root = self->m_pq_roots.find(proved.pq_root);
+    if (root == self->m_pq_roots.end() || root->second > state.outputs.size())
       return false;
-  for (std::size_t i = 0; i < proved.outputs.size(); ++i)
-  {
-    const PQOwnedOutput& o = transfer.outputs[i];
-    if (o.owner_commitment.bytes != std::vector<std::uint8_t>(proved.outputs[i].first.begin(), proved.outputs[i].first.end())
-        || o.amount_commitment.bytes != std::vector<std::uint8_t>(proved.outputs[i].second.begin(), proved.outputs[i].second.end()))
+    if (proved.fee != transfer.fee || proved.key_images.size() != transfer.key_images.size()
+        || proved.outputs.size() != transfer.outputs.size())
       return false;
-  }
-  return notes_hash(transfer.outputs) == proved.notes_hash;
+    for (std::size_t i = 0; i < proved.key_images.size(); ++i)
+      if (transfer.key_images[i].bytes != std::vector<std::uint8_t>(proved.key_images[i].begin(), proved.key_images[i].end()))
+        return false;
+    for (std::size_t i = 0; i < proved.outputs.size(); ++i)
+    {
+      const PQOwnedOutput& o = transfer.outputs[i];
+      if (o.owner_commitment.bytes != std::vector<std::uint8_t>(proved.outputs[i].first.begin(), proved.outputs[i].first.end())
+          || o.amount_commitment.bytes != std::vector<std::uint8_t>(proved.outputs[i].second.begin(), proved.outputs[i].second.end()))
+        return false;
+    }
+    return notes_hash(transfer.outputs) == proved.notes_hash;
+  };
+  for (const proved_transfer& proved : candidates)
+    if (matches(proved))
+      return true;
+  return false;
 }
 
 bool manager::submit_transfer(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
@@ -1057,6 +1150,14 @@ bool manager::submit_transfer(const std::vector<std::uint8_t>& proof, const std:
   std::uint64_t ms = 0;
   if (!run_transfer_verifier(proof, proved, ms, error))
     return false;
+  submit_verified_transfer(proof, proved, notes, ms, result);
+  return true;
+}
+
+void manager::submit_verified_transfer(const std::vector<std::uint8_t>& proof, const proved_transfer& proved,
+                                       const std::vector<std::vector<std::uint8_t>>& notes, std::uint64_t ms,
+                                       transfer_result& result)
+{
   result = {};
   result.verify_ms = ms;
   result.fee = proved.fee;
@@ -1066,20 +1167,20 @@ bool manager::submit_transfer(const std::vector<std::uint8_t>& proof, const std:
   if (notes.size() != proved.outputs.size())
   {
     result.reason = "give one note per output";
-    return true;
+    return;
   }
   refresh_pq_tree(m_pq_state.outputs);
   if (m_pq_roots.count(proved.pq_root) == 0)
   {
     result.reason = "the proof is against a PQ root this node does not know";
-    return true;
+    return;
   }
   for (const node32& k : proved.key_images)
     for (const PQKeyImage& used : m_pq_state.used_key_images)
       if (used.bytes == std::vector<std::uint8_t>(k.begin(), k.end()))
       {
         result.reason = "a key image is used already: " + to_hex(k);
-        return true;
+        return;
       }
 
   PQTransaction t = {};
@@ -1096,18 +1197,17 @@ bool manager::submit_transfer(const std::vector<std::uint8_t>& proof, const std:
   }
   t.transfer.fee = proved.fee;
   t.transfer.proof = proof;
-  m_verified_transfers[keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()))] = proved;
+  m_verified_transfers[keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()))].push_back(proved);
 
   const std::uint64_t first = m_pq_state.outputs.size();
   if (!apply_pq({t}, true))
   {
     result.reason = "refused by the PQ state: the notes do not match the proof";
-    return true;
+    return;
   }
   result.accepted = true;
   for (std::uint64_t i = 0; i < proved.outputs.size(); ++i)
     result.output_indices.push_back(first + i);
-  return true;
 }
 
 bool manager::get_outputs(std::uint64_t start, std::uint64_t count, std::vector<pq_output_entry>& outputs,
@@ -1256,7 +1356,17 @@ bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<s
   std::uint64_t ms = 0;
   if (!run_verifier(proof, root, statements, batch, proved_notes, ms, error))
     return false;
-  if (batch)
+  return submit_verified(proof, proved_migration{root, statements, batch, proved_notes}, notes, ms, items, error);
+}
+
+bool manager::submit_verified(const std::vector<std::uint8_t>& proof, const proved_migration& proved,
+                              const std::vector<std::vector<std::uint8_t>>& notes, std::uint64_t ms,
+                              std::vector<migrate_item>& items, std::string& error)
+{
+  const node32& root = proved.root;
+  const std::vector<MigrationProof::Statement>& statements = proved.statements;
+  const node32& proved_notes = proved.notes_hash;
+  if (proved.batch)
   {
     // the proof commits to its notes: a relay cannot swap them
     std::vector<PQOwnedOutput> with_notes(notes.size());
@@ -1280,7 +1390,9 @@ bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<s
   }
 
   const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()));
-  m_verified[id] = statements;
+  // appended: an aggregate proof holds the statements of every migration proof inside it
+  std::vector<MigrationProof::Statement>& known = m_verified[id];
+  known.insert(known.end(), statements.begin(), statements.end());
   items.assign(statements.size(), migrate_item{});
   for (std::size_t i = 0; i < statements.size(); ++i)
   {
@@ -1327,6 +1439,63 @@ bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<s
     else
       item.reason = before.type == MigrationStatusType::waiting ? "already waiting; only the seed path can replace it"
                                                                 : "refused by the migration state";
+  }
+  return true;
+}
+
+bool manager::submit_aggregate(const std::vector<std::uint8_t>& proof,
+                               const std::vector<std::vector<std::vector<std::uint8_t>>>& notes,
+                               std::vector<aggregate_item>& items, std::uint64_t& verify_ms, std::string& error)
+{
+  std::lock_guard<std::mutex> guard(m_lock);
+  if (!prepare(error))
+    return false;
+  if (proof.empty())
+  {
+    error = "empty proof";
+    return false;
+  }
+  std::vector<std::string> lines;
+  bool aggregate = false;
+  if (!run_verifier_lines(proof, lines, aggregate, verify_ms, error))
+    return false;
+  if (!aggregate)
+  {
+    error = "not an aggregate proof: use pq_submit_migration or pq_submit_transfer";
+    return false;
+  }
+  if (notes.size() != lines.size())
+  {
+    error = "give the notes of every proof in the aggregate, in order";
+    return false;
+  }
+  // read every line first, so a bad one changes nothing
+  std::vector<proved_migration> migrations(lines.size());
+  std::vector<proved_transfer> transfers(lines.size());
+  for (std::size_t i = 0; i < lines.size(); ++i)
+    if (!(lines[i].compare(0, 4, "OKT ") == 0 ? parse_transfer_line(lines[i], transfers[i])
+                                               : parse_migration_line(lines[i], migrations[i])))
+    {
+      error = "cannot read the verifier output: " + lines[i].substr(0, 300);
+      return false;
+    }
+  items.assign(lines.size(), aggregate_item{});
+  for (std::size_t i = 0; i < lines.size(); ++i)
+  {
+    aggregate_item& item = items[i];
+    item.is_transfer = lines[i].compare(0, 4, "OKT ") == 0;
+    if (item.is_transfer)
+    {
+      submit_verified_transfer(proof, transfers[i], notes[i], verify_ms, item.transfer);
+      continue;
+    }
+    std::string why;
+    if (!submit_verified(proof, migrations[i], notes[i], verify_ms, item.migrations, why))
+    {
+      migrate_item refused = {};
+      refused.reason = why;
+      item.migrations.assign(1, refused);
+    }
   }
   return true;
 }

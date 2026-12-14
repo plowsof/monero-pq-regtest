@@ -270,6 +270,80 @@ namespace cryptonote
     return true;
   }
 
+  bool core_rpc_server::on_pq_submit_aggregate(const COMMAND_RPC_PQ_SUBMIT_AGGREGATE::request& req, COMMAND_RPC_PQ_SUBMIT_AGGREGATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    if (!pq_usable(m_core, m_pq, error_resp))
+      return false;
+    std::string bin;
+    if (req.proof.empty() || !epee::string_tools::parse_hexstr_to_binbuff(req.proof, bin))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = "proof must be the hex of a pq-aggregate proof";
+      return false;
+    }
+    std::vector<std::vector<std::vector<std::uint8_t>>> notes;
+    for (const pq_aggregate_request_item& item : req.items)
+    {
+      notes.emplace_back();
+      for (const std::string& hex : item.notes)
+      {
+        std::string n;
+        if (!epee::string_tools::parse_hexstr_to_binbuff(hex, n))
+        {
+          error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+          error_resp.message = "notes must be hex";
+          return false;
+        }
+        notes.back().emplace_back(n.begin(), n.end());
+      }
+    }
+    std::vector<pq_migration::aggregate_item> items;
+    std::uint64_t verify_ms = 0;
+    std::string error;
+    if (!m_pq->submit_aggregate(std::vector<std::uint8_t>(bin.begin(), bin.end()), notes, items, verify_ms, error))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = error;
+      return false;
+    }
+    for (const pq_migration::aggregate_item& item : items)
+    {
+      pq_aggregate_result r = {};
+      r.kind = item.is_transfer ? "transfer" : "migration";
+      if (item.is_transfer)
+      {
+        r.accepted = item.transfer.accepted;
+        r.reason = item.transfer.reason;
+        r.key_images = item.transfer.key_images;
+        r.output_indices = item.transfer.output_indices;
+        r.fee = item.transfer.fee;
+      }
+      else
+      {
+        r.accepted = !item.migrations.empty();
+        for (const pq_migration::migrate_item& m : item.migrations)
+        {
+          pq_migration_entry e = {};
+          e.key_image = m.key_image;
+          e.accepted = m.accepted;
+          e.reason = m.reason;
+          e.pq_owner_commitment = m.pq_owner_commitment;
+          e.pq_amount_commitment = m.pq_amount_commitment;
+          e.legacy_root = m.legacy_root;
+          e.verify_ms = m.verify_ms;
+          r.migrations.push_back(e);
+          r.accepted = r.accepted && m.accepted;
+          if (!m.accepted && r.reason.empty())
+            r.reason = m.reason;
+        }
+      }
+      res.results.push_back(r);
+    }
+    res.verify_ms = verify_ms;
+    res.status = CORE_RPC_STATUS_OK;
+    return true;
+  }
+
   bool core_rpc_server::on_pq_get_outputs(const COMMAND_RPC_PQ_GET_OUTPUTS::request& req, COMMAND_RPC_PQ_GET_OUTPUTS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
   {
     if (!pq_usable(m_core, m_pq, error_resp))

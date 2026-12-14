@@ -68,4 +68,27 @@ mod tests {
         assert_eq!(BatchPublic::from_bytes(&p.to_bytes()), Some(p.clone()));
         assert_eq!(BatchPublic::from_bytes(&p.to_bytes()[..100]), None);
     }
+
+    #[test]
+    fn aggregate_round_trip() {
+        use crate::{aggregate_relation, Aggregate, GuestPublic};
+        let item = PublicValues {
+            legacy_root: [1; 32],
+            statement_key_image: [2; 32],
+            pq_owner_commitment: [3; 32],
+            pq_amount_commitment: [4; 32],
+            path: 1,
+        };
+        let one = GuestPublic::Migration(item).to_bytes();
+        let a = Aggregate { vk: [7, 8, 9, 10, 11, 12, 13, 14], items: vec![one.clone(), one] };
+        let p = GuestPublic::Aggregate(a.clone());
+        assert_eq!(GuestPublic::from_bytes(&p.to_bytes()), Some(p.clone()));
+        assert!(aggregate_relation(&a).is_ok());
+        let bytes = p.to_bytes();
+        assert_eq!(GuestPublic::from_bytes(&bytes[..bytes.len() - 1]), None);
+        let nested = Aggregate { vk: a.vk, items: vec![p.to_bytes()] };
+        assert!(aggregate_relation(&nested).is_err());
+        assert!(aggregate_relation(&Aggregate { vk: a.vk, items: vec![] }).is_err());
+        assert!(aggregate_relation(&Aggregate { vk: a.vk, items: vec![vec![9, 9]] }).is_err());
+    }
 }

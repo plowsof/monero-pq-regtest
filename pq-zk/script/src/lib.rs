@@ -1,7 +1,7 @@
 //! Shared by pq-prove, pq-verify, pq-exec and pq-wallet.
 
 use sp1_sdk::blocking::{ProveRequest, Prover, ProverClient};
-use sp1_sdk::{ProvingKey, SP1ProofWithPublicValues, SP1Stdin};
+use sp1_sdk::{HashableKey, ProvingKey, SP1Proof, SP1ProofWithPublicValues, SP1Stdin};
 
 pub use pq_relation::json::{input_from_json, read_input};
 use pq_relation::{GuestInput, GuestPublic};
@@ -46,18 +46,35 @@ pub fn execute(input: &GuestInput) -> Result<(GuestPublic, u64, u64), String> {
 /// Proves the guest on this input as a STARK ("core" or "compressed"; the groth16/plonk wraps are not post-quantum)
 /// and checks the new proof. Returns the proof file bytes (what pq-verify reads) and the public values.
 pub fn prove(input: &GuestInput, mode: &str) -> Result<(Vec<u8>, GuestPublic, ProveStats), String> {
+    prove_with(input, mode, &[])
+}
+
+/// As prove, with the compressed proofs an aggregate covers. An aggregate's vk is filled in here.
+pub fn prove_with(
+    input: &GuestInput,
+    mode: &str,
+    inner: &[SP1ProofWithPublicValues],
+) -> Result<(Vec<u8>, GuestPublic, ProveStats), String> {
     if mode != "core" && mode != "compressed" {
         return Err(format!("mode must be core or compressed (STARKs only), not {mode}"));
     }
     pq_relation::guest(input).map_err(|e| format!("the relation does not hold: {e}"))?;
-    let mut stdin = SP1Stdin::new();
-    stdin.write(input);
     // one client for the cycle count, the setup and the proof: building it is the slow part of starting
     let start = std::time::Instant::now();
     let client = ProverClient::builder().cpu().build();
+    let pk = client.setup(ELF).map_err(|e| format!("setup failed: {e}"))?;
+    let mut input = input.clone();
+    if let GuestInput::Aggregate(a) = &mut input {
+        a.vk = pk.verifying_key().hash_u32();
+    }
+    let mut stdin = SP1Stdin::new();
+    stdin.write(&input);
+    for p in inner {
+        let SP1Proof::Compressed(c) = &p.proof else { return Err("only compressed proofs can be aggregated".into()) };
+        stdin.write_proof(c.as_ref().clone(), pk.verifying_key().vk.clone());
+    }
     let (_, report) = client.execute(ELF, stdin.clone()).run().map_err(|e| format!("execution failed: {e}"))?;
     let mut stats = ProveStats { cycles: report.total_instruction_count(), ..Default::default() };
-    let pk = client.setup(ELF).map_err(|e| format!("setup failed: {e}"))?;
     stats.setup_ms = start.elapsed().as_millis();
 
     let start = std::time::Instant::now();
@@ -108,8 +125,12 @@ pub fn unpack_proof(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Reads a proof file, compressed or not.
 pub fn read_proof(path: &str) -> Result<SP1ProofWithPublicValues, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    bincode::deserialize(&unpack_proof(&bytes)?).map_err(|e| format!("not a proof: {e}"))
+    proof_from_bytes(&std::fs::read(path).map_err(|e| e.to_string())?)
+}
+
+/// A proof as sent (zstd or not).
+pub fn proof_from_bytes(bytes: &[u8]) -> Result<SP1ProofWithPublicValues, String> {
+    bincode::deserialize(&unpack_proof(bytes)?).map_err(|e| format!("not a proof: {e}"))
 }
 
 /// The proof file format of SP1ProofWithPublicValues::save.

@@ -3,6 +3,7 @@
 //!   migration: "OK <legacy_root> <key_image> <pq_owner_commitment> <pq_amount_commitment> <path> <verify_ms>"
 //!   batch:     "OKB <legacy_root> <notes_hash> <n> (<key_image> <pq_owner_commitment> <pq_amount_commitment> <path>)... <verify_ms>"
 //!   transfer:  "OKT <pq_root> <fee> <notes_hash> <n_in> <key_image>... <n_out> (<owner> <amount>)... <verify_ms>"
+//!   aggregate: one of the lines above for each proof inside, then "OKA <n> <verify_ms>"
 //!
 //! Compressed proofs are checked with sp1-verifier against the hash of the program's verifying key. Building the
 //! full prover client and its keys takes tens of seconds, so the hash is computed once and kept in <this binary>.vkey,
@@ -16,15 +17,21 @@ fn fail(why: String) -> ! {
     std::process::exit(1);
 }
 
-/// bincode of the program's vkey hash, from the cache file or (once) from the SDK.
-fn vkey_hash() -> Vec<u8> {
+/// The program's verifying key hashes: bincode of the KoalaBear digest (for sp1-verifier) and the u32 digest (what an
+/// aggregate names). From the cache file, or (once) from the SDK.
+fn vkey_hashes() -> (Vec<u8>, [u32; 8]) {
     let program = hex::encode(keccak(&[pq_zk_tools::ELF.as_ref()]));
     let cache = std::env::current_exe().ok().map(|p| p.with_extension("vkey"));
     if let Some(text) = cache.as_ref().and_then(|c| std::fs::read_to_string(c).ok()) {
-        if let Some((prog, hash)) = text.trim().split_once(' ') {
-            if prog == program {
-                if let Ok(h) = hex::decode(hash) {
-                    return h;
+        let f: Vec<&str> = text.split_whitespace().collect();
+        if f.len() == 3 && f[0] == program {
+            if let (Ok(h), Ok(u)) = (hex::decode(f[1]), hex::decode(f[2])) {
+                if u.len() == 32 {
+                    let mut words = [0u32; 8];
+                    for (i, w) in words.iter_mut().enumerate() {
+                        *w = u32::from_le_bytes(u[4 * i..4 * i + 4].try_into().unwrap());
+                    }
+                    return (h, words);
                 }
             }
         }
@@ -32,10 +39,20 @@ fn vkey_hash() -> Vec<u8> {
     let client = ProverClient::builder().cpu().build();
     let pk = client.setup(pq_zk_tools::ELF).expect("setup failed");
     let hash = bincode::serialize(&pk.verifying_key().hash_koalabear()).expect("vkey hash");
+    let words = pk.verifying_key().hash_u32();
     if let Some(c) = cache {
-        let _ = std::fs::write(c, format!("{program} {}\n", hex::encode(&hash)));
+        let u: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let _ = std::fs::write(c, format!("{program} {} {}\n", hex::encode(&hash), hex::encode(u)));
     }
-    hash
+    (hash, words)
+}
+
+fn vkey_hash() -> Vec<u8> {
+    vkey_hashes().0
+}
+
+fn vkey_u32() -> [u32; 8] {
+    vkey_hashes().1
 }
 
 fn main() {
@@ -68,15 +85,39 @@ fn main() {
     }
     let ms = start.elapsed().as_millis();
     match GuestPublic::from_bytes(&public) {
-        Some(GuestPublic::Migration(p)) => println!(
-            "OK {} {} {} {} {} {ms}",
+        Some(GuestPublic::Aggregate(a)) => {
+            // the proofs inside must be of this very program
+            if a.vk != vkey_u32() {
+                fail("the aggregate checks proofs of another program".into());
+            }
+            for item in &a.items {
+                match GuestPublic::from_bytes(item).as_ref().and_then(line) {
+                    Some(l) => println!("{l} {ms}"),
+                    None => fail("an aggregated proof has public values of an unknown shape".into()),
+                }
+            }
+            println!("OKA {} {ms}", a.items.len());
+        }
+        Some(p) => match line(&p) {
+            Some(l) => println!("{l} {ms}"),
+            None => fail("public values of an unknown shape".into()),
+        },
+        None => fail("public values of an unknown shape".into()),
+    }
+}
+
+/// The line monerod reads for one proved statement (without the time).
+fn line(p: &GuestPublic) -> Option<String> {
+    Some(match p {
+        GuestPublic::Migration(p) => format!(
+            "OK {} {} {} {} {}",
             hex::encode(p.legacy_root),
             hex::encode(p.statement_key_image),
             hex::encode(p.pq_owner_commitment),
             hex::encode(p.pq_amount_commitment),
             p.path
         ),
-        Some(GuestPublic::MigrationBatch(b)) => {
+        GuestPublic::MigrationBatch(b) => {
             let mut line = format!("OKB {} {} {}", hex::encode(b.legacy_root), hex::encode(b.notes_hash), b.items.len());
             for p in &b.items {
                 line += &format!(
@@ -87,9 +128,9 @@ fn main() {
                     p.path
                 );
             }
-            println!("{line} {ms}");
+            line
         }
-        Some(GuestPublic::Transfer(t)) => {
+        GuestPublic::Transfer(t) => {
             let mut line = format!("OKT {} {} {} {}", hex::encode(t.pq_root), t.fee, hex::encode(t.notes_hash), t.key_images.len());
             for k in &t.key_images {
                 line += &format!(" {}", hex::encode(k));
@@ -98,8 +139,8 @@ fn main() {
             for (o, a) in &t.outputs {
                 line += &format!(" {} {}", hex::encode(o), hex::encode(a));
             }
-            println!("{line} {ms}");
+            line
         }
-        None => fail("public values of an unknown shape".into()),
-    }
+        GuestPublic::Aggregate(_) => return None,
+    })
 }
