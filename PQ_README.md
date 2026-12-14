@@ -22,6 +22,23 @@ each proof is SP1's fixed cost, whatever the proof contains. The details and how
 [Results](#results) and [Benchmark of the transparent kind](#benchmark-of-the-transparent-kind); every run is in
 `bench/results/`.
 
+### Chain growth: today and after the switch
+
+![Projected full node size over 5 years for each design](bench/chain-growth.png)
+
+| | Monero today | PQ, a proof in every tx (zstd) | PQ, one proof per block | PQ, per block, proofs pruned |
+|---|---|---|---|---|
+| on chain per 1 in -> 2 out tx | 1.5 KB | 795 KB | 21 KB (2.6 KB + its share of the block proof) | 2.6 KB |
+| chain growth a day | 77 MB | 24.1 GB | 649 MB | 78 MB |
+| chain growth a year | 28 GB | 8.8 TB | 237 GB | 29 GB |
+| a node's CPU to check a day of txs | about 7 min | about 44 min | about 1 min | about 1 min |
+
+Today's numbers are mainnet, read from a node: 30 days to 2026-12-14, 30,347 transactions and 77 MB a day, full node
+299 GB. The projection holds that volume flat; it grew 24% over the past year. Without its proof, a PQ transaction is
+about 2.6 KB, the size of today's average transaction, so the proofs are the whole difference. One proof per block
+(`pq-aggregate`) needs a block producer that proves each block's aggregate within the 2-minute block time. Pruning
+proofs once checked means a new node cannot re-check old blocks.
+
 **Never use real keys or seeds.** This is a proof of concept on a local chain. It has two kinds of migration:
 
 - **Transparent** (`pq_migrate`, the upstream design as written): the "proof" is the witness itself. It holds the
