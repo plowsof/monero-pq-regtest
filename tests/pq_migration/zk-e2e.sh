@@ -250,7 +250,9 @@ echo "proving 3 proofs for one aggregate..."
 timed agg_tx1 pqw alice transfer "$CAROL" 1000000000000 --save-request "$DATA/agg1.req" --no-submit
 timed agg_tx2 pqw bob transfer "$CAROL" 2000000000000 --save-request "$DATA/agg2.req" --no-submit
 X2_KIS=$(d pq_build_witness "{\"path\":\"spend_key_and_view_key\",\"spend_secret_key\":\"$(g sk_spend "$X")\",\"view_secret_key\":\"$(g sk_view "$X")\"}" \
-  | jq -r '[.result.migrations[] | select(.accepted) | .key_image][0:2] | join(",")')
+  | jq -r --arg used "$X_KIS" '($used | split(",")) as $u
+      | [.result.migrations[] | select(.accepted) | .key_image | select(IN($u[]) | not)][0:2] | join(",")')
+[ "$(tr ',' '\n' <<<"$X2_KIS" | grep -c .)" = 2 ] || fail "X has no 2 outputs left that are not migrated yet"
 timed agg_mig pqw dave migrate --keys "$(g sk_spend "$X")" "$(g sk_view "$X")" --only "$X2_KIS" --save-request "$DATA/agg3.req" --no-submit
 [ "$(bal carol)" = "$C0" ] && [ "$(bal alice)" = "$A2" ] || fail "a saved (not submitted) proof changed a balance"
 # PQ_KEEP_REQUESTS=<dir>: keep the saved requests (bench/agg-scaling.sh aggregates copies of one)
@@ -262,7 +264,7 @@ row "aggregate: 2 transfers + 1 migration proof" "$(g cycles "$AG")" - "$(g prov
   "$(peak agg)" "$(g proof_bytes "$AG")" "$(g raw_bytes "$AG")"
 INNER_BYTES=$(g inner_proof_bytes "$AG")
 R=$(dfile "$DATA/agg.req")
-[ "$(jq '[.result.results[] | select(.accepted)] | length' <<<"$R")" = 3 ] || { echo "$R" | head -c 800; fail "aggregate refused"; }
+[ "$(jq '[.result.results[] | select(.accepted)] | length' <<<"$R")" = 3 ] || { jq -c '.result.results[] | {kind, accepted, reason, why: [.migrations[]?.reason]}' <<<"$R"; fail "aggregate refused"; }
 AGG_VERIFY_MS=$(jq '.result.verify_ms' <<<"$R")
 [ "$(bal carol)" = $(( C0 + 3000000000000 )) ] || fail "Carol did not receive the aggregated transfers"
 [ "$(bal alice)" = $(( A2 - 1000000000000 )) ] && [ "$(bal bob)" = $(( B2 - 2000000000000 )) ] || fail "payers after the aggregate"

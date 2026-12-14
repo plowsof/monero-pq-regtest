@@ -38,7 +38,7 @@ run() { # settings name, env, n
     printf '%-10s %5s %10s %9s %8s %12s %10s %s\n' "$name" "$n" "$(g cycles "$DATA/out")" \
       "$(g prove_ms "$DATA/out" | awk '{printf "%.1f", $1/1000}')" \
       "$(awk -F': ' '/Maximum resident/{printf "%.1f", $2/1048576}' "$DATA/time")" \
-      "$(g proof_bytes "$DATA/out")" "$(awk '{print $NF}' <<<"$v")" "$(cut -c1-5 <<<"$v")" >> "$RESULTS"
+      "$(g proof_bytes "$DATA/out")" "$(awk '{print $NF}' <<<"$v")" "$(awk '{print $1, $2}' <<<"$v")" >> "$RESULTS"
   else
     printf '%-10s %5s %s\n' "$name" "$n" "failed: $(tail -3 "$DATA/time" | tr '\n' ' ')" >> "$RESULTS"
   fi

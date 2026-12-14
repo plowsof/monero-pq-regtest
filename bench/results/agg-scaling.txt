@@ -1,0 +1,9 @@
+One proof per block: pq-aggregate over n transfer proofs, 2026-12-14, 72 CPUs, 503 GB RAM
+
+settings       n     cycles   prove s  peak GB  proof bytes  verify ms check
+default        1    1258713     115.2     19.1       784285         84 OKA 1
+default        4    1554214     176.9     29.1       798031        100 OKA 4
+default       16    2732654     408.5     30.7       787377         99 OKA 16
+default       42    5287154     854.1     36.0       788737        146 OKA 42
+default      100   10979458    1635.6     51.9       800981         88 OKA 100
+1 worker      42    5287154    1174.6     27.3       793330         76 OKA 42

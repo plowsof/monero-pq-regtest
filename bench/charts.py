@@ -150,8 +150,51 @@ def main():
     )
 
 
-# rows added from the rest of the RAM sweep (smaller shards), when it ends
-RAM_EXTRA = []
+# smaller shards (ELEMENT_THRESHOLD and HEIGHT_THRESHOLD lowered): help only the big polyseed proof
+RAM_EXTRA = [
+    ("PQ polyseed migration, 1 worker, shards 1/8 (5x the time)", 21.1, PQ_LIGHT),
+]
+
+
+def block_producer_chart():
+    # bench/results/agg-scaling.txt: pq-aggregate over n transfer proofs, SP1 default, 36-core Xeon
+    n = [1, 4, 16, 42, 100]
+    prove = [115.2, 176.9, 408.5, 854.1, 1635.6]
+    fig, ax = plt.subplots(figsize=(9.6, 5.4), dpi=150)
+    ax.axhline(120, color="#b0b0b0", lw=1.5, ls=(0, (4, 3)), zorder=1)
+    ax.text(100, 100, "a block every 2 minutes (120 s)", color="#595959", fontsize=10, va="top", ha="right")
+    ax.plot(n, prove, color=PQ, lw=2, zorder=2)
+    ax.scatter(n, prove, s=64, color=PQ, edgecolor="white", linewidth=2, zorder=3)
+    for x, y in zip(n, prove):
+        lab = f"{y / 60:.1f} min" if y >= 120 else f"{y:.0f} s"
+        if x == 42:
+            lab = f"{y / 60:.1f} min: today's block (42 txs)"
+        ax.annotate(lab, (x, y), textcoords="offset points", xytext=(-10, 10), ha="right" if x >= 42 else "left",
+                    fontsize=10, color="#262626", fontweight="bold" if x == 42 else "normal")
+    ax.set_xscale("log")
+    ax.set_xticks(n, [str(v) for v in n])
+    ax.minorticks_off()
+    ax.set_ylim(0, 1900)
+    ax.set_yticks([0, 300, 600, 900, 1200, 1500, 1800], ["0", "5 min", "10 min", "15 min", "20 min", "25 min", "30 min"])
+    ax.set_xlabel("transactions in the block (log scale)", color="#595959")
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color("#d0d0d0")
+    ax.tick_params(colors="#595959")
+    ax.grid(axis="y", color="#ececec", lw=1)
+    ax.set_axisbelow(True)
+    fig.text(0.012, 0.95, "One proof for a block of today's size takes 14 minutes: 7 times the block time",
+             fontsize=14, fontweight="bold", color="#111111")
+    fig.text(0.012, 0.905, "Time for the block producer to aggregate the block's transfer proofs into one STARK "
+             "(36-core Xeon)", fontsize=11, color="#595959")
+    fig.text(0.012, 0.02, "bench/results/agg-scaling.txt: pq-aggregate, SP1 6.10.0 default settings, peak RAM "
+             "19-52 GB. Wallets make each transaction's own proof before this.",
+             fontsize=9, color="#595959")
+    fig.subplots_adjust(left=0.09, right=0.97, top=0.85, bottom=0.17)
+    fig.savefig(os.path.join(OUT, "block-producer.png"), facecolor="white")
+    plt.close(fig)
 
 if __name__ == "__main__":
     main()
+    block_producer_chart()

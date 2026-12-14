@@ -16,9 +16,9 @@ charts come from [bench/charts.py](bench/charts.py).
 | post-quantum | no (elliptic curves) | yes (hash-based STARK) | yes |
 | on chain per 1 in -> 2 out tx | 1.5 KB | 795 KB (zstd) | 21 KB (its share of the block proof + 2.6 KB) |
 | chain growth a year, at today's volume | 28 GB | 8.8 TB | 237 GB |
-| wallet: make a tx | 60 ms, laptop, 1 thread | 80 s, 36-core server | 80 s, plus the block producer's aggregate |
-| wallet: peak RAM | 12 MB | 19 GB (16 GB with 1 worker, being measured lower) | as per tx |
-| node: check a tx | 13 ms | 86 ms (103 ms through monerod) | about 2 ms (estimate) |
+| wallet: make a tx | 60 ms, laptop, 1 thread | 80 s, 36-core server | 80 s, then 14 min for the block producer |
+| wallet: peak RAM | 12 MB | 19 GB (16 GB at the least) | as per tx; the block producer 36 GB |
+| node: check a tx | 13 ms | 86 ms (103 ms through monerod) | about 3 ms (146 ms for a 42-tx block) |
 | node: check a day of txs | about 7 min | about 44 min | about 1 min |
 | receive: data for each output to be found | 9 bytes (encrypted amount, view tag) + a 32-byte tx key | 1,176-byte ML-KEM-768 note | as per tx |
 
@@ -65,8 +65,18 @@ SP1 runs several provers at once. Fewer workers need less RAM and take longer:
 | 2 workers | 17.6 GB | 164 s | 48.5 GB | 378 s |
 | 1 worker | 16.3 GB | 235 s | 35.8 GB | 541 s |
 
-Smaller shards (the trace SP1 proves at once) are being measured, to see if a 16 GB computer can make a proof.
-Run: `bench/ram-sweep.sh`.
+Smaller shards (the part of the trace SP1 proves at once) help only the big polyseed proof, and slowly:
+
+| 1 worker, shards | migration: peak RAM | time | polyseed migration: peak RAM | time |
+|---|---|---|---|---|
+| full size | 16.3 GB | 235 s | 35.8 GB | 541 s |
+| 1/2 | 15.6 GB | 236 s | 26.1 GB | 699 s |
+| 1/4 | 16.1 GB | 253 s | 22.7 GB | 999 s |
+| 1/8 | 15.9 GB | 256 s | 21.1 GB | 1,548 s |
+
+About 16 GB is the floor. A PQ transfer, only 90,000 cycles, also needs 19 GB, so the floor looks like SP1's own recursion, not this program. So a wallet needs a computer with
+more than 16 GB of RAM (32 GB in practice), or a proving service, which then learns which outputs are whose.
+Run: `bench/ram-sweep.sh`; results in [bench/results/ram-sweep.txt](bench/results/ram-sweep.txt).
 
 ## One proof per block: what it asks of the block producer
 
@@ -85,9 +95,31 @@ What that means for a miner:
 - **Bandwidth.** The individual proofs still travel between nodes before they are aggregated: about 790 KB a
   transaction, 24 GB a day for each node that relays them.
 
-Being measured on the same server: `bench/agg-scaling.sh` times aggregates of 1, 4, 16, 42 and 100 transfer proofs,
-with peak RAM, at SP1's default settings and with 1 worker.
+### Measured: how long the aggregate takes
 
+![Time to aggregate a block's proofs](bench/charts/block-producer.png)
+
+`bench/agg-scaling.sh` on the 36-core server (72 threads, 503 GB), aggregating n PQ transfer proofs:
+
+| transactions in the block | prove | peak RAM | proof | check by a node |
+|---|---|---|---|---|
+| 1 | 115 s | 19.1 GB | 784 KB | 84 ms |
+| 4 | 177 s | 29.1 GB | 798 KB | 100 ms |
+| 16 | 409 s (6.8 min) | 30.7 GB | 787 KB | 99 ms |
+| **42 (today's block)** | **854 s (14.2 min)** | **36.0 GB** | 789 KB | 146 ms |
+| 100 | 1,636 s (27.3 min) | 51.9 GB | 801 KB | 88 ms |
+| 42, 1 worker | 1,175 s (19.6 min) | 27.3 GB | 793 KB | 76 ms |
+
+- **The proof stays the same size and as fast to check**, however many transactions it holds: the gain for nodes
+  is real.
+- **Proving grows with the block:** about 15-18 s for each transaction on top of the 115 s for one. A block of
+  today's size takes 14 minutes, 7 times the block time. To keep up, a producer needs about 7 such servers working
+  on different blocks at once, or hardware about 7 times faster (GPUs; not measured here).
+- **Pipelining does not remove the cost.** A producer could mine block N+1 while still proving block N, with the
+  proof following later. That keeps 2-minute blocks but delays when a block is final by the proving time, and the
+  producer must still prove 720 blocks a day: about 7 servers busy all day at today's volume.
+- **The block producer adds about 36 GB of RAM** and a server's worth of cores per block in flight, on top of
+  mining. A home miner has neither; a pool could.
 ## Progress by round
 
 | | round 1 | round 2 | round 3 |

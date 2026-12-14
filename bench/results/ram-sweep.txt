@@ -1,0 +1,15 @@
+SP1 settings: peak RAM against prove time, 2026-12-14, 72 CPUs, 503 GB RAM
+
+profile                  witness      prove s   total s  peak GB verify
+default                  path2          138.8       163     24.6 OK 
+default                  polyseed       306.5       333     70.5 OK 
+2 workers                path2          164.4       190     17.6 OK 
+2 workers                polyseed       377.9       403     48.5 OK 
+1 worker                 path2          234.6       259     16.3 OK 
+1 worker                 polyseed       540.9       566     35.8 OK 
+1 worker, shards 1/2     path2          236.1       261     15.6 OK 
+1 worker, shards 1/2     polyseed       698.9       724     26.1 OK 
+1 worker, shards 1/4     path2          253.4       281     16.1 OK 
+1 worker, shards 1/4     polyseed       998.7      1025     22.7 OK 
+1 worker, shards 1/8     path2          255.5       283     15.9 OK 
+1 worker, shards 1/8     polyseed      1547.8      1576     21.1 OK 
