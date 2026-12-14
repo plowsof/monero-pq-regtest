@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      prove:
+        description: 'Make real STARK proofs (needs 20-70 GB of RAM: the free runner cannot finish)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -75,9 +80,10 @@ jobs:
         with:
           subject-path: ${{ env.NAME }}.tar.gz
 
-  # The whole PQ flow with real STARK proofs (SP1, compressed), proved on the runner's CPU: migrations of every path
-  # and seed scheme, PQ transfers, replay, tampering, rollback, restart. Runs on the runner itself (not in a
-  # container) so it can add swap; ubuntu-22.04, the same system the binaries are built on.
+  # The PQ tools and the guest. Every build: relation tests, a regtest chain, and every seed scheme executed in the
+  # guest (no proof). With the prove input: the whole flow with real compressed STARK proofs. That needs 20-70 GB of
+  # RAM, so the free runner cannot finish it: bench/results has the runs on a big machine. Runs on the runner itself
+  # (not in a container) so it can add swap; ubuntu-22.04, the same system the binaries are built on.
   zk:
     needs: linux
     runs-on: ubuntu-22.04
@@ -91,6 +97,7 @@ jobs:
         shell: bash
     env:
       DEBIAN_FRONTEND: noninteractive
+      PQ_ZK_QUICK: ${{ inputs.prove && '0' || '1' }}
       # SP1 runs several provers at once by default; one of each keeps memory within the runner's 16 GB
       SP1_WORKER_NUM_CORE_WORKERS: 1
       SP1_WORKER_CORE_BUFFER_SIZE: 1
@@ -208,7 +215,8 @@ jobs:
           cat > notes.md <<'NOTES'
           Regtest-only proof of concept of the hf16_pq migration. monerod refuses to start without `--regtest`.
 
-          The migration "proof" is the witness in the clear: never give it real keys or seeds. See PQ_README.md.
+          Never give it real keys or seeds. Transparent migrations (`pq_migrate`) put the witness in the clear; STARK
+          migrations and PQ transfers (`pq-wallet`, SP1 compressed proofs) do not. See PQ_README.md.
 
           Built on Ubuntu 22.04 by GitHub Actions; needs the Ubuntu packages listed in PQ_README.md.
           Verify: `sha256sum -c *.sha256` and `gh attestation verify <tarball> -R ${{ github.repository }}`.

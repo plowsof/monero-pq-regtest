@@ -3,6 +3,7 @@
 # legacy wallets of every seed scheme -> migrations (path 3 seed, path 2 keys, path 1 spend key with its delay) ->
 # PQ transfers between two PQ wallets -> replay, tampering, rollback, restart. Writes the costs to a results file.
 #
+# PQ_ZK_QUICK=1 stops after the execute-only checks, before any proof.
 # usage: tests/pq_migration/zk-e2e.sh <dir with monerod, monero-wallet-rpc, pq-wallet-seed>
 #                                     <dir with pq-wallet, pq-verify, pq-exec, pq-keygen> <results file>
 set -euo pipefail
@@ -132,6 +133,10 @@ for s in polyseed cake trezor mymonero ledger; do
   row "path 3 seed, $s, coinbase (execute only)" "$(g cycles "$E")" "$(g execute_ms "$E")" - - -
 done
 ok "every seed scheme of equation 8 holds in the guest"
+if [ "${PQ_ZK_QUICK:-0}" = 1 ]; then
+  ok "quick run (PQ_ZK_QUICK=1): stops before proving, which needs 20-70 GB of RAM"
+  exit 0
+fi
 
 pqw alice new > "$DATA/alice.addr"
 pqw bob new > "$DATA/bob.addr"
