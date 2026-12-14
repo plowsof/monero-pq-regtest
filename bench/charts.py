@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Charts for BENCHMARKS.md: today's Monero against the post-quantum proof of concept.
+
+Every number below comes from a file in bench/results/ or from Monero mainnet (see BENCHMARKS.md for each source).
+Run: python3 bench/charts.py   (writes bench/charts/*.png)
+"""
+import os
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import FuncFormatter  # noqa: E402
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charts")
+TODAY = "#262626"   # today's Monero
+PQ = "#2f6fd6"      # post-quantum, as built
+PQ_LIGHT = "#8fb2ea"  # post-quantum options that are estimates or not the default
+GRID = "#e6e6e6"
+TEXT2 = "#666666"
+
+
+def human_bytes(b):
+    for unit, size in (("MB", 1e6), ("KB", 1e3)):
+        if b >= size:
+            return f"{b / size:,.{0 if b / size >= 100 else 1}f} {unit}"
+    return f"{b:,.0f} B"
+
+
+def human_seconds(s):
+    if s < 1:
+        return f"{s * 1000:,.0f} ms"
+    if s < 3600:
+        return f"{s:,.{0 if s >= 10 else 1}f} s"
+    return f"{s / 60:,.1f} min"
+
+
+def dot_chart(name, title, subtitle, rows, fmt, xlabel, ticks, note):
+    """Horizontal dot plot on a log axis: rows = (label, value, colour), top to bottom."""
+    fig, ax = plt.subplots(figsize=(9.6, 0.62 * len(rows) + 1.9), dpi=150)
+    ys = list(range(len(rows)))[::-1]
+    lo = min(v for _, v, _ in rows)
+    for y, (label, value, colour) in zip(ys, rows):
+        ax.hlines(y, lo / 3, value, color=GRID, linewidth=1.2, zorder=1)
+        ax.plot(value, y, "o", color=colour, markersize=9, zorder=3)
+        ax.text(value * 1.25, y, fmt(value), va="center", fontsize=10.5, fontweight="bold", color=colour)
+    ax.set_yticks(ys)
+    ax.set_yticklabels([r[0] for r in rows], fontsize=10.5)
+    ax.set_xscale("log")
+    ax.set_xlim(lo / 3, max(v for _, v, _ in rows) * 12)
+    ax.set_xticks(ticks)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt(v)))
+    ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    ax.set_xlabel(xlabel, color=TEXT2, fontsize=9.5)
+    ax.tick_params(axis="x", colors=TEXT2, labelsize=9)
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="x", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color(GRID)
+    fig.text(0.012, 0.97, title, fontsize=13.5, fontweight="bold", va="top")
+    fig.text(0.012, 0.97 - 0.42 / fig.get_figheight(), subtitle, fontsize=10, color=TEXT2, va="top")
+    fig.text(0.012, 0.012, note, fontsize=8.5, color=TEXT2, va="bottom")
+    fig.tight_layout(rect=(0, 0.06, 1, 1 - 0.75 / fig.get_figheight()))
+    fig.savefig(os.path.join(OUT, name), facecolor="white")
+    plt.close(fig)
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    tx_per_day = 30347          # mainnet, 30 days to 2026-12-14
+    per_block = tx_per_day / 720
+    proof_raw, proof_zstd = 1272804, 792450   # round 3, PQ transfer proof
+    tx_data = 2352 + 232                      # two ML-KEM-768 notes + public values of a 1 in -> 2 out transfer
+
+    dot_chart(
+        "size-per-tx.png",
+        "A STARK in every transaction makes it 530 times bigger; one per block, 14 times",
+        "Bytes on chain for a 1 in -> 2 out transaction",
+        [
+            ("Monero today", 1507, TODAY),
+            ("PQ, a proof in every tx", proof_raw + tx_data, PQ),
+            ("PQ, a proof in every tx, zstd", proof_zstd + tx_data, PQ),
+            (f"PQ, one proof per block ({per_block:.0f} txs share it)", proof_zstd / per_block + tx_data, PQ_LIGHT),
+            ("PQ, one proof per block, proofs pruned", tx_data, PQ_LIGHT),
+        ],
+        human_bytes,
+        "bytes (log scale)",
+        [1e3, 1e4, 1e5, 1e6],
+        "Today: a 1 in -> 2 out RingCT tx from regtest (CLSAG ring 16 + Bulletproof+). PQ: round 3 proofs; "
+        "notes 2 x 1176 B; per block = estimate.",
+    )
+    dot_chart(
+        "make-tx.png",
+        "Making a PQ proof takes minutes on a server; a Monero tx takes 60 ms on a laptop",
+        "Time for a wallet to make the proof (PQ: 36-core Xeon, SP1 compressed STARK)",
+        [
+            ("Monero today (laptop, 1 thread)", 0.06, TODAY),
+            ("PQ transfer, 1 in -> 2 out", 80.5, PQ),
+            ("PQ migration, 8 outputs in one proof, per output", 186.7 / 8, PQ),
+            ("PQ migration, path 2 (spend + view key)", 137.9, PQ),
+            ("PQ migration, default wallet seed (2 outputs)", 147.4, PQ),
+            ("PQ migration, polyseed seed", 306.9, PQ),
+        ],
+        human_seconds,
+        "seconds (log scale)",
+        [0.01, 0.1, 1, 10, 100, 1000],
+        "Today: pq-bench, genRctSimple, Intel i5-10210U. PQ: bench/results/round3-full.txt "
+        "(vast.ai, Xeon E5-2699 v3, 36 cores).",
+    )
+    dot_chart(
+        "verify-tx.png",
+        "A PQ proof takes 7 times longer to check; one per block would be 2 ms a tx, under today's 13 ms",
+        "Time for a node to check one transaction",
+        [
+            ("Monero today (laptop, 1 thread)", 0.013, TODAY),
+            ("PQ, proof check (sp1-verifier)", 0.086, PQ),
+            ("PQ, proof check by monerod, pq-verify started each time", 0.103, PQ),
+            (f"PQ, one proof per block, per tx ({per_block:.0f} txs share it)", 0.086 / per_block, PQ_LIGHT),
+        ],
+        human_seconds,
+        "seconds (log scale)",
+        [0.001, 0.01, 0.1, 1],
+        "Today: pq-bench, the checks monerod runs. PQ: round 2 check time; round 3 restart (9 proofs, 927 ms). "
+        "Per block = estimate.",
+    )
+
+    # bench/results/ram-sweep.txt: peak RAM of pq-prove under SP1 settings (same 36-core box)
+    ram = [
+        ("Monero today (build + check a tx)", 0.012, TODAY),
+        ("PQ transfer, SP1 default", 19.4, PQ),
+        ("PQ migration, SP1 default", 24.6, PQ),
+        ("PQ migration, 2 workers (1.2x the time)", 17.6, PQ_LIGHT),
+        ("PQ migration, 1 worker (1.7x the time)", 16.3, PQ_LIGHT),
+        ("PQ polyseed migration, SP1 default", 70.5, PQ),
+        ("PQ polyseed migration, 1 worker (1.8x the time)", 35.8, PQ_LIGHT),
+    ]
+    ram += RAM_EXTRA
+    dot_chart(
+        "ram.png",
+        "A PQ proof needs 16-70 GB of RAM; a Monero transaction needs 12 MB",
+        "Peak memory to make one proof (PQ: SP1 compressed STARK; fewer workers = less RAM, more time)",
+        ram,
+        lambda gb: f"{gb * 1000:,.0f} MB" if gb < 1 else f"{gb:,.{0 if gb >= 10 else 1}f} GB",
+        "peak RAM (log scale)",
+        [0.01, 0.1, 1, 10, 100],
+        "Today: pq-bench (genRctSimple and the checks), peak RSS. PQ: round 3 and bench/results/ram-sweep.txt, "
+        "/usr/bin/time peak RSS.",
+    )
+
+
+# rows added from the rest of the RAM sweep (smaller shards), when it ends
+RAM_EXTRA = []
+
+if __name__ == "__main__":
+    main()

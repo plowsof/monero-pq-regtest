@@ -24,7 +24,7 @@ each proof is SP1's fixed cost, whatever the proof contains. The details and how
 
 ### Chain growth: today and after the switch
 
-![Projected full node size over 5 years for each design](bench/chain-growth.png)
+![Projected full node size over 5 years for each design](bench/charts/chain-growth.png)
 
 | | Monero today | PQ, a proof in every tx (zstd) | PQ, one proof per block | PQ, per block, proofs pruned |
 |---|---|---|---|---|

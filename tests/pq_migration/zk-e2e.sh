@@ -253,6 +253,8 @@ X2_KIS=$(d pq_build_witness "{\"path\":\"spend_key_and_view_key\",\"spend_secret
   | jq -r '[.result.migrations[] | select(.accepted) | .key_image][0:2] | join(",")')
 timed agg_mig pqw dave migrate --keys "$(g sk_spend "$X")" "$(g sk_view "$X")" --only "$X2_KIS" --save-request "$DATA/agg3.req" --no-submit
 [ "$(bal carol)" = "$C0" ] && [ "$(bal alice)" = "$A2" ] || fail "a saved (not submitted) proof changed a balance"
+# PQ_KEEP_REQUESTS=<dir>: keep the saved requests (bench/agg-scaling.sh aggregates copies of one)
+[ -n "${PQ_KEEP_REQUESTS:-}" ] && cp "$DATA"/agg[123].req "$PQ_KEEP_REQUESTS"/
 echo "proving the aggregate..."
 timed agg "$ZK/pq-aggregate" "$DATA/agg.req" "$DATA/agg1.req" "$DATA/agg2.req" "$DATA/agg3.req"
 AG=$(cat "$DATA/agg.out")
