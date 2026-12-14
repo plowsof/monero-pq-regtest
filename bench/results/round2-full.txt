@@ -1,0 +1,39 @@
+Round 2: code at 3cff005 (batching, 40-byte self-notes bound by the proof, light pq-verify with cached vkey hash,
+one SP1 client per proof, PBKDF2 as two compressions a round). Same machine as round 1 (vast.ai 53942701,
+36 vCPU Xeon E5-2697 v4), SP1 default workers. Run 2026-12-14 01:29-01:57 UTC. All checks passed.
+
+PQ proof of concept with SP1 STARK proofs (compressed), 2026-12-14, 72 CPUs, 251 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB  proof bytes
+path 3 seed, polyseed, coinbase (execute only)   14423790     25422         -        -            -
+path 3 seed, cake, coinbase (execute only)       658363     25816         -        -            -
+path 3 seed, trezor, coinbase (execute only)     631459     25325         -        -            -
+path 3 seed, mymonero, coinbase (execute only)     618797     26722         -        -            -
+path 3 seed, ledger, coinbase (execute only)     618551     23718         -        -            -
+path 3 seed (default wallet), RingCT, 2 in one proof    1374108         -     149.4     27.4      1272832
+path 3 seed, polyseed, coinbase, 1 in one proof   14429141         -     309.9     68.2      1272735
+path 3 seed, cake, coinbase, 1 in one proof      663714         -     180.2     26.8      1272735
+path 2 spend + view key, 1 in one proof          616504         -     140.6     25.1      1272735
+path 1 spend key, 1 in one proof                 620589         -     136.2     27.0      1272735
+path 2 spend + view key, 8 in one proof         4878166         -     182.8     34.3      1273414
+PQ transfer, 1 in -> 2 out                        90296         -      82.7     21.5      1272804
+PQ transfer, 1 in -> 2 out                        90296         -      81.4     18.3      1272804
+
+Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path
+(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key
+images and the amount balance. A transfer output has a 1176-byte ML-KEM-768 note for its owner;
+a migration output has a 40-byte self-note (the default wallet's two: 80 bytes), bound by the proof.
+monerod checks a proof by running pq-verify (program start and check, verifying key cached): 764 ms.
+Restart with 14 migrations and 3 transfers in the log, all proofs checked again: 4197 ms.
+For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms
+to make and 10-13 ms to check (pq-bench, one thread).
+
+Proof files, raw bytes and zstd -19 bytes:
+proof-1797212084972315409.bin 1272832 809935
+proof-1797212425994181052.bin 1272735 800384
+proof-1797212636060738781.bin 1272735 780576
+proof-1797212805248522290.bin 1272735 794089
+proof-1797212969591467517.bin 1272735 778595
+proof-1797213181843146284.bin 1273414 791939
+proof-1797213301696037287.bin 1272804 796321
+proof-1797213411725947714.bin 1272804 792046
