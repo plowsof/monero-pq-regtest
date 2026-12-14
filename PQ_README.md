@@ -11,8 +11,8 @@ built into the daemon, so it can be tried on a local regtest chain.
 All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md).
 
 The PQ sizes and times below are those of SP1, a general zkVM, whose proofs are about 1.27 MB whatever they prove.
-A STARK made only for a transfer ([pq-zk/p3-transfer](pq-zk/p3-transfer), zero-knowledge) is 302 KB, proved in
-0.12 s on a laptop: see
+A STARK made only for a transfer ([pq-zk/p3-transfer](pq-zk/p3-transfer), zero-knowledge, 100 bits) is 124 KB,
+proved in 0.11 s and checked in 6.5 ms on a laptop: see
 [BENCHMARKS.md](BENCHMARKS.md#read-this-first-these-are-sp1-numbers-not-the-floor-for-post-quantum-monero).
 
 **Privacy warning:** SP1's compressed STARKs are not zero-knowledge, so the proofs in this PoC show that the rules hold

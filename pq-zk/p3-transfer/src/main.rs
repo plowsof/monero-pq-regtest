@@ -32,32 +32,37 @@ type HidingMmcs = MerkleTreeHidingMmcs<Packing, Packing, Hash, Compress, StdRng,
 type ZkConfig =
     StarkConfig<HidingFriPcs<F, Dft, HidingMmcs, ExtensionMmcs<F, Challenge, HidingMmcs>, StdRng>, Challenge, Challenger>;
 
-const CAP_HEIGHT: usize = 0;
+fn env(name: &str, default: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
 
-/// FRI: blowup 2 (zk: 4), 100 queries, 16 bits of grinding: about 100 bits (conjectured) + 16.
+/// FRI settings, from the environment (defaults in brackets): QUERIES [100 plain, 42 zero-knowledge], POW [16],
+/// CAP (Merkle cap height) [0], ARITY (log2 of the folding arity) [2], FINAL (log2 of the final polynomial) [3].
+/// Conjectured security: log_blowup x queries + pow bits = 100 bits by default (blowup 2 plain, 4 zero-knowledge).
 fn fri<M>(mmcs: M, log_blowup: usize) -> FriParameters<M> {
+    let queries = env("QUERIES", if log_blowup == 1 { 100 } else { 42 });
     FriParameters {
         log_blowup,
-        log_final_poly_len: 0,
-        max_log_arity: 1,
-        num_queries: 100,
+        log_final_poly_len: env("FINAL", 3),
+        max_log_arity: env("ARITY", 2),
+        num_queries: queries,
         batch_proof_of_work_bits: 0,
         commit_proof_of_work_bits: 0,
-        query_proof_of_work_bits: 16,
+        query_proof_of_work_bits: env("POW", 16),
         mmcs,
     }
 }
 
 fn plain_config() -> PlainConfig {
     let perm = default_koalabear_poseidon2_16();
-    let mmcs = ValMmcs::new(Hash::new(perm.clone()), Compress::new(perm.clone()), CAP_HEIGHT);
+    let mmcs = ValMmcs::new(Hash::new(perm.clone()), Compress::new(perm.clone()), env("CAP", 0));
     let pcs = TwoAdicFriPcs::new(Dft::default(), mmcs.clone(), fri(ExtensionMmcs::new(mmcs), 1));
     StarkConfig::new(pcs, Challenger::new(perm))
 }
 
 fn zk_config() -> ZkConfig {
     let perm = default_koalabear_poseidon2_16();
-    let mmcs = HidingMmcs::new(Hash::new(perm.clone()), Compress::new(perm.clone()), CAP_HEIGHT, rand::make_rng::<StdRng>());
+    let mmcs = HidingMmcs::new(Hash::new(perm.clone()), Compress::new(perm.clone()), env("CAP", 0), rand::make_rng::<StdRng>());
     let pcs = HidingFriPcs::new(Dft::default(), mmcs.clone(), fri(ExtensionMmcs::new(mmcs), 2), 4, rand::make_rng::<StdRng>());
     StarkConfig::new(pcs, Challenger::new(perm))
 }
@@ -124,8 +129,8 @@ fn main() {
     let mut rng = StdRng::seed_from_u64(7);
     let t = sample(&mut rng);
     println!("PQ transfer, 1 in -> 2 out, Merkle depth {DEPTH}: {WIDTH} columns, Poseidon2 (KoalaBear)");
-    run!("plain", plain_config(), 6, t, runs);
-    for log_rows in 8..=10 {
-        run!("zero-knowledge", zk_config(), log_rows, t, runs);
+    if env("PLAIN", 1) == 1 {
+        run!("plain", plain_config(), 6, t, runs);
     }
+    run!("zero-knowledge", zk_config(), env("ZK_LOG_ROWS", 7), t, runs);
 }

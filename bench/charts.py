@@ -16,6 +16,8 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charts")
 TODAY = "#262626"   # today's Monero
 PQ = "#2f6fd6"      # post-quantum, as built
 PQ_LIGHT = "#8fb2ea"  # post-quantum options that are estimates or not the default
+DEDICATED = "#1a9e77"  # post-quantum with the dedicated STARK (pq-zk/p3-transfer)
+INK = "#262626"
 GRID = "#e6e6e6"
 TEXT2 = "#666666"
 
@@ -43,7 +45,7 @@ def dot_chart(name, title, subtitle, rows, fmt, xlabel, ticks, note):
     for y, (label, value, colour) in zip(ys, rows):
         ax.hlines(y, lo / 3, value, color=GRID, linewidth=1.2, zorder=1)
         ax.plot(value, y, "o", color=colour, markersize=9, zorder=3)
-        ax.text(value * 1.25, y, fmt(value), va="center", fontsize=10.5, fontweight="bold", color=colour)
+        ax.text(value * 1.25, y, fmt(value), va="center", fontsize=10.5, fontweight="bold", color=INK)
     ax.set_yticks(ys)
     ax.set_yticklabels([r[0] for r in rows], fontsize=10.5)
     ax.set_xscale("log")
@@ -73,31 +75,35 @@ def main():
     per_block = tx_per_day / 720
     proof_raw, proof_zstd = 1272804, 792450   # round 3, PQ transfer proof
     tx_data = 2352 + 232                      # two ML-KEM-768 notes + public values of a 1 in -> 2 out transfer
+    # bench/results/p3-transfer.txt: dedicated STARK, zero-knowledge, 100 bits, laptop, 1 thread
+    ded_proof, ded_prove, ded_verify, ded_ram = 124341, 0.110, 0.0065, 0.091
 
     dot_chart(
         "size-per-tx.png",
-        "An SP1 proof in every transaction makes it 530 times bigger; one per block, 14 times",
+        "An SP1 proof makes a transaction 530 times bigger; a dedicated STARK, 84 times",
         "Bytes on chain for a 1 in -> 2 out transaction",
         [
             ("Monero today", 1507, TODAY),
-            ("PQ, a proof in every tx", proof_raw + tx_data, PQ),
-            ("PQ, a proof in every tx, zstd", proof_zstd + tx_data, PQ),
-            (f"PQ, one proof per block ({per_block:.0f} txs share it)", proof_zstd / per_block + tx_data, PQ_LIGHT),
+            ("PQ, SP1 proof in every tx", proof_raw + tx_data, PQ),
+            ("PQ, SP1 proof in every tx, zstd", proof_zstd + tx_data, PQ),
+            ("PQ, dedicated STARK in every tx (zero-knowledge)", ded_proof + tx_data, DEDICATED),
+            (f"PQ, one SP1 proof per block ({per_block:.0f} txs share it)", proof_zstd / per_block + tx_data, PQ_LIGHT),
             ("PQ, one proof per block, proofs pruned", tx_data, PQ_LIGHT),
         ],
         human_bytes,
         "bytes (log scale)",
         [1e3, 1e4, 1e5, 1e6],
-        "Today: a 1 in -> 2 out RingCT tx from regtest (CLSAG ring 16 + Bulletproof+). PQ: round 3 proofs; "
-        "notes 2 x 1176 B; per block = estimate.",
+        "Today: a 1 in -> 2 out RingCT tx (CLSAG ring 16 + Bulletproof+). SP1: round 3; dedicated: "
+        "p3-transfer.txt; notes 2 x 1176 B.",
     )
     dot_chart(
         "make-tx.png",
-        "Making an SP1 proof takes minutes on a server; a Monero tx takes 60 ms on a laptop",
-        "Time for a wallet to make the proof (PQ: 36-core Xeon, SP1 compressed STARK)",
+        "SP1 takes minutes on a server; a dedicated STARK 0.1 s on a laptop, near today's 60 ms",
+        "Time for a wallet to make the proof (SP1: 36-core Xeon, compressed STARK)",
         [
             ("Monero today (laptop, 1 thread)", 0.06, TODAY),
-            ("PQ transfer, 1 in -> 2 out", 80.5, PQ),
+            ("PQ transfer, dedicated STARK (laptop, 1 thread)", ded_prove, DEDICATED),
+            ("PQ transfer, SP1", 80.5, PQ),
             ("PQ migration, 8 outputs in one proof, per output", 186.7 / 8, PQ),
             ("PQ migration, path 2 (spend + view key)", 137.9, PQ),
             ("PQ migration, default wallet seed (2 outputs)", 147.4, PQ),
@@ -106,29 +112,31 @@ def main():
         human_seconds,
         "seconds (log scale)",
         [0.01, 0.1, 1, 10, 100, 1000],
-        "Today: pq-bench, genRctSimple, Intel i5-10210U. PQ: bench/results/round3-full.txt "
-        "(vast.ai, Xeon E5-2699 v3, 36 cores).",
+        "Today: pq-bench, genRctSimple, Intel i5-10210U. SP1: round3-full.txt (Xeon E5-2699 v3, 36 cores). "
+        "Dedicated: p3-transfer.txt.",
     )
     dot_chart(
         "verify-tx.png",
-        "An SP1 proof takes 7 times longer to check; one per block, 3 ms a tx",
+        "A dedicated STARK checks in 7 ms, faster than today's 13 ms; SP1 takes 86 ms",
         "Time for a node to check one transaction",
         [
             ("Monero today (laptop, 1 thread)", 0.013, TODAY),
-            ("PQ, proof check (sp1-verifier)", 0.086, PQ),
-            ("PQ, proof check by monerod, pq-verify started each time", 0.103, PQ),
-            (f"PQ, one proof per block, per tx ({per_block:.0f} txs share it)", 0.146 / 42, PQ_LIGHT),
+            ("PQ, dedicated STARK (laptop, 1 thread)", ded_verify, DEDICATED),
+            ("PQ, SP1 proof check (sp1-verifier)", 0.086, PQ),
+            ("PQ, SP1 check by monerod, pq-verify started each time", 0.103, PQ),
+            (f"PQ, one SP1 proof per block, per tx ({per_block:.0f} share it)", 0.146 / 42, PQ_LIGHT),
         ],
         human_seconds,
         "seconds (log scale)",
         [0.001, 0.01, 0.1, 1],
-        "Today: pq-bench, the checks monerod runs. PQ: round 2 check; round 3 restart. "
+        "Today: pq-bench, the checks monerod runs. SP1: round 2 check; round 3 restart. "
         "Per block: 42-proof aggregate, 146 ms.",
     )
 
     # bench/results/ram-sweep.txt: peak RAM of pq-prove under SP1 settings (same 36-core box)
     ram = [
         ("Monero today (build + check a tx)", 0.012, TODAY),
+        ("PQ transfer, dedicated STARK", ded_ram, DEDICATED),
         ("PQ transfer, SP1 default", 19.4, PQ),
         ("PQ migration, SP1 default", 24.6, PQ),
         ("PQ migration, 2 workers (1.2x the time)", 17.6, PQ_LIGHT),
@@ -139,14 +147,14 @@ def main():
     ram += RAM_EXTRA
     dot_chart(
         "ram.png",
-        "An SP1 proof needs 16-70 GB of RAM; a Monero transaction needs 12 MB",
+        "SP1 needs 16-70 GB of RAM; a dedicated STARK 91 MB; Monero today 12 MB",
         "Peak memory to make one proof (PQ: SP1 compressed STARK; fewer workers = less RAM, more time)",
         ram,
         lambda gb: f"{gb * 1000:,.0f} MB" if gb < 1 else f"{gb:,.{0 if gb >= 10 else 1}f} GB",
         "peak RAM (log scale)",
         [0.01, 0.1, 1, 10, 100],
-        "Today: pq-bench (genRctSimple and the checks), peak RSS. PQ: round 3 and bench/results/ram-sweep.txt, "
-        "/usr/bin/time peak RSS.",
+        "Today: pq-bench, peak RSS. SP1: round 3, bench/results/ram-sweep.txt. Dedicated: p3-transfer.txt "
+        "(whole run).",
     )
 
 
@@ -154,6 +162,50 @@ def main():
 RAM_EXTRA = [
     ("PQ polyseed migration, 1 worker, shards 1/8 (5x the time)", 21.1, PQ_LIGHT),
 ]
+
+
+def chain_growth_chart():
+    # mainnet, 30 days to 2026-12-14: 30,347 txs and 77.06 MB a day; a full node holds 299 GB; volume held flat
+    start, tx_per_day, today_day = 299.2, 30347, 0.07706
+    tx_data = 2352 + 232
+    per_year = {
+        "PQ, SP1 proof in every tx (zstd)": (792450 + tx_data) * tx_per_day * 365 / 1e9,
+        "PQ, dedicated STARK in every tx": (124341 + tx_data) * tx_per_day * 365 / 1e9,
+        "PQ, one SP1 proof per block": (720 * 792450 + tx_per_day * tx_data) * 365 / 1e9,
+        "Monero today": today_day * 365,
+    }
+    colours = {"PQ, SP1 proof in every tx (zstd)": PQ, "PQ, dedicated STARK in every tx": DEDICATED,
+               "PQ, one SP1 proof per block": PQ_LIGHT, "Monero today": TODAY}
+    years = [y / 4 for y in range(0, 21)]
+    fig, ax = plt.subplots(figsize=(9.6, 5.4), dpi=150)
+    for name, gy in per_year.items():
+        sizes = [start + gy * y for y in years]
+        ax.plot(years, sizes, color=colours[name], lw=2)
+        end = sizes[-1]
+        label = f"{name}: {end / 1000:,.1f} TB" if end >= 1000 else f"{name}: {end:,.0f} GB"
+        ax.text(5.08, end, label, va="center", fontsize=10, color=INK)
+    ax.set_yscale("log")
+    ax.set_ylim(200, 80000)
+    ax.set_yticks([300, 1000, 3000, 10000, 30000], ["300 GB", "1 TB", "3 TB", "10 TB", "30 TB"])
+    ax.yaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    ax.set_xlim(0, 5)
+    ax.set_xticks(range(6), ["now", "1 year", "2", "3", "4", "5 years"])
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(GRID)
+    ax.tick_params(colors=TEXT2, labelsize=9.5)
+    ax.grid(axis="y", color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+    fig.text(0.012, 0.955, "Full node size if today's transactions moved to post-quantum proofs", fontsize=13.5,
+             fontweight="bold", color=INK)
+    fig.text(0.012, 0.905, "Log scale: each step is about 3x. Today's volume held flat (it grew 24% last year).",
+             fontsize=10, color=TEXT2)
+    fig.text(0.012, 0.02, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. Proofs: round 3 "
+             "(SP1), bench/results/p3-transfer.txt (dedicated).", fontsize=8.5, color=TEXT2)
+    fig.subplots_adjust(left=0.08, right=0.62, top=0.85, bottom=0.12)
+    fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
+    plt.close(fig)
 
 
 def block_producer_chart():
@@ -198,3 +250,4 @@ def block_producer_chart():
 if __name__ == "__main__":
     main()
     block_producer_chart()
+    chain_growth_chart()
