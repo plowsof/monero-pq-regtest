@@ -158,17 +158,18 @@ What that means for a miner:
   mining. A home miner has neither; a pool could.
 ## Progress by round
 
-| | round 1 | round 2 | round 3 |
-|---|---|---|---|
-| what changed | first full run | batching, 40-byte self-notes, light verifier, faster PBKDF2 | proofs sent zstd-compressed |
-| 8 migrations | 8 proofs, 1,112 s, 10.2 MB | 1 proof, 183 s, 1.27 MB | 1 proof, 187 s, 787 KB |
-| proof size | 1.27 MB | 1.27 MB | 790 KB |
-| node: check a proof | 30 s | 0.76 s | about 0.1 s |
-| note per migrated output | 1,176 B | 40 B | 40 B |
-| polyseed migration | 17.3 M cycles, 338 s | 14.4 M cycles, 310 s | 14.4 M cycles, 307 s |
-| restart, every proof checked again | 225 s | 4.2 s | 0.9 s |
+| | round 1 | round 2 | round 3 | round 4 |
+|---|---|---|---|---|
+| what changed | first full run | batching, 40-byte self-notes, light verifier, faster PBKDF2 | proofs sent zstd-compressed | one proof for many (aggregate), checked by monerod |
+| 8 migrations | 8 proofs, 1,112 s, 10.2 MB | 1 proof, 183 s, 1.27 MB | 1 proof, 187 s, 787 KB | 1 proof, 188 s, 804 KB |
+| proof size | 1.27 MB | 1.27 MB | 790 KB | 790 KB |
+| node: check a proof | 30 s | 0.76 s | about 0.1 s | about 0.1 s; a 3-proof aggregate 109 ms |
+| note per migrated output | 1,176 B | 40 B | 40 B | 40 B |
+| polyseed migration | 17.3 M cycles, 338 s | 14.4 M cycles, 310 s | 14.4 M cycles, 307 s | 14.4 M cycles, 316 s |
+| restart, every proof checked again | 225 s | 4.2 s | 0.9 s | 1.4 s (20 proofs and an aggregate) |
 
-Rounds 1 and 2 ran on a 36-core Xeon E5-2697 v4, round 3 on a 36-core Xeon E5-2699 v3 (vast.ai).
+Rounds 1 and 2 ran on a 36-core Xeon E5-2697 v4, round 3 on a 36-core Xeon E5-2699 v3, round 4 on a 28-core Xeon
+E5-2697 v3 (all vast.ai). Round 4: [bench/results/round4-full.txt](bench/results/round4-full.txt).
 
 ## Notes for each output: which ML-KEM
 
