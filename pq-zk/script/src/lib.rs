@@ -69,6 +69,10 @@ pub fn prove(input: &GuestInput, mode: &str) -> Result<(Vec<u8>, GuestPublic, Pr
     let public = GuestPublic::from_bytes(&proof.public_values.to_vec()).ok_or("bad public values")?;
     let bytes = proof_bytes(&proof)?;
     stats.proof_bytes = bytes.len();
+    // PQ_SAVE_PROOFS=<dir>: keep a copy of every proof (for size studies)
+    if let Ok(dir) = std::env::var("PQ_SAVE_PROOFS") {
+        let _ = std::fs::write(std::path::Path::new(&dir).join(format!("proof-{}.bin", rand_suffix())), &bytes);
+    }
     Ok((bytes, public, stats))
 }
 
