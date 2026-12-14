@@ -6,6 +6,22 @@ built into the daemon, so it can be tried on a local regtest chain.
 
 **Regtest only.** `monerod` refuses to start without `--regtest`.
 
+## Post-quantum vs today's Monero
+
+| | standard Monero tx, 1 in -> 2 out | PQ transfer, 1 in -> 2 out | PQ migration of 1 output | PQ migration, 8 outputs in one proof |
+|---|---|---|---|---|
+| size | **1.5 KB** (whole tx) | **1.27 MB** proof + 2.3 KB notes (~800 KB with zstd) | **1.27 MB** + 40 B note | **1.27 MB** in all, 159 KB per output |
+| create | **0.06 s** (laptop, 1 thread) | **82 s** (36-core server) | **136-310 s** (path 1 to polyseed) | **183 s** in all, 23 s per output |
+| verify | **0.013 s** | **0.76 s** (0.09 s of it the check itself) | **0.76 s** | **0.76 s** for all 8 |
+| RAM to create | small | 22 GB | 25-68 GB | 34 GB |
+| post-quantum | no (elliptic curves) | yes (hash-based STARK) | yes | yes |
+
+So a PQ transfer is about **850 times bigger**, about **60 times slower to verify** (7 times for the check alone) and
+takes minutes to make on a big server instead of milliseconds on a laptop. Almost all of the size and about 110 s of
+each proof is SP1's fixed cost, whatever the proof contains. The details and how they were measured are under
+[Results](#results) and [Benchmark of the transparent kind](#benchmark-of-the-transparent-kind); every run is in
+`bench/results/`.
+
 **Never use real keys or seeds.** This is a proof of concept on a local chain. It has two kinds of migration:
 
 - **Transparent** (`pq_migrate`, the upstream design as written): the "proof" is the witness itself. It holds the
