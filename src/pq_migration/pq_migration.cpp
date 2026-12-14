@@ -835,11 +835,11 @@ bool manager::run_verifier_line(const std::vector<std::uint8_t>& proof, std::str
   boost::system::error_code ec;
   boost::filesystem::remove(file, ec);
 
-  // the result is the last line starting with OK, OKT or FAIL
+  // the result is the last line starting with OK, OKB, OKT or FAIL
   line.clear();
   std::istringstream lines(output);
   for (std::string l; std::getline(lines, l);)
-    if (l.compare(0, 3, "OK ") == 0 || l.compare(0, 4, "OKT ") == 0 || l.compare(0, 5, "FAIL ") == 0)
+    if (l.compare(0, 3, "OK ") == 0 || l.compare(0, 4, "OKB ") == 0 || l.compare(0, 4, "OKT ") == 0 || l.compare(0, 5, "FAIL ") == 0)
       line = l;
   if (status != 0 || line.compare(0, 2, "OK") != 0)
   {
