@@ -50,10 +50,72 @@ fn reduce(b: [u8; 32]) -> [u8; 32] {
 }
 
 /// PBKDF2-HMAC-SHA256, one 32-byte block, as pbkdf2_hmac_sha256 in pq_hf16_monero.cpp.
+/// The HMAC inner and outer states are hashed once; each later round is then exactly two SHA-256 compressions
+/// (compress256, a precompile in SP1), with no allocation. Polyseed's 10,000 rounds are most of its proof.
 fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    pbkdf2::pbkdf2::<Hmac<Sha256>>(password, salt, rounds, &mut out).expect("HMAC takes any key length");
+    use sha2::digest::generic_array::GenericArray;
+    const IV: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let mut key = [0u8; 64];
+    if password.len() > 64 {
+        key[..32].copy_from_slice(&Sha256::digest(password));
+    } else {
+        key[..password.len()].copy_from_slice(password);
+    }
+    let (mut ipad, mut opad) = ([0x36u8; 64], [0x5cu8; 64]);
+    for i in 0..64 {
+        ipad[i] ^= key[i];
+        opad[i] ^= key[i];
+    }
+    let (mut inner, mut outer) = (IV, IV);
+    sha2::compress256(&mut inner, &[GenericArray::clone_from_slice(&ipad)]);
+    sha2::compress256(&mut outer, &[GenericArray::clone_from_slice(&opad)]);
+
+    // round 1 over salt || INT(1), of any length
+    let mut mac = Hmac::<Sha256>::new_from_slice(password).expect("HMAC takes any key length");
+    mac.update(salt);
+    mac.update(&1u32.to_be_bytes());
+    let mut u: [u8; 32] = mac.finalize().into_bytes().into();
+    let mut out = u;
+
+    // rounds 2..: one padded block each for the inner and the outer hash (64 + 32 bytes = 768 bits)
+    let mut block = GenericArray::clone_from_slice(&[0u8; 64]);
+    block[32] = 0x80;
+    block[62] = 0x03;
+    for _ in 1..rounds {
+        block[..32].copy_from_slice(&u);
+        let mut s = inner;
+        sha2::compress256(&mut s, core::slice::from_ref(&block));
+        for (i, w) in s.iter().enumerate() {
+            block[4 * i..4 * i + 4].copy_from_slice(&w.to_be_bytes());
+        }
+        let mut s = outer;
+        sha2::compress256(&mut s, core::slice::from_ref(&block));
+        for (i, w) in s.iter().enumerate() {
+            u[4 * i..4 * i + 4].copy_from_slice(&w.to_be_bytes());
+        }
+        for i in 0..32 {
+            out[i] ^= u[i];
+        }
+    }
     out
+}
+
+#[cfg(test)]
+mod pbkdf2_tests {
+    use super::*;
+
+    #[test]
+    fn matches_the_pbkdf2_crate() {
+        for (pw_len, salt_len, rounds) in [(32, 32, 1), (32, 32, 2), (32, 32, 10000), (5, 0, 3), (64, 7, 50), (100, 40, 20)] {
+            let pw: Vec<u8> = (0..pw_len).map(|i| i as u8 ^ 0xa5).collect();
+            let salt: Vec<u8> = (0..salt_len).map(|i| i as u8).collect();
+            let mut want = [0u8; 32];
+            pbkdf2::pbkdf2::<Hmac<Sha256>>(&pw, &salt, rounds, &mut want).unwrap();
+            assert_eq!(pbkdf2_hmac_sha256(&pw, &salt, rounds), want, "{pw_len} {salt_len} {rounds}");
+        }
+    }
 }
 
 /// 8g.1: k = first 32 bytes of HMAC-SHA512(c_par, compressed(k_par · G) || 00000000) + k_par mod n, on secp256k1.

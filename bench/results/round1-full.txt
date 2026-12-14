@@ -1,0 +1,28 @@
+Round 1: code at a118631 (round 1 = before the improvements). Machine: vast.ai offer 53942701, 36 vCPU Xeon E5-2697 v4,
+SP1 default workers. Run 2026-12-14 00:25-01:05 UTC. All checks passed.
+
+PQ proof of concept with SP1 STARK proofs (compressed), 2026-12-14, 72 CPUs, 251 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB  proof bytes
+path 3 seed, polyseed, coinbase (execute only)   17270431     25509         -        -            -
+path 3 seed, cake, coinbase (execute only)       657894     25519         -        -            -
+path 3 seed, trezor, coinbase (execute only)     631792     24452         -        -            -
+path 3 seed, mymonero, coinbase (execute only)     618965     25943         -        -            -
+path 3 seed, ledger, coinbase (execute only)     618707     24375         -        -            -
+path 3 seed (default wallet), RingCT             684388         -     141.7     26.4      1272699
+path 3 seed (default wallet), RingCT             686124         -     140.8     26.4      1272699
+path 3 seed, polyseed, coinbase                17270431         -     338.4     92.3      1272699
+path 3 seed, cake, coinbase                      657894         -     179.9     28.2      1272699
+path 2 spend + view key                          610989         -     143.7     31.0      1272699
+path 1 spend key                                 614801         -     138.1     25.4      1272699
+PQ transfer, 1 in -> 2 out                        90278         -      83.1     21.9      1272804
+PQ transfer, 1 in -> 2 out                        90278         -      80.9     18.5      1272804
+
+Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path
+(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key
+images and the amount balance. Each PQ output also has a 1176-byte ML-KEM-768 note for its owner.
+monerod checks a proof by running pq-verify (program start, setup, check): 29982 ms.
+Restart with 6 migrations and 3 transfers in the log, all proofs checked again: 224821 ms.
+For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms
+to make and 10-13 ms to check (pq-bench, one thread).
+

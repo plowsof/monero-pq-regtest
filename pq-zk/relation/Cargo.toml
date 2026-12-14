@@ -9,7 +9,7 @@ description = "The hf16_pq migration relation, proved in SP1"
 curve25519-dalek = "=4.1.3"
 tiny-keccak = { version = "2.0.2", features = ["keccak"] }
 crypto-bigint = "=0.5.5"
-sha2 = { version = "=0.10.9", default-features = false }
+sha2 = { version = "=0.10.9", default-features = false, features = ["compress"] }
 hmac = { version = "0.12", default-features = false }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 k256 = { version = "=0.13.4", default-features = false, features = ["arithmetic"] }
