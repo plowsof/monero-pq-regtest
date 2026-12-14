@@ -72,3 +72,9 @@ fn same_output_twice_needs_the_same_key_image() {
 fn shapes_out_of_range_refused() {
     assert!(Shape::new(0, 1).is_none() && Shape::new(17, 1).is_none() && Shape::new(1, 17).is_none());
 }
+
+#[test]
+fn stored_schedule_keys_are_the_computed_ones() {
+    let stored = include_bytes!("../src/schedule_keys.bin");
+    assert!(prover::all_keys_bytes().unwrap() == stored, "run: cargo run --release --example schedule_keys");
+}

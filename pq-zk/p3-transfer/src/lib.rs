@@ -14,8 +14,9 @@
 //! | +3 | leaf | saved owner | row above | 0 |
 //! | +4..+35 | node, level 0..31 | row above, or sibling | the other | 0 |
 //! | +36 | key image | k | 0 | index low 16 bits, high 16 bits |
-//! | for each output: | amount out | r | 0 | amount limbs |
-//! | then | balance check | | | |
+//! | +37..+39 | limbs 1 to 3 of the amount in, 16 bits each (limb 0 is checked on its own row) | | | |
+//! | for each output: | amount out, then its limbs 1 to 3 | r | 0 | amount limbs |
+//! | then 3 rows | balance check, one 16-bit limb carry a row | | | |
 //!
 //! Public values: root, fee (4 limbs), notes hash (16 x 16 bits), the key images, then each output's amount and
 //! owner commitments. The owner commitments and the notes hash are only bound by the transcript.
@@ -52,7 +53,7 @@ const P2W: usize = num_cols::<W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL
 pub const DEPTH: usize = 32;
 pub const MAX_INPUTS: usize = 16;
 pub const MAX_OUTPUTS: usize = 16;
-const ROWS_PER_INPUT: usize = 5 + DEPTH;
+const ROWS_PER_INPUT: usize = 8 + DEPTH;
 
 // rows within an input's block
 const B_APK: usize = 0;
@@ -61,6 +62,7 @@ const B_AMOUNT: usize = 2;
 const B_LEAF: usize = 3;
 const B_NODE: usize = 4;
 const B_KEY_IMAGE: usize = 4 + DEPTH;
+const B_LIMB: usize = 5 + DEPTH;
 
 // main columns after the Poseidon2 ones
 const C_K: usize = P2W;
@@ -69,10 +71,12 @@ const C_IDX_LO: usize = C_BIT + 1;
 const C_IDX_HI: usize = C_IDX_LO + 1;
 const C_SAVED: usize = C_IDX_HI + 1;
 const C_ACC: usize = C_SAVED + 8;
+// 16 bits: of one amount limb, or of one carry (6 bits) on the balance rows
 const C_BITS: usize = C_ACC + 4;
-const C_CARRY: usize = C_BITS + 64;
+// amount limbs 1 to 3, kept from the amount row to the rows that check them
+const C_Q: usize = C_BITS + 16;
 const CARRY_BITS: usize = 6;
-pub const WIDTH: usize = C_CARRY + 3 * CARRY_BITS;
+pub const WIDTH: usize = C_Q + 3;
 
 // preprocessed columns; then one column per key image and one per amount commitment out (1 on its row)
 const S_APK: usize = 0;
@@ -81,19 +85,24 @@ const S_AMOUNT: usize = 2;
 const S_LEAF: usize = 3;
 const S_NODE: usize = 4;
 const S_KEY_IMAGE: usize = 5;
-const S_BALANCE: usize = 6;
-const S_ROOT: usize = 7;
-const S_SAVE: usize = 8;
-const S_SIGN: usize = 9;
-const S_TAG: usize = 10;
+const S_ROOT: usize = 6;
+const S_SAVE: usize = 7;
+const S_SIGN: usize = 8;
+const S_TAG: usize = 9;
 // the next row's selectors, on this row: the AIR reads only the current row of the schedule
-const N_APK: usize = 11;
-const N_OWNER: usize = 12;
-const N_LEAF: usize = 13;
-const N_NODE: usize = 14;
-const N_POW_LO: usize = 15;
-const N_POW_HI: usize = 16;
-const S_TARGETS: usize = 17;
+const N_APK: usize = 10;
+const N_OWNER: usize = 11;
+const N_LEAF: usize = 12;
+const N_NODE: usize = 13;
+const N_POW_LO: usize = 14;
+const N_POW_HI: usize = 15;
+const S_LIMB: usize = 16;
+const S_SHIFT: usize = 17;
+const N_AMOUNT: usize = 18;
+const S_BAL0: usize = 19;
+const S_BAL1: usize = 20;
+const S_BAL2: usize = 21;
+const S_TARGETS: usize = 22;
 
 // public values
 const PV_ROOT: usize = 0;
@@ -134,11 +143,11 @@ impl Shape {
     }
 
     fn used_rows(&self) -> usize {
-        ROWS_PER_INPUT * self.inputs + self.outputs + 1
+        ROWS_PER_INPUT * self.inputs + 4 * self.outputs + 3
     }
 
     fn out_row(&self, j: usize) -> usize {
-        ROWS_PER_INPUT * self.inputs + j
+        ROWS_PER_INPUT * self.inputs + 4 * j
     }
 
     fn balance_row(&self) -> usize {
@@ -258,10 +267,16 @@ impl Transfer {
             c[0] = i.leaf_index & 0xffff;
             c[1] = i.leaf_index >> 16;
             inputs.push(state(p2::TAG_KEY_IMAGE, &k, &Z, &c));
+            for _ in 0..3 {
+                inputs.push([F::ZERO; W]);
+            }
             owners.push(owner);
         }
         for o in &self.outputs {
             inputs.push(state(p2::TAG_AMOUNT, &r(&o.randomness), &Z, &p2::limbs(o.amount)));
+            for _ in 0..3 {
+                inputs.push([F::ZERO; W]);
+            }
         }
         while inputs.len() < rows {
             inputs.push([F::ZERO; W]);
@@ -277,6 +292,9 @@ impl Transfer {
         let mut saved = Z;
         let mut k = Z;
         let mut acc = [0i64; 4];
+        let mut q = [0u32; 3];
+        let mut carries = [0i64; 3];
+        let bal = shape.balance_row();
         for row in 0..rows {
             let v = &mut values[row * WIDTH..(row + 1) * WIDTH];
             v[..P2W].copy_from_slice(&p2_trace.values[row * P2W..(row + 1) * P2W]);
@@ -306,32 +324,50 @@ impl Transfer {
             for j in 0..4 {
                 v[C_ACC + j] = F::from_i64(acc[j]);
             }
+            let out = row >= shape.out_row(0) && row < bal;
             let amount = if in_block && at == B_AMOUNT {
                 Some((self.inputs[input].amount, 1))
-            } else if row >= shape.out_row(0) && row < shape.balance_row() {
-                Some((self.outputs[row - shape.out_row(0)].amount, -1))
+            } else if out && (row - shape.out_row(0)) % 4 == 0 {
+                Some((self.outputs[(row - shape.out_row(0)) / 4].amount, -1))
             } else {
                 None
             };
+            let limb_row = (in_block && at >= B_LIMB) || (out && (row - shape.out_row(0)) % 4 != 0);
+            let mut bits = None;
             if let Some((a, sign)) = amount {
-                for b in 0..64 {
-                    v[C_BITS + b] = F::from_u64((a >> b) & 1);
-                }
+                let l = p2::limbs(a);
+                q = [l[1], l[2], l[3]];
+                bits = Some(l[0] as u64);
                 for (j, x) in acc.iter_mut().enumerate() {
-                    *x += sign * ((a >> (16 * j)) & 0xffff) as i64;
+                    *x += sign * l[j] as i64;
                 }
+            } else if limb_row {
+                bits = Some(q[0] as u64);
             }
-            if row == shape.balance_row() {
-                // carries of (inputs - outputs - fee) by 16-bit limbs, each stored as 6 bits of carry + 32
+            if row == bal {
+                // carries of (inputs - outputs - fee) by 16-bit limbs, one a row, each stored as carry + 32
                 let mut carry = 0i64;
                 for j in 0..3 {
                     let d = acc[j] - ((self.fee >> (16 * j)) & 0xffff) as i64 + carry;
                     carry = d.div_euclid(1 << 16);
-                    let u = (carry + 32).clamp(0, 63) as u64;
-                    for t in 0..CARRY_BITS {
-                        v[C_CARRY + CARRY_BITS * j + t] = F::from_u64((u >> t) & 1);
-                    }
+                    carries[j] = carry;
                 }
+            }
+            if row >= bal && row < bal + 3 {
+                bits = Some((carries[row - bal] + 32).clamp(0, 63) as u64);
+            }
+            if let Some(b) = bits {
+                for t in 0..16 {
+                    v[C_BITS + t] = F::from_u64((b >> t) & 1);
+                }
+            }
+            for t in 0..3 {
+                v[C_Q + t] = F::from_u32(q[t]);
+            }
+            // the limbs move up one place after the first and second limb rows
+            let shift = (in_block && (at == B_LIMB || at == B_LIMB + 1)) || (out && matches!((row - shape.out_row(0)) % 4, 1 | 2));
+            if shift {
+                q = [q[1], q[2], q[2]];
             }
             if in_block && at == B_OWNER {
                 saved = owners[input];
@@ -399,6 +435,11 @@ impl BaseAir<F> for TransferAir {
             set(base + B_KEY_IMAGE, S_KEY_IMAGE, F::ONE);
             set(base + B_KEY_IMAGE, S_TAG, F::from_u32(p2::TAG_KEY_IMAGE));
             set(base + B_KEY_IMAGE, S_TARGETS + i, F::ONE);
+            for l in 0..3 {
+                set(base + B_LIMB + l, S_LIMB, F::ONE);
+            }
+            set(base + B_LIMB, S_SHIFT, F::ONE);
+            set(base + B_LIMB + 1, S_SHIFT, F::ONE);
         }
         for j in 0..shape.outputs {
             let row = shape.out_row(j);
@@ -406,10 +447,18 @@ impl BaseAir<F> for TransferAir {
             set(row, S_SIGN, F::NEG_ONE);
             set(row, S_TAG, F::from_u32(p2::TAG_AMOUNT));
             set(row, S_TARGETS + shape.inputs + j, F::ONE);
+            for l in 1..4 {
+                set(row + l, S_LIMB, F::ONE);
+            }
+            set(row + 1, S_SHIFT, F::ONE);
+            set(row + 2, S_SHIFT, F::ONE);
         }
-        set(shape.balance_row(), S_BALANCE, F::ONE);
+        let bal = shape.balance_row();
+        set(bal, S_BAL0, F::ONE);
+        set(bal + 1, S_BAL1, F::ONE);
+        set(bal + 2, S_BAL2, F::ONE);
         for row in 0..rows - 1 {
-            for (n, c) in [(N_APK, S_APK), (N_OWNER, S_OWNER), (N_LEAF, S_LEAF), (N_NODE, S_NODE)] {
+            for (n, c) in [(N_APK, S_APK), (N_OWNER, S_OWNER), (N_LEAF, S_LEAF), (N_NODE, S_NODE), (N_AMOUNT, S_AMOUNT)] {
                 v[row * pw + n] = v[(row + 1) * pw + c];
             }
         }
@@ -459,11 +508,8 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
 
         // booleans
         builder.assert_bool(col(C_BIT));
-        for b in 0..64 {
+        for b in 0..16 {
             builder.assert_bool(col(C_BITS + b));
-        }
-        for b in 0..3 * CARRY_BITS {
-            builder.assert_bool(col(C_CARRY + b));
         }
 
         // accumulators start at zero
@@ -483,17 +529,20 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
                 builder.when(sel(z)).assert_zero(inp[i].clone());
             }
         }
-        // amount commitments: b is zero, c holds the 4 limbs of the 64 bits
+        // amount commitments: b is zero, c holds 4 limbs of 16 bits: limb 0 checked here, limbs 1 to 3 kept for the
+        // limb rows that follow
         for i in 0..8 {
             builder.when(sel(S_AMOUNT)).assert_zero(inp[8 + i].clone());
         }
-        for j in 0..4 {
-            let mut limb = AB::Expr::ZERO;
-            for t in 0..16 {
-                limb += col(C_BITS + 16 * j + t) * F::from_u32(1 << t);
-            }
-            builder.when(sel(S_AMOUNT)).assert_eq(inp[16 + j].clone(), limb);
+        let mut bits16 = AB::Expr::ZERO;
+        for t in 0..16 {
+            bits16 += col(C_BITS + t) * F::from_u32(1 << t);
         }
+        builder.when(sel(S_AMOUNT)).assert_eq(inp[16].clone(), bits16.clone());
+        for j in 0..3 {
+            builder.when(sel(S_AMOUNT)).assert_eq(inp[17 + j].clone(), col(C_Q + j));
+        }
+        builder.when(sel(S_LIMB)).assert_eq(col(C_Q), bits16);
         for i in 20..23 {
             builder.when(sel(S_AMOUNT)).assert_zero(inp[i].clone());
         }
@@ -521,20 +570,26 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
             }
         }
 
-        // balance: inputs - outputs - fee = 0, limb by limb with carries (carry = 6 bits - 32)
-        let carry = |j: usize| -> AB::Expr {
+        // balance: inputs - outputs - fee = 0, limb by limb, one carry a row (carry = 6 bits - 32)
+        let carry = |next_row: bool| -> AB::Expr {
             let mut c = AB::Expr::ZERO;
             for t in 0..CARRY_BITS {
-                c += col(C_CARRY + CARRY_BITS * j + t) * F::from_u32(1 << t);
+                c += if next_row { col_next(C_BITS + t) } else { col(C_BITS + t) } * F::from_u32(1 << t);
             }
             c - AB::Expr::from(F::from_u32(32))
         };
         let base = F::from_u32(1 << 16);
+        // ACC is the same on the 3 balance rows
         let d = |j: usize| -> AB::Expr { col(C_ACC + j) - pv[PV_FEE + j].clone() };
-        builder.when(sel(S_BALANCE)).assert_eq(d(0), carry(0) * base);
-        builder.when(sel(S_BALANCE)).assert_eq(d(1) + carry(0), carry(1) * base);
-        builder.when(sel(S_BALANCE)).assert_eq(d(2) + carry(1), carry(2) * base);
-        builder.when(sel(S_BALANCE)).assert_zero(d(3) + carry(2));
+        builder.when(sel(S_BAL0)).assert_eq(d(0), carry(false) * base);
+        builder.when(sel(S_BAL2)).assert_zero(d(3) + carry(false));
+
+        // a node takes the row above as its left (bit 0) or right (bit 1) child; N_NODE is zero on the last row, so
+        // this needs no transition gate (which would raise its degree to 4, and double the quotient)
+        for i in 0..8 {
+            let (a, b) = (inp_next[i].clone(), inp_next[8 + i].clone());
+            builder.assert_zero(sel(N_NODE) * (a.clone() - out[i].clone() + col_next(C_BIT) * (b - a)));
+        }
 
         // from one row to the next
         let mut t = builder.when_transition();
@@ -548,9 +603,6 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
             t.assert_zero(sel(N_OWNER) * (inp_next[i].clone() - out[i].clone()));
             t.assert_zero(sel(N_LEAF) * (inp_next[i].clone() - col(C_SAVED + i)));
             t.assert_zero(sel(N_LEAF) * (inp_next[8 + i].clone() - out[i].clone()));
-            // a node takes the row above as its left (bit 0) or right (bit 1) child
-            let (a, b) = (inp_next[i].clone(), inp_next[8 + i].clone());
-            t.assert_zero(sel(N_NODE) * (a.clone() - out[i].clone() + col_next(C_BIT) * (b - a)));
         }
         // the leaf index from the path's bits, from zero at each input
         t.assert_eq(col_next(C_IDX_LO), keep.clone() * col(C_IDX_LO) + sel(N_POW_LO) * col_next(C_BIT));
@@ -559,5 +611,17 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         for j in 0..4 {
             t.assert_eq(col_next(C_ACC + j), col(C_ACC + j) + sel(S_SIGN) * inp[16 + j].clone());
         }
+        // the kept limbs: unchanged, or moved up one place, until the next amount row sets them
+        // (a shift row is never followed by an amount row)
+        let free = AB::Expr::ONE - sel(N_AMOUNT);
+        let still = free.clone() - sel(S_SHIFT);
+        for j in 0..2 {
+            t.assert_zero(still.clone() * (col_next(C_Q + j) - col(C_Q + j)));
+            t.assert_zero(sel(S_SHIFT) * (col_next(C_Q + j) - col(C_Q + j + 1)));
+        }
+        t.assert_zero(free * (col_next(C_Q + 2) - col(C_Q + 2)));
+        // the carries of limbs 1 and 2
+        t.assert_zero(sel(S_BAL0) * (d(1) + carry(false) - carry(true) * base));
+        t.assert_zero(sel(S_BAL1) * (d(2) + carry(false) - carry(true) * base));
     }
 }

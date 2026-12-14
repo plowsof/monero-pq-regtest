@@ -15,26 +15,30 @@ The proofs here come from SP1, a general zkVM: it proves that a RISC-V program r
 recursion, so every proof is about 1.27 MB (790 KB with zstd) and costs about 2 minutes and 16+ GB of RAM whatever it
 proves. A PQ transfer is only 90,000 cycles of work; nearly all of its cost is SP1's.
 
-Designs built for the job are much smaller. [pq-zk/p3-transfer](pq-zk/p3-transfer) is the same 1 in -> 2 out
-transfer relation as a STARK made only for it (Plonky3, Poseidon2 over KoalaBear, Merkle depth 32), measured on the
-laptop with 1 thread ([bench/results/p3-transfer.txt](bench/results/p3-transfer.txt)):
+Designs built for the job are much smaller. [pq-zk/p3-transfer](pq-zk/p3-transfer) proves the transfer relation
+(1 to 16 inputs and outputs) with a STARK made only for it: Plonky3, Poseidon2 over KoalaBear, Merkle depth 32, the
+same output tree and commitments as monerod on the v0.2 branch. Round 5, laptop
+([bench/results/p3-transfer.txt](bench/results/p3-transfer.txt)), 1 in -> 2 out:
 
-| PQ transfer proof | security | size | zstd | prove | check | peak RAM |
-|---|---|---|---|---|---|---|
-| SP1 compressed (this PoC) | about 100 bits | 1,273 KB | 792 KB | 80 s, 36-core server | 86 ms | 19 GB |
-| **dedicated STARK, zero-knowledge** | **100 bits** | **124 KB** | **121 KB** | **0.11 s, laptop** | **6.5 ms** | **91 MB** |
-| dedicated STARK, zero-knowledge | 128 bits | 160 KB | 154 KB | 0.07 s (2 threads) | 8.8 ms | 91 MB |
+| PQ transfer proof | security | size | prove | check | peak RAM |
+|---|---|---|---|---|---|
+| SP1 compressed (v0.1.0) | about 100 bits, not zero-knowledge | 1,273 KB (792 KB zstd) | 80 s, 36-core server | 86 ms | 19 GB |
+| **dedicated STARK, zero-knowledge (v0.2)** | **100 bits, proven** | **128 KB** | **0.38 s, 1 thread; 0.21 s, 2** | **7.7 ms** | **73 MB** |
+| dedicated STARK, zero-knowledge | 128 bits, proven | 180 KB | 0.79 s, 1 thread | 10.4 ms | 73 MB |
+| dedicated STARK, 16 in -> 16 out | 100 bits, proven | 169 KB | 1.7 s, 2 threads | 9.9 ms | 73 MB |
 
-Security is conjectured FRI security: log2(blowup) x queries + 16 bits of grinding (blowup 4, 42 or 56 queries).
-Tuning took the zero-knowledge proof from 302 KB to 124 KB: 100 queries at blowup 4 were 200 bits, more than needed;
-a 128-row trace; FRI folding by 4 and a final polynomial of 8.
+Security is proven FRI security (the Johnson bound): log2(blowup)/2 bits a query, plus 16 bits of grinding; blowup
+16 and 42 queries make 100 bits. Round 4's 124 KB counted the "up to capacity" conjecture instead (twice the bits a
+query), and that conjecture was refuted in 2025-2026 ([ePrint 2025/2046](https://eprint.iacr.org/2025/2046),
+[2026/782](https://eprint.iacr.org/2026/782)): proven, those 124 KB were only about 58 bits. At the same proven 100
+bits the old settings need 244 KB; a higher blowup (fewer queries) and a narrower trace brought it to 128 KB. zstd
+does not shrink these proofs (they are hashes and random field elements).
 
-A transaction with the zero-knowledge proof is about 127 KB with its notes: 84 times today's 1.5 KB rather than 530,
-and a node would grow by 1.4 TB a year at today's volume instead of 8.8 TB. Making and checking a proof is about as
-fast as a Monero transaction today.
-The prototype is not wired into monerod yet: it uses Poseidon2 where the daemon and the migration use Keccak, and
-values are field elements. Lattice-based ring signatures are smaller still (tens of KB), on different security
-assumptions. The notes (1,176 bytes per output, ML-KEM-768) and the migration (one time for each output, and it must
+A transaction with the zero-knowledge proof is about 131 KB with its notes: 87 times today's 1.5 KB rather than 530,
+and a node would grow by 1.4 TB a year at today's volume. Making a proof takes a fraction of a second on a laptop,
+and checking it is faster than checking a Monero transaction today.
+On the v0.2 branch pq-wallet makes these proofs for transfers and monerod accepts them through pq-verify; migrations
+still use SP1. Lattice-based ring signatures are smaller still (tens of KB), on different security assumptions. The notes (1,176 bytes per output, ML-KEM-768) and the migration (one time for each output, and it must
 check today's elliptic-curve keys) are the same in any design.
 
 **SP1's compressed proofs are not zero-knowledge.** They show the relation holds, but their FRI openings are not
@@ -47,15 +51,15 @@ post-quantum Monero.
 
 ## At a glance
 
-| | Monero today | PQ, dedicated STARK in every tx (prototype) | PQ, SP1 proof in every tx | PQ, one SP1 proof per block |
+| | Monero today | PQ, dedicated STARK in every tx (v0.2) | PQ, SP1 proof in every tx (v0.1.0) | PQ, one SP1 proof per block |
 |---|---|---|---|---|
-| post-quantum | no (elliptic curves) | yes (hash-based STARK, zero-knowledge) | yes, but not zero-knowledge | yes, but not zero-knowledge |
-| on chain per 1 in -> 2 out tx | 1.5 KB | 127 KB | 795 KB (zstd) | 21 KB (its share of the block proof + 2.6 KB) |
-| chain growth a year, at today's volume | 28 GB | 1.4 TB | 8.8 TB | 237 GB |
-| wallet: make a tx | 60 ms, laptop, 1 thread | 0.11 s, laptop, 1 thread | 80 s, 36-core server | 80 s, then 14 min for the block producer |
-| wallet: peak RAM | 12 MB | 91 MB | 19 GB (16 GB at the least) | as per tx; the block producer 36 GB |
-| node: check a tx | 13 ms | 6.5 ms | 86 ms (103 ms through monerod) | about 3 ms (146 ms for a 42-tx block) |
-| node: check a day of txs | about 7 min | about 3 min | about 44 min | about 1 min |
+| post-quantum | no (elliptic curves) | yes (hash-based STARK, zero-knowledge, 100 bits proven) | yes, but not zero-knowledge | yes, but not zero-knowledge |
+| on chain per 1 in -> 2 out tx | 1.5 KB | 131 KB | 795 KB (zstd) | 21 KB (its share of the block proof + 2.6 KB) |
+| chain growth a year, at today's volume | 28 GB | 1.4 TB | (replaced by the dedicated STARK) | 237 GB |
+| wallet: make a tx | 60 ms, laptop, 1 thread | 0.38 s, laptop, 1 thread | 80 s, 36-core server | 80 s, then 14 min for the block producer |
+| wallet: peak RAM | 12 MB | 73 MB | 19 GB (16 GB at the least) | as per tx; the block producer 36 GB |
+| node: check a tx | 13 ms | 7.7 ms | 86 ms (103 ms through monerod) | about 3 ms (146 ms for a 42-tx block) |
+| node: check a day of txs | about 7 min | about 4 min | about 44 min | about 1 min |
 | receive: data for each output to be found | 9 bytes (encrypted amount, view tag) + a 32-byte tx key | 1,176-byte ML-KEM-768 note | 1,176-byte ML-KEM-768 note | as per tx |
 
 ## Chain growth

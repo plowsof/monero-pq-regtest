@@ -1,18 +1,37 @@
-Dedicated Plonky3 STARK for a PQ transfer (1 in -> 2 out, Merkle depth 32), 2026-12-14, Intel i5-10210U laptop
-Poseidon2 over KoalaBear for the relation and the commitments. FRI: folding by 4, final polynomial of 8, 16 bits of grinding.
-Conjectured security = log2(blowup) x queries + 16: plain blowup 2 x 100 queries; zero-knowledge blowup 4 x 42 queries (100 bits) or 56 (128 bits).
+Dedicated Plonky3 STARK for a PQ transfer (Merkle depth 32), round 5, 2026-12-14, Intel i5-10210U laptop, code v0.2-poseidon2
+Poseidon2 over KoalaBear for the relation and the commitments; the same tree and commitments as monerod on this branch.
+Zero-knowledge (hiding FRI). FRI: blowup 16, 42 queries, 16 bits of grinding, folding by 4, final polynomial of 16.
+Security, proven (Johnson bound): log2(blowup)/2 x queries + grinding = 2 x 42 + 16 = 100 bits.
+(The conjectured up-to-capacity bound, log2(blowup) x queries, was refuted in 2025-2026: ePrint 2025/2046, 2026/782.
+Round 4's 124 KB proof, blowup 4 x 42 queries, was 100 bits only under that conjecture: proven, about 58 bits.)
+Proof = "PQP3" header + statement (key images, commitments, root, fee, notes hash) + STARK. Check = pq-verify's work,
+with the schedule keys stored (src/schedule_keys.bin). Proof sizes vary by about 2% from run to run (random query positions).
 
-RAYON_NUM_THREADS=1, 100 bits:
-plain              64 rows  proof   169667 bytes, zstd    96340  prove     27.9 ms  verify   7.33 ms  (best of 5)
-zero-knowledge    128 rows  proof   124341 bytes, zstd   120575  prove    110.2 ms  verify   6.47 ms  (best of 5)
-peak RAM of the whole run: 90548 KB
+threads 1
+ 1 in ->  1 out  proof  128698 bytes  prove    425.0 ms  check   7.70 ms  (best of 5)
+ 1 in ->  2 out  proof  127090 bytes  prove    380.6 ms  check   7.87 ms  (best of 5)
+ 2 in ->  2 out  proof  129322 bytes  prove    369.9 ms  check   7.10 ms  (best of 5)
+ 4 in ->  2 out  proof  144168 bytes  prove    766.6 ms  check   8.49 ms  (best of 5)
+16 in -> 16 out  proof  170016 bytes  prove   3235.0 ms  check   9.87 ms  (best of 5)
+peak RAM 73164 KB
+threads 2
+ 1 in ->  1 out  proof  129018 bytes  prove    197.6 ms  check   7.52 ms  (best of 5)
+ 1 in ->  2 out  proof  129298 bytes  prove    207.0 ms  check   7.65 ms  (best of 5)
+ 2 in ->  2 out  proof  124714 bytes  prove    207.7 ms  check   7.73 ms  (best of 5)
+ 4 in ->  2 out  proof  141608 bytes  prove    395.3 ms  check   8.58 ms  (best of 5)
+16 in -> 16 out  proof  168544 bytes  prove   1673.1 ms  check   9.90 ms  (best of 5)
+peak RAM 73220 KB
 
-RAYON_NUM_THREADS=2, 100 bits:
-plain              64 rows  proof   169667 bytes, zstd    96340  prove     21.9 ms  verify   7.20 ms  (best of 5)
-zero-knowledge    128 rows  proof   126709 bytes, zstd   123516  prove     60.7 ms  verify   7.21 ms  (best of 5)
-peak RAM of the whole run: 90624 KB
+128 bits proven (blowup 16, 56 queries), 1 in -> 2 out, 1 thread: proof 179,965 bytes, prove 0.79 s, check 10.4 ms.
 
-RAYON_NUM_THREADS=2, 128 bits (zero-knowledge, 56 queries):
-zero-knowledge    128 rows  proof   160355 bytes, zstd   154281  prove     65.2 ms  verify   8.84 ms  (best of 5)
+What a proof is made of, 1 in -> 2 out, before this round (examples/breakdown.rs): main trace openings 46%,
+quotient 17%, Merkle paths of the other trees 18%, out-of-domain values 9%, FRI layers 8%.
 
-Before tuning (100 queries at blowup 4, 256 rows, binary folding): zero-knowledge proof 302 KB.
+Proven 100 bits against blowup (2 threads, 1 in -> 2 out, before narrowing the trace; examples/sweep.rs):
+blowup  4: 84 queries  244 KB  0.16 s
+blowup  8: 56 queries  171 KB  0.19 s
+blowup 16: 42 queries  141 KB  0.25 s   (chosen)
+blowup 32: 34 queries  130 KB  0.48 s
+blowup 64: 28 queries  113 KB  0.93 s
+Narrowing the trace (one amount limb checked a row, one carry a row: 338 -> 281 columns): 141 KB -> 131 KB.
+Merkle cap and FRI arity: within 3% (noise); a final polynomial of 16 instead of 8: about -3%.

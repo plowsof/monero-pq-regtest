@@ -75,18 +75,20 @@ def main():
     per_block = tx_per_day / 720
     proof_raw, proof_zstd = 1272804, 792450   # round 3, PQ transfer proof
     tx_data = 2352 + 232                      # two ML-KEM-768 notes + public values of a 1 in -> 2 out transfer
-    # bench/results/p3-transfer.txt: dedicated STARK, zero-knowledge, 100 bits, laptop, 1 thread
-    ded_proof, ded_prove, ded_verify, ded_ram = 124341, 0.110, 0.0065, 0.091
+    # bench/results/p3-transfer.txt, round 5: dedicated STARK, zero-knowledge, 100 bits proven, laptop, 1 thread;
+    # 1 in -> 2 out, mean of the 1 and 2 thread runs; the proof holds its public values
+    ded_proof, ded_prove, ded_verify, ded_ram = 128194, 0.381, 0.0077, 0.073
+    ded_tx = ded_proof + 2352
 
     dot_chart(
         "size-per-tx.png",
-        "An SP1 proof makes a transaction 530 times bigger; a dedicated STARK, 84 times",
+        "An SP1 proof makes a transaction 530 times bigger; a dedicated STARK, 87 times",
         "Bytes on chain for a 1 in -> 2 out transaction",
         [
             ("Monero today", 1507, TODAY),
             ("PQ, SP1 proof in every tx", proof_raw + tx_data, PQ),
             ("PQ, SP1 proof in every tx, zstd", proof_zstd + tx_data, PQ),
-            ("PQ, dedicated STARK in every tx (zero-knowledge)", ded_proof + tx_data, DEDICATED),
+            ("PQ, dedicated STARK in every tx (zero-knowledge)", ded_tx, DEDICATED),
             (f"PQ, one SP1 proof per block ({per_block:.0f} txs share it)", proof_zstd / per_block + tx_data, PQ_LIGHT),
             ("PQ, one proof per block, proofs pruned", tx_data, PQ_LIGHT),
         ],
@@ -98,7 +100,7 @@ def main():
     )
     dot_chart(
         "make-tx.png",
-        "SP1 takes minutes on a server; a dedicated STARK 0.1 s on a laptop, near today's 60 ms",
+        "SP1 takes minutes on a server; a dedicated STARK 0.4 s on a laptop",
         "Time for a wallet to make the proof (SP1: 36-core Xeon, compressed STARK)",
         [
             ("Monero today (laptop, 1 thread)", 0.06, TODAY),
@@ -117,7 +119,7 @@ def main():
     )
     dot_chart(
         "verify-tx.png",
-        "A dedicated STARK checks in 7 ms, faster than today's 13 ms; SP1 takes 86 ms",
+        "A dedicated STARK checks in 8 ms, faster than today's 13 ms; SP1 takes 86 ms",
         "Time for a node to check one transaction",
         [
             ("Monero today (laptop, 1 thread)", 0.013, TODAY),
@@ -147,7 +149,7 @@ def main():
     ram += RAM_EXTRA
     dot_chart(
         "ram.png",
-        "SP1 needs 16-70 GB of RAM; a dedicated STARK 91 MB; Monero today 12 MB",
+        "SP1 needs 16-70 GB of RAM; a dedicated STARK 73 MB; Monero today 12 MB",
         "Peak memory to make one proof (PQ: SP1 compressed STARK; fewer workers = less RAM, more time)",
         ram,
         lambda gb: f"{gb * 1000:,.0f} MB" if gb < 1 else f"{gb:,.{0 if gb >= 10 else 1}f} GB",
@@ -169,13 +171,13 @@ def chain_growth_chart():
     start, tx_per_day, today_day = 299.2, 30347, 0.07706
     tx_data = 2352 + 232
     per_year = {
-        "PQ, SP1 proof in every tx (zstd)": (792450 + tx_data) * tx_per_day * 365 / 1e9,
-        "PQ, dedicated STARK in every tx": (124341 + tx_data) * tx_per_day * 365 / 1e9,
+        # round 5: 128 KB proof (100 bits proven, it holds the public values) + two notes
+        "PQ, dedicated STARK in every tx": (128194 + 2352) * tx_per_day * 365 / 1e9,
         "PQ, one SP1 proof per block": (720 * 792450 + tx_per_day * tx_data) * 365 / 1e9,
         "Monero today": today_day * 365,
     }
-    colours = {"PQ, SP1 proof in every tx (zstd)": PQ, "PQ, dedicated STARK in every tx": DEDICATED,
-               "PQ, one SP1 proof per block": PQ_LIGHT, "Monero today": TODAY}
+    colours = {"PQ, dedicated STARK in every tx": DEDICATED, "PQ, one SP1 proof per block": PQ,
+               "Monero today": TODAY}
     years = [y / 4 for y in range(0, 21)]
     fig, ax = plt.subplots(figsize=(9.6, 5.4), dpi=150)
     for name, gy in per_year.items():
@@ -185,8 +187,8 @@ def chain_growth_chart():
         label = f"{name}: {end / 1000:,.1f} TB" if end >= 1000 else f"{name}: {end:,.0f} GB"
         ax.text(5.08, end, label, va="center", fontsize=10, color=INK)
     ax.set_yscale("log")
-    ax.set_ylim(200, 80000)
-    ax.set_yticks([300, 1000, 3000, 10000, 30000], ["300 GB", "1 TB", "3 TB", "10 TB", "30 TB"])
+    ax.set_ylim(250, 12000)
+    ax.set_yticks([300, 1000, 3000, 10000], ["300 GB", "1 TB", "3 TB", "10 TB"])
     ax.yaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_xlim(0, 5)
     ax.set_xticks(range(6), ["now", "1 year", "2", "3", "4", "5 years"])
@@ -201,8 +203,8 @@ def chain_growth_chart():
              fontweight="bold", color=INK)
     fig.text(0.012, 0.905, "Log scale: each step is about 3x. Today's volume held flat (it grew 24% last year).",
              fontsize=10, color=TEXT2)
-    fig.text(0.012, 0.02, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. Proofs: round 3 "
-             "(SP1), bench/results/p3-transfer.txt (dedicated).", fontsize=8.5, color=TEXT2)
+    fig.text(0.012, 0.02, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. Dedicated STARK: "
+             "round 5, 100 bits proven; per block: SP1 aggregate.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.08, right=0.62, top=0.85, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)

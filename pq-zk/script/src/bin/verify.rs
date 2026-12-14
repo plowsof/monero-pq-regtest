@@ -61,7 +61,19 @@ fn main() {
         eprintln!("usage: pq-verify <proof file> [--sdk]");
         std::process::exit(2);
     }
-    let proof = pq_zk_tools::read_proof(&args[1]).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
+    let file = std::fs::read(&args[1]).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
+    // a transfer proved with the dedicated STARK
+    if pq_p3_transfer::prover::is_proof(&file) {
+        let start = std::time::Instant::now();
+        let public = pq_p3_transfer::prover::verify(&file).unwrap_or_else(|e| fail(e));
+        let ms = start.elapsed().as_millis();
+        match line(&GuestPublic::Transfer(public)) {
+            Some(l) => println!("{l} {ms}"),
+            None => fail("public values of an unknown shape".into()),
+        }
+        return;
+    }
+    let proof = pq_zk_tools::proof_from_bytes(&file).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
     let public = proof.public_values.to_vec();
     let start = std::time::Instant::now();
     match &proof.proof {

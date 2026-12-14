@@ -1,4 +1,4 @@
-//! Proving and checking a transfer with the dedicated STARK, zero-knowledge, about 100 bits (conjectured).
+//! Proving and checking a transfer with the dedicated STARK, zero-knowledge, about 100 bits of proven security.
 //!
 //! A proof on the wire: "PQP3", log2 of the rows (1 byte), the length of the statement (u32 LE), the statement
 //! (`TransferPublic::to_bytes`), then the STARK (bincode). The statement travels with the proof, as SP1's public
@@ -13,7 +13,9 @@ use p3_fri::{FriParameters, HidingFriPcs};
 use p3_koala_bear::{default_koalabear_poseidon2_16, Poseidon2KoalaBear};
 use p3_merkle_tree::MerkleTreeHidingMmcs;
 use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
-use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed, Proof, StarkConfig};
+use p3_uni_stark::{
+    prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed, Com, PreprocessedVerifierKey, Proof, StarkConfig,
+};
 use pq_relation::transfer::TransferPublic;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -32,30 +34,55 @@ pub type Config =
     StarkConfig<HidingFriPcs<F, Dft, HidingMmcs, ExtensionMmcs<F, Challenge, HidingMmcs>, StdRng>, Challenge, Challenger>;
 
 pub const MAGIC: &[u8; 4] = b"PQP3";
-/// Settings: blowup 4 (log 2), 42 queries, 16 bits of grinding: 2 x 42 + 16 = 100 bits (conjectured).
-pub const LOG_BLOWUP: usize = 2;
+/// Settings: blowup 16, 42 queries, 16 bits of grinding. Proven (Johnson bound): each query is worth half of log2
+/// of the blowup, so 2 x 42 + 16 = 100 bits. The conjectured "up to capacity" bound would count 4 bits a query, but
+/// it was refuted in 2025-2026 (ePrint 2025/2046, 2026/782), so it is not used.
+pub const LOG_BLOWUP: usize = 4;
 pub const QUERIES: usize = 42;
 pub const POW_BITS: usize = 16;
+pub const CAP_HEIGHT: usize = 0;
+pub const MAX_LOG_ARITY: usize = 2;
+pub const LOG_FINAL_POLY_LEN: usize = 4;
 const MAX_PROOF: usize = 4 << 20;
 
 /// The configuration, with `queries` FRI queries (the default for proofs: QUERIES). `seed`: None for fresh
 /// randomness (what hides the private trace); Some for the commitment to the public schedule, which prover and
 /// verifier must compute alike.
 pub fn config_with(queries: usize, seed: Option<u64>) -> Config {
+    config_full(&Tuning { queries, ..Tuning::default() }, seed)
+}
+
+/// The FRI settings, for the parameter sweeps.
+pub struct Tuning {
+    pub log_blowup: usize,
+    pub queries: usize,
+    pub pow_bits: usize,
+    pub cap_height: usize,
+    pub max_log_arity: usize,
+    pub log_final_poly_len: usize,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self { log_blowup: LOG_BLOWUP, queries: QUERIES, pow_bits: POW_BITS, cap_height: CAP_HEIGHT, max_log_arity: MAX_LOG_ARITY, log_final_poly_len: LOG_FINAL_POLY_LEN }
+    }
+}
+
+pub fn config_full(t: &Tuning, seed: Option<u64>) -> Config {
     let perm = default_koalabear_poseidon2_16();
     let rng = || match seed {
         Some(s) => StdRng::seed_from_u64(s),
         None => rand::make_rng::<StdRng>(),
     };
-    let mmcs = HidingMmcs::new(Hash::new(perm.clone()), Compress::new(perm.clone()), 0, rng());
+    let mmcs = HidingMmcs::new(Hash::new(perm.clone()), Compress::new(perm.clone()), t.cap_height, rng());
     let fri = FriParameters {
-        log_blowup: LOG_BLOWUP,
-        log_final_poly_len: 3,
-        max_log_arity: 2,
-        num_queries: queries,
+        log_blowup: t.log_blowup,
+        log_final_poly_len: t.log_final_poly_len,
+        max_log_arity: t.max_log_arity,
+        num_queries: t.queries,
         batch_proof_of_work_bits: 0,
         commit_proof_of_work_bits: 0,
-        query_proof_of_work_bits: POW_BITS,
+        query_proof_of_work_bits: t.pow_bits,
         mmcs: ExtensionMmcs::new(mmcs.clone()),
     };
     StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, 4, rng()), Challenger::new(perm))
@@ -95,6 +122,40 @@ pub fn prove(t: &Transfer) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// The verifier's key of each shape's schedule, computed by `cargo run --release --example schedule_keys` and checked
+/// by the tests: computing it costs more than checking a proof. (inputs, outputs, width, degree bits, commitment)
+const SCHEDULE_KEYS: &[u8] = include_bytes!("schedule_keys.bin");
+type KeyEntry = (u8, u8, u64, u64, Com<Config>);
+
+/// The verifier's key of a shape's schedule, computed.
+pub fn compute_key(shape: Shape) -> Result<PreprocessedVerifierKey<Config>, String> {
+    let air = TransferAir::new(shape, None);
+    let (_, vk) = setup_preprocessed(&schedule_config(), &air, air.log_rows).map_err(|e| format!("{e:?}"))?.ok_or("no schedule")?;
+    Ok(vk)
+}
+
+/// Every shape's key, as SCHEDULE_KEYS holds them.
+pub fn all_keys_bytes() -> Result<Vec<u8>, String> {
+    let mut keys: Vec<KeyEntry> = Vec::new();
+    for i in 1..=crate::MAX_INPUTS {
+        for o in 1..=crate::MAX_OUTPUTS {
+            let vk = compute_key(Shape::new(i, o).unwrap())?;
+            keys.push((i as u8, o as u8, vk.width as u64, vk.degree_bits as u64, vk.commitment));
+        }
+    }
+    bincode::serde::encode_to_vec(&keys, bincode::config::standard()).map_err(|e| e.to_string())
+}
+
+fn stored_key(shape: Shape) -> Result<PreprocessedVerifierKey<Config>, String> {
+    let (keys, _): (Vec<KeyEntry>, usize) =
+        bincode::serde::decode_from_slice(SCHEDULE_KEYS, bincode::config::standard()).map_err(|e| e.to_string())?;
+    let (_, _, width, degree_bits, commitment) = keys
+        .into_iter()
+        .find(|k| (k.0 as usize, k.1 as usize) == (shape.inputs, shape.outputs))
+        .ok_or("no key for this shape")?;
+    Ok(PreprocessedVerifierKey { width: width as usize, degree_bits: degree_bits as usize, commitment })
+}
+
 /// Checks a proof; returns the statement it proves.
 pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
     if !is_proof(bytes) || bytes.len() < 9 || bytes.len() > MAX_PROOF {
@@ -106,8 +167,8 @@ pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
     let public = TransferPublic::from_bytes(statement).ok_or("cannot read the statement")?;
     let shape = Shape::new(public.key_images.len(), public.outputs.len()).ok_or("1 to 16 inputs and outputs")?;
     let pv = public_values(&public).ok_or("a root, key image or commitment that is not a canonical digest")?;
-    let air = TransferAir::new(shape, Some(log_rows));
-    if air.log_rows != log_rows || log_rows > 12 {
+    let air = TransferAir::new(shape, None);
+    if air.log_rows != log_rows {
         return Err("wrong number of rows for this shape".into());
     }
     let (proof, used): (Proof<Config>, usize) =
@@ -116,7 +177,7 @@ pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
         return Err("trailing bytes".into());
     }
     let config = config();
-    let (_, vk) = setup_preprocessed(&schedule_config(), &air, log_rows).map_err(|e| format!("{e:?}"))?.ok_or("no schedule")?;
+    let vk = stored_key(shape)?;
     verify_with_preprocessed(&config, &air, &proof, &pv, Some(&vk)).map_err(|e| format!("{e:?}"))?;
     Ok(public)
 }

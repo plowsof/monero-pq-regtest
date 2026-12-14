@@ -11,8 +11,8 @@ built into the daemon, so it can be tried on a local regtest chain.
 All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md).
 
 The PQ sizes and times below are those of SP1, a general zkVM, whose proofs are about 1.27 MB whatever they prove.
-A STARK made only for a transfer ([pq-zk/p3-transfer](pq-zk/p3-transfer), zero-knowledge, 100 bits) is 124 KB,
-proved in 0.11 s and checked in 6.5 ms on a laptop: see
+A STARK made only for a transfer ([pq-zk/p3-transfer](pq-zk/p3-transfer), zero-knowledge, 100 bits proven) is
+128 KB, proved in 0.38 s and checked in 7.7 ms on a laptop (round 5); see
 [BENCHMARKS.md](BENCHMARKS.md#read-this-first-these-are-sp1-numbers-not-the-floor-for-post-quantum-monero).
 
 **Privacy warning:** SP1's compressed STARKs are not zero-knowledge, so the proofs in this PoC show that the rules hold
@@ -20,17 +20,17 @@ but do not formally hide a transfer's or migration's private inputs. Regtest onl
 
 | | standard Monero tx, 1 in -> 2 out | PQ transfer, dedicated STARK (prototype) | PQ transfer, SP1 | PQ migration of 1 output, SP1 | PQ migration, 8 outputs in one SP1 proof |
 |---|---|---|---|---|---|
-| size | **1.5 KB** (whole tx) | **124 KB** proof + 2.3 KB notes | **785 KB** proof (zstd) + 2.3 KB notes | **790 KB** + 40 B note | **804 KB** in all, 100 KB per output |
-| create | **0.06 s** (laptop, 1 thread) | **0.11 s** (laptop, 1 thread) | **87 s** (28-core server) | **142-316 s** (path 1 to polyseed) | **188 s** in all, 24 s per output |
-| verify | **13 ms** | **6.5 ms** | **86 ms** (about 0.1 s through monerod) | about 0.1 s | about 0.1 s for all 8 |
-| RAM to create | 12 MB | 91 MB | 21 GB | 25-71 GB | 37 GB |
+| size | **1.5 KB** (whole tx) | **128 KB** proof + 2.3 KB notes | **785 KB** proof (zstd) + 2.3 KB notes | **790 KB** + 40 B note | **804 KB** in all, 100 KB per output |
+| create | **0.06 s** (laptop, 1 thread) | **0.38 s** (laptop, 1 thread) | **87 s** (28-core server) | **142-316 s** (path 1 to polyseed) | **188 s** in all, 24 s per output |
+| verify | **13 ms** | **7.7 ms** | **86 ms** (about 0.1 s through monerod) | about 0.1 s | about 0.1 s for all 8 |
+| RAM to create | 12 MB | 73 MB | 21 GB | 25-71 GB | 37 GB |
 | post-quantum | no (elliptic curves) | yes (hash-based STARK) | yes | yes | yes |
-| zero-knowledge | yes (ring signature, RingCT) | yes (hiding FRI, 100 bits) | no | no | no |
+| zero-knowledge | yes (ring signature, RingCT) | yes (hiding FRI, 100 bits proven) | no | no | no |
 
 With SP1, a PQ transfer is about **520 times bigger**, **7 times slower to check** and takes a server minute and a half
-to make; almost all of that is SP1's fixed cost, whatever the proof contains. With the dedicated STARK it is **84
-times bigger**, **faster to check than today's** and takes a tenth of a second on a laptop. SP1 numbers: round 4
-([bench/results/round4-full.txt](bench/results/round4-full.txt)); dedicated:
+to make; almost all of that is SP1's fixed cost, whatever the proof contains. With the dedicated STARK it is **87
+times bigger**, **faster to check than today's** and takes under half a second on a laptop. SP1 numbers: round 4
+([bench/results/round4-full.txt](bench/results/round4-full.txt)); dedicated, round 5:
 [bench/results/p3-transfer.txt](bench/results/p3-transfer.txt). The details and how they were measured are under
 [Results](#results) and [Benchmark of the transparent kind](#benchmark-of-the-transparent-kind).
 
@@ -38,13 +38,16 @@ times bigger**, **faster to check than today's** and takes a tenth of a second o
 
 ![Projected full node size over 5 years for each design](bench/charts/chain-growth.png)
 
-| | Monero today | PQ, dedicated STARK in every tx | PQ, SP1 proof in every tx (zstd) | PQ, one SP1 proof per block | PQ, per block, proofs pruned |
-|---|---|---|---|---|---|
-| on chain per 1 in -> 2 out tx | 1.5 KB | 127 KB | 795 KB | 21 KB (2.6 KB + its share of the block proof) | 2.6 KB |
-| chain growth a day | 77 MB | 3.9 GB | 24.1 GB | 649 MB | 78 MB |
-| chain growth a year | 28 GB | 1.4 TB | 8.8 TB | 237 GB | 29 GB |
-| full node in 5 years | 440 GB | 7.3 TB | 44 TB | 1.5 TB | 442 GB |
-| a node's CPU to check a day of txs | about 7 min | about 3 min | about 44 min | about 1 min | about 1 min |
+| | Monero today | PQ, dedicated STARK in every tx (v0.2) | PQ, one SP1 proof per block | PQ, per block, proofs pruned |
+|---|---|---|---|---|
+| on chain per 1 in -> 2 out tx | 1.5 KB | 131 KB (128 KB proof + 2.3 KB notes) | 21 KB (2.6 KB + its share of the block proof) | 2.6 KB |
+| chain growth a day | 77 MB | 4.0 GB | 649 MB | 78 MB |
+| chain growth a year | 28 GB | 1.4 TB | 237 GB | 29 GB |
+| full node in 5 years | 440 GB | 7.5 TB | 1.5 TB | 442 GB |
+| a node's CPU to check a day of txs | about 7 min | about 4 min | about 1 min | about 1 min |
+
+The dedicated STARK is at 100 bits of proven security (round 5). SP1 proofs in every transaction (v0.1.0, 8.8 TB a
+year) are no longer projected: on v0.2, transfers use the dedicated STARK.
 
 Today's numbers are mainnet, read from a node: 30 days to 2026-12-14, 30,347 transactions and 77 MB a day, full node
 299 GB. The projection holds that volume flat; it grew 24% over the past year. Without its proof, a PQ transaction is

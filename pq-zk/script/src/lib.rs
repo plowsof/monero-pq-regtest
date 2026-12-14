@@ -55,8 +55,12 @@ pub fn prove_with(
     mode: &str,
     inner: &[SP1ProofWithPublicValues],
 ) -> Result<(Vec<u8>, GuestPublic, ProveStats), String> {
+    if mode == "dedicated" {
+        let GuestInput::Transfer(t) = input else { return Err("the dedicated prover proves transfers only".into()) };
+        return prove_dedicated(t);
+    }
     if mode != "core" && mode != "compressed" {
-        return Err(format!("mode must be core or compressed (STARKs only), not {mode}"));
+        return Err(format!("mode must be dedicated, core or compressed (STARKs only), not {mode}"));
     }
     pq_relation::guest(input).map_err(|e| format!("the relation does not hold: {e}"))?;
     // one client for the cycle count, the setup and the proof: building it is the slow part of starting
@@ -98,6 +102,47 @@ pub fn prove_with(
     if let Ok(dir) = std::env::var("PQ_SAVE_PROOFS") {
         let _ = std::fs::write(std::path::Path::new(&dir).join(format!("proof-{}.bin", rand_suffix())), &bytes);
     }
+    Ok((bytes, public, stats))
+}
+
+/// A transfer proved with the dedicated STARK (Plonky3, zero-knowledge): much smaller and faster than SP1.
+fn prove_dedicated(t: &pq_relation::transfer::Transfer) -> Result<(Vec<u8>, GuestPublic, ProveStats), String> {
+    use pq_p3_transfer as p3;
+    let public = pq_relation::guest(&GuestInput::Transfer(t.clone())).map_err(|e| format!("the relation does not hold: {e}"))?;
+    let witness = p3::Transfer {
+        pq_root: t.pq_root,
+        inputs: t
+            .inputs
+            .iter()
+            .map(|i| p3::Input {
+                spend_key: i.spend_key,
+                rho: i.rho,
+                amount: i.amount,
+                randomness: i.randomness,
+                leaf_index: u32::try_from(i.leaf_index).unwrap_or(u32::MAX),
+                path: i.merkle_path.clone(),
+            })
+            .collect(),
+        outputs: t
+            .outputs
+            .iter()
+            .map(|o| p3::Output { owner_commitment: o.owner_commitment, amount: o.amount, randomness: o.randomness })
+            .collect(),
+        fee: t.fee,
+        notes_hash: t.notes_hash,
+    };
+    let mut stats = ProveStats::default();
+    let start = std::time::Instant::now();
+    let bytes = p3::prover::prove(&witness)?;
+    stats.prove_ms = start.elapsed().as_millis();
+    let start = std::time::Instant::now();
+    let proved = p3::prover::verify(&bytes).map_err(|e| format!("the new proof does not verify: {e}"))?;
+    stats.verify_ms = start.elapsed().as_millis();
+    if GuestPublic::Transfer(proved) != public {
+        return Err("the proof is for another statement".into());
+    }
+    stats.proof_bytes = bytes.len();
+    stats.raw_bytes = bytes.len();
     Ok((bytes, public, stats))
 }
 

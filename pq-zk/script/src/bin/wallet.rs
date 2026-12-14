@@ -12,7 +12,8 @@
 //!                                                prove (STARK) and submit a PQ transfer
 //!   migrate and transfer: --save-request FILE keeps the request; with --no-submit it is only saved (for
 //!   pq-aggregate, which proves many requests as one)
-//! Options: --daemon http://127.0.0.1:28081 (the unrestricted RPC port), --mode compressed|core.
+//! Options: --daemon http://127.0.0.1:28081 (the unrestricted RPC port), --mode compressed|core (migrations),
+//! --transfer-mode dedicated|compressed|core (transfers; dedicated: the Plonky3 STARK, zero-knowledge).
 //!
 //! Keys, from a 32-byte master secret: spend key k = H("pq_spend_key" || master); address key apk = H("pq_apk" || k);
 //! ML-KEM-768 decapsulation key from the 64-byte seed H("pq_kem_d" || master) || H("pq_kem_z" || master).
@@ -462,7 +463,8 @@ fn main() {
             let to = args.get(3).unwrap_or_else(|| die("transfer <PQ address> <amount>"));
             let amount: u64 = args.get(4).and_then(|a| a.parse().ok()).unwrap_or_else(|| die("transfer <PQ address> <amount>"));
             let fee: u64 = opt(&args, "--fee").and_then(|f| f.parse().ok()).unwrap_or(0);
-            transfer(&mut w, &keys, &daemon, &mode, to, amount, fee, opt(&args, "--save-request"), args.iter().any(|a| a == "--no-submit"));
+            let mode = opt(&args, "--transfer-mode").unwrap_or("dedicated");
+            transfer(&mut w, &keys, &daemon, mode, to, amount, fee, opt(&args, "--save-request"), args.iter().any(|a| a == "--no-submit"));
         }
         other => die(format!("unknown command {other}")),
     }
