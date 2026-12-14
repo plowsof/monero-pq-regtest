@@ -58,8 +58,8 @@ proofs once checked means a new node cannot re-check old blocks.
   output secret key, the view key, the spend key and the seed bytes, in the clear, and the daemon keeps it in
   `pq_migration.log`.
 - **STARK** (`pq-wallet migrate`, or `pq_build_witness` + `pq-prove` + `pq_submit_migration`): the witness stays
-  with the wallet and the daemon only sees a STARK proof (an SP1 one, so not formally zero-knowledge: see the warning above). `--pq-require-zk` makes the daemon refuse the
-  transparent kind.
+  with the wallet and the daemon only sees a STARK proof (an SP1 one, so not formally zero-knowledge: see the warning
+  above). `--pq-require-zk` makes the daemon refuse the transparent kind.
 
 ## What is built in
 
