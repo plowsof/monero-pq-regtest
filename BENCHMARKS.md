@@ -166,7 +166,7 @@ What that means for a miner:
 | node: check a proof | 30 s | 0.76 s | about 0.1 s | about 0.1 s; a 3-proof aggregate 109 ms |
 | note per migrated output | 1,176 B | 40 B | 40 B | 40 B |
 | polyseed migration | 17.3 M cycles, 338 s | 14.4 M cycles, 310 s | 14.4 M cycles, 307 s | 14.4 M cycles, 316 s |
-| restart, every proof checked again | 225 s | 4.2 s | 0.9 s | 1.4 s (20 proofs and an aggregate) |
+| restart, every proof checked again | 225 s | 4.2 s | 0.9 s | 1.4 s (16 migrations, 4 transfers, an aggregate) |
 
 Rounds 1 and 2 ran on a 36-core Xeon E5-2697 v4, round 3 on a 36-core Xeon E5-2699 v3, round 4 on a 28-core Xeon
 E5-2697 v3 (all vast.ai). Round 4: [bench/results/round4-full.txt](bench/results/round4-full.txt).
