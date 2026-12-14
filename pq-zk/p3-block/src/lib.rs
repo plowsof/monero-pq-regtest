@@ -217,29 +217,29 @@ fn shrink(a: &Node) -> Result<Node, E> {
     Ok(Node { proof: out.0, verifier: owner.verifier(), statement: a.statement.clone() })
 }
 
-/// One proof for all the leaves, in order. `log` gets a line per layer.
+/// One proof for all the leaves, in order. The leaves, and then each level's pairs, are proved in parallel.
+/// `log` gets a line per layer.
 pub fn prove_block(leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node, E> {
+    use rayon::prelude::*;
     if leaves.is_empty() {
         return Err("no transfers".into());
     }
     let t = std::time::Instant::now();
-    let mut prev = [F::ZERO; CHAIN];
-    let mut level = Vec::with_capacity(leaves.len());
+    let mut prevs = Vec::with_capacity(leaves.len());
+    let mut h = [F::ZERO; CHAIN];
     for l in leaves {
-        level.push(chain_leaf(l, &prev)?);
-        prev = link(&prev, &l.statement);
+        prevs.push(h);
+        h = link(&h, &l.statement);
     }
+    let mut level: Vec<Node> =
+        leaves.par_iter().zip(prevs.par_iter()).map(|(l, p)| chain_leaf(l, p)).collect::<Result<_, _>>()?;
     log(format!("{} transfer proofs checked and chained: {:.1?}", leaves.len(), t.elapsed()));
     while level.len() > 1 {
         let t = std::time::Instant::now();
-        let mut next = Vec::with_capacity(level.len().div_ceil(2));
-        let mut it = level.into_iter();
-        while let Some(a) = it.next() {
-            next.push(match it.next() {
-                Some(b) => fold_nodes(&a, &b)?,
-                None => a,
-            });
-        }
+        let odd = if level.len() % 2 == 1 { level.pop() } else { None };
+        let mut next: Vec<Node> =
+            level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?;
+        next.extend(odd);
         level = next;
         log(format!("folded to {}: {:.1?}", level.len(), t.elapsed()));
     }
@@ -247,6 +247,41 @@ pub fn prove_block(leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node,
     let root = shrink(&level.pop().unwrap())?;
     log(format!("root re-proved small: {:.1?}", t.elapsed()));
     Ok(root)
+}
+
+/// A block proof built while transfers arrive: each transfer is checked and chained when it comes, and equal-sized
+/// neighbours are folded at once (like a Merkle mountain range), so little is left when the block is closed.
+#[derive(Default)]
+pub struct Accumulator {
+    stack: Vec<(u32, Node)>,
+    next_prev: Option<[F; CHAIN]>,
+}
+
+impl Accumulator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&mut self, leaf: &Leaf) -> Result<(), E> {
+        let prev = self.next_prev.unwrap_or([F::ZERO; CHAIN]);
+        let mut node = (0u32, chain_leaf(leaf, &prev)?);
+        self.next_prev = Some(link(&prev, &leaf.statement));
+        while matches!(self.stack.last(), Some((h, _)) if *h == node.0) {
+            let (h, left) = self.stack.pop().unwrap();
+            node = (h + 1, fold_nodes(&left, &node.1)?);
+        }
+        self.stack.push(node);
+        Ok(())
+    }
+
+    /// Fold what is left, right to left, and re-prove the root small.
+    pub fn finish(mut self) -> Result<Node, E> {
+        let mut acc = self.stack.pop().ok_or("no transfers")?.1;
+        while let Some((_, left)) = self.stack.pop() {
+            acc = fold_nodes(&left, &acc)?;
+        }
+        shrink(&acc)
+    }
 }
 
 pub fn proof_bytes(n: &Node) -> usize {

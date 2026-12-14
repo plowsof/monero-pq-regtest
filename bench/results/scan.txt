@@ -1,0 +1,11 @@
+Wallet scanning, laptop (Intel i5-10210U), one thread, medians; 14 Dec 2026
+
+Monero today, pq-bench 50: a 2-output tx that is not ours (one key derivation + two view tags):
+scan a 2-output tx that is not ours (derivation + 2 view tags): 146.0 us
+
+PQ notes, pq-kem-bench 2000 (read = decapsulate + MAC check, once per output):
+ML-KEM for PQ output notes, 2000 runs, medians, one thread
+kem           NIST  ek bytes  ct bytes    note B   address B  keygen us    make us    read us   scan 1k ms
+ML-KEM-512       1       800       768       856         836       12.9       17.1       14.1         14.1
+ML-KEM-768       3      1184      1088      1176        1220       20.9       26.7       17.1         17.1
+ML-KEM-1024      5      1568      1568      1656        1604       29.3       33.9       20.4         20.4

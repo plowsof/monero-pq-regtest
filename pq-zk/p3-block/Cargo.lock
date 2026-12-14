@@ -1364,6 +1364,7 @@ dependencies = [
  "pq-p3-transfer",
  "pq-relation",
  "rand",
+ "rayon",
  "serde",
 ]
 

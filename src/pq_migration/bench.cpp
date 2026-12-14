@@ -303,6 +303,27 @@ int main(int argc, char** argv)
     std::cout << "    tampered migrations refused: " << refused << "/" << tampered << "\n";
   }
 
+  // scanning: what a wallet does today for a 2-output tx that is not its own (one derivation, two view tags)
+  {
+    crypto::public_key tx_pub;
+    crypto::secret_key tx_sec, view;
+    crypto::generate_keys(tx_pub, tx_sec);
+    view = rct::rct2sk(rct::skGen());
+    std::size_t mine = 0;
+    const double scan = median_ms(runs * 10, [&] {
+      crypto::key_derivation D;
+      crypto::generate_key_derivation(tx_pub, view, D);
+      for (std::size_t i = 0; i < 2; ++i)
+      {
+        crypto::view_tag tag;
+        crypto::derive_view_tag(D, i, tag);
+        mine += tag.data == 0;
+      }
+    });
+    std::cout << "scan a 2-output tx that is not ours (derivation + 2 view tags): " << std::fixed
+              << std::setprecision(1) << scan * 1000.0 << " us" << (mine > runs * 100 ? " " : "") << "\n";
+  }
+
   std::cout << "\n* measured on regtest: the full serialized 1 in -> 2 out tx (prefix + RingCT), not computed here.\n"
                "PQ sizes: statement + the witness fields the path checks. The PQ proof is the witness in the clear,\n"
                "so these PQ numbers are not those of a real post-quantum proof.\n";

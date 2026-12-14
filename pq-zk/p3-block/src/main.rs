@@ -45,4 +45,23 @@ fn main() {
     wrong[CHAIN] += pq_p3_transfer::F::new(1);
     assert!(verify(&root, &wrong).is_err());
     println!("refused for a changed statement");
+
+    // the same block built while its transfers arrive: what is left once the last one is in
+    if std::env::var("STREAM").is_ok() {
+        let mut acc = Accumulator::new();
+        let t = std::time::Instant::now();
+        for l in &leaves[..n - 1] {
+            acc.push(l).unwrap();
+        }
+        let before = t.elapsed();
+        let t = std::time::Instant::now();
+        acc.push(&leaves[n - 1]).unwrap();
+        let streamed = acc.finish().unwrap();
+        let tail = t.elapsed();
+        verify(&streamed, &expected).unwrap();
+        println!(
+            "while arriving: {before:.1?} of folding before the last transfer, {tail:.1?} after it; {} bytes",
+            proof_bytes(&streamed)
+        );
+    }
 }
