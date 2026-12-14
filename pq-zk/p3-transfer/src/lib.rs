@@ -384,10 +384,11 @@ pub struct TransferAir {
 }
 
 impl TransferAir {
-    /// The AIR of one shape, on 2^log_rows rows; None: the fewest a zero-knowledge proof can use (at least 128).
+    /// The AIR of one shape, on 2^log_rows rows; None: the fewest a zero-knowledge proof at 128 bits can use (at
+    /// least 256: the hiding salt must stay below what 56 queries open).
     pub fn new(shape: Shape, log_rows: Option<usize>) -> Self {
         let need = shape.used_rows().next_power_of_two().trailing_zeros() as usize;
-        let log_rows = log_rows.unwrap_or(need.max(7)).max(need);
+        let log_rows = log_rows.unwrap_or(need.max(8)).max(need);
         Self { p2: P2Air::new(constants()), shape, log_rows }
     }
 

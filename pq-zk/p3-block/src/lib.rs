@@ -33,21 +33,21 @@ type Commit = <<Inner as StarkGenericConfig>::Pcs as p3_commit::Pcs<
 >>::Commitment;
 
 pub fn inner_config() -> Inner {
-    // the same FRI as pq_p3_transfer::prover: blowup 16, final polynomial 16, folding by 4, 42 queries, 16 bits
-    let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2SaltedFri, 4, 4, 2, 42, 0, 16, 0, 0, 4, 4);
+    // the same FRI as pq_p3_transfer::prover: blowup 16, final polynomial 16, folding by 4, 56 queries, 16 bits
+    let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2SaltedFri, 4, 4, 2, 56, 0, 16, 0, 0, 4, 4);
     let r = || StdRng::seed_from_u64(0);
     koala_bear_d4_poseidon2_salted(&d, &VerifierLimits::default(), r(), r(), r()).expect("inner descriptor")
 }
 
-/// log blowup and queries; with 16 bits of grinding each setting is 100 bits proven (Johnson bound).
+/// log blowup and queries; with 16 bits of grinding each setting is 128 bits proven (Johnson bound).
 pub fn outer_config(log_blowup: u32, queries: u32) -> Outer {
     let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
     koala_bear_d4_poseidon2_binary(&d, &VerifierLimits::default()).expect("outer descriptor")
 }
 
-/// Folding layers: blowup 4, 84 queries (fast). The root layer: blowup 16, 42 queries (small).
-pub const FOLD: (u32, u32) = (2, 84);
-pub const ROOT: (u32, u32) = (4, 42);
+/// Folding layers: blowup 4, 112 queries (fast). The root layer: blowup 16, 56 queries (small).
+pub const FOLD: (u32, u32) = (2, 112);
+pub const ROOT: (u32, u32) = (4, 56);
 
 fn backend() -> FriRecursionBackendForExt<4> {
     FriRecursionBackend::<16, 8>::new(Poseidon2Config::KOALA_BEAR_D4_W16).for_extension_degree::<4>()

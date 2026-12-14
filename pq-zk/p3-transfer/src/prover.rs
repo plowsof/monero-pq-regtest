@@ -34,11 +34,12 @@ pub type Config =
     StarkConfig<HidingFriPcs<F, Dft, HidingMmcs, ExtensionMmcs<F, Challenge, HidingMmcs>, StdRng>, Challenge, Challenger>;
 
 pub const MAGIC: &[u8; 4] = b"PQP3";
-/// Settings: blowup 16, 42 queries, 16 bits of grinding. Proven (Johnson bound): each query is worth half of log2
-/// of the blowup, so 2 x 42 + 16 = 100 bits. The conjectured "up to capacity" bound would count 4 bits a query, but
+/// Settings: blowup 16, 56 queries, 16 bits of grinding. Proven (Johnson bound): each query is worth half of log2
+/// of the blowup, so 2 x 56 + 16 = 128 bits, Monero's classical security today (about 64 against a quantum attacker,
+/// like AES-128). The conjectured "up to capacity" bound would count 4 bits a query, but
 /// it was refuted in 2025-2026 (ePrint 2025/2046, 2026/782), so it is not used.
 pub const LOG_BLOWUP: usize = 4;
-pub const QUERIES: usize = 42;
+pub const QUERIES: usize = 56;
 pub const POW_BITS: usize = 16;
 pub const CAP_HEIGHT: usize = 0;
 pub const MAX_LOG_ARITY: usize = 2;
