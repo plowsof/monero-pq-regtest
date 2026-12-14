@@ -231,14 +231,22 @@ pub fn prove_block(leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node,
         prevs.push(h);
         h = link(&h, &l.statement);
     }
-    let mut level: Vec<Node> =
-        leaves.par_iter().zip(prevs.par_iter()).map(|(l, p)| chain_leaf(l, p)).collect::<Result<_, _>>()?;
+    // FOLD_SERIAL=1: one circuit at a time (each still proved on every thread), for comparison
+    let serial = std::env::var("FOLD_SERIAL").is_ok();
+    let mut level: Vec<Node> = if serial {
+        leaves.iter().zip(&prevs).map(|(l, p)| chain_leaf(l, p)).collect::<Result<_, _>>()?
+    } else {
+        leaves.par_iter().zip(prevs.par_iter()).map(|(l, p)| chain_leaf(l, p)).collect::<Result<_, _>>()?
+    };
     log(format!("{} transfer proofs checked and chained: {:.1?}", leaves.len(), t.elapsed()));
     while level.len() > 1 {
         let t = std::time::Instant::now();
         let odd = if level.len() % 2 == 1 { level.pop() } else { None };
-        let mut next: Vec<Node> =
-            level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?;
+        let mut next: Vec<Node> = if serial {
+            level.chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?
+        } else {
+            level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?
+        };
         next.extend(odd);
         level = next;
         log(format!("folded to {}: {:.1?}", level.len(), t.elapsed()));
