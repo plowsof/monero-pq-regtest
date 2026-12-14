@@ -1,11 +1,20 @@
-//! One proof for a block's PQ transfers: each dedicated transfer STARK is checked inside a recursive verifier
-//! circuit, pairs of checks are folded up a binary tree, and a last layer re-proves the root with a large blowup to
-//! make it small. The root's statement is every transfer's statement, in block order.
+//! One proof for a block's PQ transfers. Each dedicated transfer STARK is checked inside a recursive verifier circuit
+//! that hashes the transfer's statement into a chain: h_next = sponge(h_prev, length, statement), with the same
+//! Poseidon2 duplex sponge as the STARKs' transcripts. Its statement is [h_prev, h_next, 1]. Neighbouring links are
+//! folded up a binary tree (the fold checks left h_next = right h_prev and adds the counts), and a last layer re-proves
+//! the root with a larger blowup. The block proof's statement is [h_0, h_n, n] whatever the block size; a checker
+//! recomputes the chain from the transfers' statements in block order.
 
 
 use p3_circuit_prover::{BatchStarkProof, CircuitVerifier};
 use p3_recursion::builtin_config::*;
+use p3_challenger::{CanObserve, CanSample, DuplexChallenger};
+use p3_circuit::{CircuitBuilder, StateTransitionLayout};
+use p3_field::extension::BinomialExtensionField;
+use p3_field::PrimeCharacteristicRing;
+use p3_koala_bear::{default_koalabear_poseidon2_16, Poseidon2KoalaBear};
 use p3_recursion::{
+    CircuitChallenger, RecursiveChallenger, Target,
     BatchOnly, FriRecursionBackend, FriRecursionBackendForExt, Poseidon2Config, ProveNextLayerParams,
     TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer, TrustedPreparedSource, VerifierLimits,
 };
@@ -42,6 +51,48 @@ pub const ROOT: (u32, u32) = (4, 42);
 
 fn backend() -> FriRecursionBackendForExt<4> {
     FriRecursionBackend::<16, 8>::new(Poseidon2Config::KOALA_BEAR_D4_W16).for_extension_degree::<4>()
+}
+
+type Challenge = BinomialExtensionField<F, 4>;
+
+/// Width of a chain value: 8 field elements, about 248 bits.
+pub const CHAIN: usize = 8;
+/// Chain state, chain state, count; counts up to 2^16 - 1 transfers.
+pub fn chain_layout() -> StateTransitionLayout {
+    StateTransitionLayout::base(CHAIN, 16).expect("chain layout")
+}
+
+/// The next chain value after a transfer with this statement.
+pub fn link(prev: &[F; CHAIN], statement: &[F]) -> [F; CHAIN] {
+    let mut c = DuplexChallenger::<F, Poseidon2KoalaBear<16>, 16, 8>::new(default_koalabear_poseidon2_16());
+    c.observe_slice(prev);
+    c.observe(F::from_usize(statement.len()));
+    c.observe_slice(statement);
+    core::array::from_fn(|_| c.sample())
+}
+
+/// The same, in a circuit: h_prev is a private input, the statement is the verified child statement.
+fn link_in_circuit(b: &mut CircuitBuilder<Challenge>, statement: &[Target]) -> Vec<Target> {
+    let prev = b.alloc_private_inputs(CHAIN, "chain value before this transfer");
+    let mut c = CircuitChallenger::<16, 8, _>::new_koalabear();
+    RecursiveChallenger::<F, Challenge>::observe_slice(&mut c, b, &prev);
+    let len = b.define_const(Challenge::from(F::from_usize(statement.len())));
+    RecursiveChallenger::<F, Challenge>::observe(&mut c, b, len);
+    RecursiveChallenger::<F, Challenge>::observe_slice(&mut c, b, statement);
+    let next: Vec<Target> = (0..CHAIN).map(|_| RecursiveChallenger::<F, Challenge>::sample(&mut c, b)).collect();
+    let one = b.define_const(Challenge::ONE);
+    [prev, next, vec![one]].concat()
+}
+
+/// The statement a block proof is checked against: [h_0, h_n, n] for these transfer statements, h_0 = 0.
+pub fn block_statement<'a>(statements: impl IntoIterator<Item = &'a [F]>) -> Vec<F> {
+    let start = [F::ZERO; CHAIN];
+    let (mut h, mut n) = (start, 0u64);
+    for s in statements {
+        h = link(&h, s);
+        n += 1;
+    }
+    [&start[..], &h[..], &[F::from_u64(n)]].concat()
 }
 
 /// A dedicated transfer proof ready to be checked in a circuit.
@@ -115,42 +166,40 @@ fn err(e: impl std::fmt::Debug) -> E {
     format!("{e:?}")
 }
 
-fn fold_leaves(a: &Leaf, b: &Leaf) -> Result<Node, E> {
-    let owner = TrustedPreparedAggregation::<_, _, TransferAir, TransferAir, _, 4>::new(
-        a.source(),
-        b.source(),
-        outer_config(FOLD.0, FOLD.1),
-        backend(),
-        ProveNextLayerParams::default(),
-    )
-    .map_err(err)?;
-    let out = owner.prove(a.input(), b.input()).map_err(err)?;
-    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: [&a.statement[..], &b.statement].concat() })
-}
-
-fn wrap_leaf(a: &Leaf) -> Result<Node, E> {
-    let owner = TrustedPreparedLayer::<_, _, TransferAir, _, 4>::new(
+fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
+    let owner = TrustedPreparedLayer::<_, _, TransferAir, _, 4>::new_derived(
         a.source(),
         outer_config(FOLD.0, FOLD.1),
         backend(),
         ProveNextLayerParams::default(),
+        chain_layout().statement_schema(),
+        link_in_circuit,
     )
     .map_err(err)?;
-    let out = owner.prove(a.input()).map_err(err)?;
-    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: a.statement.clone() })
+    let private: Vec<Challenge> = prev.iter().map(|&v| Challenge::from(v)).collect();
+    let out = owner.prove_with_private(a.input(), &private).map_err(err)?;
+    let next = link(prev, &a.statement);
+    Ok(Node {
+        proof: out.0,
+        verifier: owner.verifier(),
+        statement: [&prev[..], &next[..], &[F::ONE]].concat(),
+    })
 }
 
 fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
-    let owner = TrustedPreparedAggregation::<_, _, BatchOnly, BatchOnly, _, 4>::new(
+    let owner = TrustedPreparedAggregation::<_, _, BatchOnly, BatchOnly, _, 4>::new_state_transition(
         a.source(),
         b.source(),
         outer_config(FOLD.0, FOLD.1),
         backend(),
         ProveNextLayerParams::default(),
+        chain_layout(),
     )
     .map_err(err)?;
     let out = owner.prove(a.input(), b.input()).map_err(err)?;
-    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: [&a.statement[..], &b.statement].concat() })
+    let n = a.statement[2 * CHAIN] + b.statement[2 * CHAIN];
+    let statement = [&a.statement[..CHAIN], &b.statement[CHAIN..2 * CHAIN], &[n]].concat();
+    Ok(Node { proof: out.0, verifier: owner.verifier(), statement })
 }
 
 fn shrink(a: &Node) -> Result<Node, E> {
@@ -174,11 +223,13 @@ pub fn prove_block(leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node,
         return Err("no transfers".into());
     }
     let t = std::time::Instant::now();
-    let mut level: Vec<Node> = leaves
-        .chunks(2)
-        .map(|c| if c.len() == 2 { fold_leaves(&c[0], &c[1]) } else { wrap_leaf(&c[0]) })
-        .collect::<Result<_, _>>()?;
-    log(format!("{} transfer proofs checked in {} circuits: {:.1?}", leaves.len(), level.len(), t.elapsed()));
+    let mut prev = [F::ZERO; CHAIN];
+    let mut level = Vec::with_capacity(leaves.len());
+    for l in leaves {
+        level.push(chain_leaf(l, &prev)?);
+        prev = link(&prev, &l.statement);
+    }
+    log(format!("{} transfer proofs checked and chained: {:.1?}", leaves.len(), t.elapsed()));
     while level.len() > 1 {
         let t = std::time::Instant::now();
         let mut next = Vec::with_capacity(level.len().div_ceil(2));

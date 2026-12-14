@@ -18,7 +18,9 @@ fn main() {
     let root = prove_block(&leaves, &mut |s| println!("  {s}")).unwrap();
     let prove = t.elapsed();
     let t = std::time::Instant::now();
-    verify(&root, &root.statement).unwrap();
+    let expected = block_statement(leaves.iter().map(|l| &l.statement[..]));
+    assert_eq!(root.statement, expected);
+    verify(&root, &expected).unwrap();
     println!("block proof: {} bytes for {n} transfers; folding {prove:.1?}; check {:.1?}", proof_bytes(&root), t.elapsed());
     let sz = |v: Result<Vec<u8>, postcard::Error>| v.map(|v| v.len()).unwrap_or(0);
     let p = &root.proof;
@@ -40,8 +42,7 @@ fn main() {
         );
     }
     let mut wrong = root.statement.clone();
-    let last = wrong.len() - 1;
-    wrong[last] = wrong[last] + pq_p3_transfer::F::new(1);
+    wrong[CHAIN] += pq_p3_transfer::F::new(1);
     assert!(verify(&root, &wrong).is_err());
     println!("refused for a changed statement");
 }
