@@ -241,14 +241,15 @@ ok "transfer 2 submitted again after the rollback: accepted"
 
 # one proof for many (what a block producer would do): two PQ transfers to Carol and the migration of two more of
 # X's outputs to Dave, each proved and saved, not submitted; then pq-aggregate proves all three in one STARK
+# (an aggregate takes SP1 proofs, so its transfers are made with SP1; the transfers above use the dedicated STARK)
 CAROL=$(g address "$(pqw carol address)")
 pqw dave new >/dev/null
 C0=$(bal carol)
 A2=$(bal alice)
 B2=$(bal bob)
 echo "proving 3 proofs for one aggregate..."
-timed agg_tx1 pqw alice transfer "$CAROL" 1000000000000 --save-request "$DATA/agg1.req" --no-submit
-timed agg_tx2 pqw bob transfer "$CAROL" 2000000000000 --save-request "$DATA/agg2.req" --no-submit
+timed agg_tx1 pqw alice transfer "$CAROL" 1000000000000 --save-request "$DATA/agg1.req" --no-submit --transfer-mode compressed
+timed agg_tx2 pqw bob transfer "$CAROL" 2000000000000 --save-request "$DATA/agg2.req" --no-submit --transfer-mode compressed
 X2_KIS=$(d pq_build_witness "{\"path\":\"spend_key_and_view_key\",\"spend_secret_key\":\"$(g sk_spend "$X")\",\"view_secret_key\":\"$(g sk_view "$X")\"}" \
   | jq -r --arg used "$X_KIS" '($used | split(",")) as $u
       | [.result.migrations[] | select(.accepted) | .key_image | select(IN($u[]) | not)][0:2] | join(",")')
