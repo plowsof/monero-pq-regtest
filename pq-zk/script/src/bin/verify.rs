@@ -1,4 +1,4 @@
-//! pq-verify <proof file> [--sdk]: checks a proof against the verifying key of the built-in guest program. monerod
+//! pq-verify <proof file> [--sdk]: checks a proof (zstd-compressed, as pq-wallet and pq-prove make them, or not) against the verifying key of the built-in guest program. monerod
 //! runs this for every STARK it is given. On success, exit 0 and one line:
 //!   migration: "OK <legacy_root> <key_image> <pq_owner_commitment> <pq_amount_commitment> <path> <verify_ms>"
 //!   batch:     "OKB <legacy_root> <notes_hash> <n> (<key_image> <pq_owner_commitment> <pq_amount_commitment> <path>)... <verify_ms>"
@@ -9,7 +9,7 @@
 //! keyed by the hash of the program. Core proofs, and --sdk, use the full SDK verifier.
 use pq_relation::{keccak, GuestPublic};
 use sp1_sdk::blocking::{Prover, ProverClient};
-use sp1_sdk::{HashableKey, ProvingKey, SP1Proof, SP1ProofWithPublicValues};
+use sp1_sdk::{HashableKey, ProvingKey, SP1Proof};
 
 fn fail(why: String) -> ! {
     println!("FAIL {why}");
@@ -44,7 +44,7 @@ fn main() {
         eprintln!("usage: pq-verify <proof file> [--sdk]");
         std::process::exit(2);
     }
-    let proof = SP1ProofWithPublicValues::load(&args[1]).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
+    let proof = pq_zk_tools::read_proof(&args[1]).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
     let public = proof.public_values.to_vec();
     let start = std::time::Instant::now();
     match &proof.proof {

@@ -15,6 +15,8 @@ pub struct ProveStats {
     pub prove_ms: u128,
     pub verify_ms: u128,
     pub proof_bytes: usize,
+    pub raw_bytes: usize,
+    pub compress_ms: u128,
 }
 
 impl ProveStats {
@@ -25,6 +27,8 @@ impl ProveStats {
         println!("prove_ms: {}", self.prove_ms);
         println!("verify_ms: {}", self.verify_ms);
         println!("proof_bytes: {}", self.proof_bytes);
+        println!("raw_bytes: {}", self.raw_bytes);
+        println!("compress_ms: {}", self.compress_ms);
     }
 }
 
@@ -67,13 +71,45 @@ pub fn prove(input: &GuestInput, mode: &str) -> Result<(Vec<u8>, GuestPublic, Pr
     stats.verify_ms = start.elapsed().as_millis();
 
     let public = GuestPublic::from_bytes(&proof.public_values.to_vec()).ok_or("bad public values")?;
-    let bytes = proof_bytes(&proof)?;
+    let raw = proof_bytes(&proof)?;
+    stats.raw_bytes = raw.len();
+    let start = std::time::Instant::now();
+    let bytes = compress_proof(&raw)?;
+    stats.compress_ms = start.elapsed().as_millis();
     stats.proof_bytes = bytes.len();
     // PQ_SAVE_PROOFS=<dir>: keep a copy of every proof (for size studies)
     if let Ok(dir) = std::env::var("PQ_SAVE_PROOFS") {
         let _ = std::fs::write(std::path::Path::new(&dir).join(format!("proof-{}.bin", rand_suffix())), &bytes);
     }
     Ok((bytes, public, stats))
+}
+
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+/// Largest proof pq-verify unpacks: a compressed SP1 proof is about 1.3 MB.
+pub const MAX_PROOF_BYTES: usize = 16 << 20;
+/// zstd level of the proofs that are sent: 19 makes a proof about 38% smaller in about a second.
+pub const ZSTD_LEVEL: i32 = 19;
+
+/// A proof as it is sent: the proof file, zstd-compressed.
+pub fn compress_proof(raw: &[u8]) -> Result<Vec<u8>, String> {
+    zstd::bulk::compress(raw, ZSTD_LEVEL).map_err(|e| format!("compressing the proof failed: {e}"))
+}
+
+/// The proof file of a proof as it was sent: unpacks zstd (at most MAX_PROOF_BYTES); other bytes are taken as is.
+pub fn unpack_proof(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.starts_with(&ZSTD_MAGIC) {
+        zstd::bulk::decompress(bytes, MAX_PROOF_BYTES).map_err(|e| format!("bad zstd proof: {e}"))
+    } else if bytes.len() > MAX_PROOF_BYTES {
+        Err("proof too big".into())
+    } else {
+        Ok(bytes.to_vec())
+    }
+}
+
+/// Reads a proof file, compressed or not.
+pub fn read_proof(path: &str) -> Result<SP1ProofWithPublicValues, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    bincode::deserialize(&unpack_proof(&bytes)?).map_err(|e| format!("not a proof: {e}"))
 }
 
 /// The proof file format of SP1ProofWithPublicValues::save.
@@ -87,4 +123,21 @@ pub fn proof_bytes(proof: &SP1ProofWithPublicValues) -> Result<Vec<u8>, String> 
 
 fn rand_suffix() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn proof_compression_round_trip() {
+        let raw: Vec<u8> = (0..200_000u32).flat_map(|i| (i % 1000).to_le_bytes()).collect();
+        let packed = super::compress_proof(&raw).unwrap();
+        assert!(packed.len() < raw.len());
+        assert_eq!(super::unpack_proof(&packed).unwrap(), raw);
+        assert_eq!(super::unpack_proof(&raw).unwrap(), raw);
+        let mut bad = packed.clone();
+        bad.truncate(packed.len() / 2);
+        assert!(super::unpack_proof(&bad).is_err());
+        let bomb = super::compress_proof(&vec![0u8; super::MAX_PROOF_BYTES + 1]).unwrap();
+        assert!(super::unpack_proof(&bomb).is_err());
+    }
 }

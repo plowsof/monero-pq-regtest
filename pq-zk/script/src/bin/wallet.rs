@@ -315,12 +315,14 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
             done += 1;
         }
         println!(
-            "batch: {} migrations, cycles {}, setup_ms {}, prove_ms {}, proof_bytes {}, note_bytes {}, daemon_verify_ms {}",
+            "batch: {} migrations, cycles {}, setup_ms {}, prove_ms {}, proof_bytes {}, raw_bytes {}, compress_ms {}, note_bytes {}, daemon_verify_ms {}",
             chunk.len(),
             stats.cycles,
             stats.setup_ms,
             stats.prove_ms,
             stats.proof_bytes,
+            stats.raw_bytes,
+            stats.compress_ms,
             notes.iter().map(Vec::len).sum::<usize>(),
             results.first().map(|m| m["verify_ms"].clone()).unwrap_or(Value::Null)
         );

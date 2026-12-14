@@ -36,7 +36,7 @@ w() {
     -d "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"$1\",\"params\":$2}" || fail "wallet rpc $1 did not answer"
 }
 g() { sed -n "s/^$1: //p" <<<"$2"; }
-row() { printf '%-44s %10s %9s %9s %8s %12s\n' "$@" >> "$RESULTS"; }
+row() { printf '%-44s %10s %9s %9s %8s %12s %12s\n' "$@" >> "$RESULTS"; }
 pqw() { "$ZK/pq-wallet" "$DATA/$1.json" "${@:2}" --daemon "$D" --mode "$MODE"; }
 bal() { g balance "$(pqw "$1" balance)"; }
 
@@ -67,21 +67,21 @@ mig_rows() { # name, label: one row per proof (batch line) of pq-wallet migrate
     n=$(sed -n 's/^batch: \([0-9]*\) migrations.*/\1/p' <<<"$m")
     row "$2, $n in one proof" "$(sed -n 's/.*cycles \([0-9]*\).*/\1/p' <<<"$m")" - \
       "$(sed -n 's/.*prove_ms \([0-9]*\).*/\1/p' <<<"$m" | awk '{printf "%.1f", $1/1000}')" "$(peak "$1")" \
-      "$(sed -n 's/.*proof_bytes \([0-9]*\).*/\1/p' <<<"$m")"
+      "$(sed -n 's/.*proof_bytes \([0-9]*\).*/\1/p' <<<"$m")" "$(sed -n 's/.*raw_bytes \([0-9]*\).*/\1/p' <<<"$m")"
   done < <(grep '^batch: ' "$DATA/$1.out")
 }
 tx_row() { # name
   local t
   t=$(cat "$DATA/$1.out")
   row "PQ transfer, $(sed -n 's/^transfer: \([0-9]*\) in, \([0-9]*\) out.*/\1 in -> \2 out/p' <<<"$t")" "$(g cycles "$t")" - \
-    "$(g prove_ms "$t" | awk '{printf "%.1f", $1/1000}')" "$(peak "$1")" "$(g proof_bytes "$t")"
+    "$(g prove_ms "$t" | awk '{printf "%.1f", $1/1000}')" "$(peak "$1")" "$(g proof_bytes "$t")" "$(g raw_bytes "$t")"
 }
 
 {
   echo "PQ proof of concept with SP1 STARK proofs ($MODE), $(date -u +%F), $(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM"
   echo
 } > "$RESULTS"
-row "proof" "cycles" "exec ms" "prove s" "peak GB" "proof bytes"
+row "proof" "cycles" "exec ms" "prove s" "peak GB" "proof (zstd)" "raw bytes"
 
 start
 # the patched default wallet (no --legacy-seed): new seeds are wallet2_electrum_hashed
@@ -130,7 +130,7 @@ for s in polyseed cake trezor mymonero ledger; do
   jq -r '.result.migrations[0].witness_json // empty' <<<"$R" > "$DATA/$s.json"
   [ -s "$DATA/$s.json" ] || { echo "$R"; fail "no $s witness"; }
   E=$("$ZK/pq-exec" "$DATA/$s.json") || fail "pq-exec $s"
-  row "path 3 seed, $s, coinbase (execute only)" "$(g cycles "$E")" "$(g execute_ms "$E")" - - -
+  row "path 3 seed, $s, coinbase (execute only)" "$(g cycles "$E")" "$(g execute_ms "$E")" - - - -
 done
 ok "every seed scheme of equation 8 holds in the guest"
 if [ "${PQ_ZK_QUICK:-0}" = 1 ]; then
