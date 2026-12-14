@@ -1,0 +1,237 @@
+//! One proof for a block's PQ transfers: each dedicated transfer STARK is checked inside a recursive verifier
+//! circuit, pairs of checks are folded up a binary tree, and a last layer re-proves the root with a large blowup to
+//! make it small. The root's statement is every transfer's statement, in block order.
+
+
+use p3_circuit_prover::{BatchStarkProof, CircuitVerifier};
+use p3_recursion::builtin_config::*;
+use p3_recursion::{
+    BatchOnly, FriRecursionBackend, FriRecursionBackendForExt, Poseidon2Config, ProveNextLayerParams,
+    TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer, TrustedPreparedSource, VerifierLimits,
+};
+use p3_uni_stark::{Proof, StarkGenericConfig};
+use pq_p3_transfer::{prover, public_values, Transfer, TransferAir, F};
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+
+/// The dedicated transfer prover's configuration, as the recursion library names it.
+pub type Inner = KoalaBearD4Poseidon2SaltedConfig<StdRng>;
+/// Every layer above the transfers.
+pub type Outer = KoalaBearD4Poseidon2BinaryConfig;
+type Commit = <<Inner as StarkGenericConfig>::Pcs as p3_commit::Pcs<
+    <Inner as StarkGenericConfig>::Challenge,
+    <Inner as StarkGenericConfig>::Challenger,
+>>::Commitment;
+
+pub fn inner_config() -> Inner {
+    // the same FRI as pq_p3_transfer::prover: blowup 16, final polynomial 16, folding by 4, 42 queries, 16 bits
+    let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2SaltedFri, 4, 4, 2, 42, 0, 16, 0, 0, 4, 4);
+    let r = || StdRng::seed_from_u64(0);
+    koala_bear_d4_poseidon2_salted(&d, &VerifierLimits::default(), r(), r(), r()).expect("inner descriptor")
+}
+
+/// log blowup and queries; with 16 bits of grinding each setting is 100 bits proven (Johnson bound).
+pub fn outer_config(log_blowup: u32, queries: u32) -> Outer {
+    let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
+    koala_bear_d4_poseidon2_binary(&d, &VerifierLimits::default()).expect("outer descriptor")
+}
+
+/// Folding layers: blowup 4, 84 queries (fast). The root layer: blowup 16, 42 queries (small).
+pub const FOLD: (u32, u32) = (2, 84);
+pub const ROOT: (u32, u32) = (4, 42);
+
+fn backend() -> FriRecursionBackendForExt<4> {
+    FriRecursionBackend::<16, 8>::new(Poseidon2Config::KOALA_BEAR_D4_W16).for_extension_degree::<4>()
+}
+
+/// A dedicated transfer proof ready to be checked in a circuit.
+pub struct Leaf {
+    pub air: TransferAir,
+    pub proof: Proof<Inner>,
+    pub statement: Vec<F>,
+    commit: Commit,
+}
+
+impl Leaf {
+    /// From a proof made by pq_p3_transfer::prover (checked here first).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let public = prover::verify(bytes)?;
+        let n = u32::from_le_bytes(bytes[5..9].try_into().unwrap()) as usize;
+        let (proof, _): (Proof<prover::Config>, usize) =
+            bincode::serde::decode_from_slice(&bytes[9 + n..], bincode::config::standard()).map_err(|e| e.to_string())?;
+        let proof: Proof<Inner> = recode(&proof)?;
+        let shape = pq_p3_transfer::Shape { inputs: public.key_images.len(), outputs: public.outputs.len() };
+        let key = prover::compute_key(shape).map_err(err)?;
+        Ok(Leaf {
+            air: TransferAir::new(shape, None),
+            proof,
+            statement: public_values(&public).ok_or("statement")?,
+            commit: recode(&key.commitment)?,
+        })
+    }
+
+    pub fn prove(t: &Transfer) -> Result<Self, String> {
+        Self::from_bytes(&prover::prove(t)?)
+    }
+
+    fn source(&self) -> TrustedPreparedSource<'_, '_, Inner, TransferAir> {
+        TrustedPreparedSource::UniStark {
+            config: inner_config(),
+            air: &self.air,
+            preprocessed_commit: Some(self.commit.clone()),
+            proof: &self.proof,
+            public_inputs: &self.statement,
+        }
+    }
+
+    fn input(&self) -> TrustedPreparedInput<'_, Inner> {
+        TrustedPreparedInput::UniStark { proof: &self.proof, public_inputs: &self.statement }
+    }
+}
+
+/// Same values, the recursion library's type names.
+fn recode<A: serde::Serialize, B: serde::de::DeserializeOwned>(a: &A) -> Result<B, String> {
+    postcard::from_bytes(&postcard::to_allocvec(a).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// A proof of some of the block's transfers, and the verifier for its circuit.
+pub struct Node {
+    pub proof: BatchStarkProof<Outer>,
+    pub verifier: CircuitVerifier<Outer>,
+    pub statement: Vec<F>,
+}
+
+impl Node {
+    fn source(&self) -> TrustedPreparedSource<'static, '_, Outer, BatchOnly> {
+        TrustedPreparedSource::BatchStark { verifier: self.verifier.clone(), proof: &self.proof, statement: &self.statement }
+    }
+    fn input(&self) -> TrustedPreparedInput<'_, Outer> {
+        TrustedPreparedInput::BatchStark { proof: &self.proof, statement: &self.statement }
+    }
+}
+
+type E = String;
+fn err(e: impl std::fmt::Debug) -> E {
+    format!("{e:?}")
+}
+
+fn fold_leaves(a: &Leaf, b: &Leaf) -> Result<Node, E> {
+    let owner = TrustedPreparedAggregation::<_, _, TransferAir, TransferAir, _, 4>::new(
+        a.source(),
+        b.source(),
+        outer_config(FOLD.0, FOLD.1),
+        backend(),
+        ProveNextLayerParams::default(),
+    )
+    .map_err(err)?;
+    let out = owner.prove(a.input(), b.input()).map_err(err)?;
+    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: [&a.statement[..], &b.statement].concat() })
+}
+
+fn wrap_leaf(a: &Leaf) -> Result<Node, E> {
+    let owner = TrustedPreparedLayer::<_, _, TransferAir, _, 4>::new(
+        a.source(),
+        outer_config(FOLD.0, FOLD.1),
+        backend(),
+        ProveNextLayerParams::default(),
+    )
+    .map_err(err)?;
+    let out = owner.prove(a.input()).map_err(err)?;
+    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: a.statement.clone() })
+}
+
+fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
+    let owner = TrustedPreparedAggregation::<_, _, BatchOnly, BatchOnly, _, 4>::new(
+        a.source(),
+        b.source(),
+        outer_config(FOLD.0, FOLD.1),
+        backend(),
+        ProveNextLayerParams::default(),
+    )
+    .map_err(err)?;
+    let out = owner.prove(a.input(), b.input()).map_err(err)?;
+    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: [&a.statement[..], &b.statement].concat() })
+}
+
+fn shrink(a: &Node) -> Result<Node, E> {
+    let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, 4>::new(
+        a.source(),
+        {
+            let env = |k: &str, v: u32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
+            outer_config(env("ROOT_LB", ROOT.0), env("ROOT_Q", ROOT.1))
+        },
+        backend(),
+        ProveNextLayerParams::default(),
+    )
+    .map_err(err)?;
+    let out = owner.prove(a.input()).map_err(err)?;
+    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: a.statement.clone() })
+}
+
+/// One proof for all the leaves, in order. `log` gets a line per layer.
+pub fn prove_block(leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node, E> {
+    if leaves.is_empty() {
+        return Err("no transfers".into());
+    }
+    let t = std::time::Instant::now();
+    let mut level: Vec<Node> = leaves
+        .chunks(2)
+        .map(|c| if c.len() == 2 { fold_leaves(&c[0], &c[1]) } else { wrap_leaf(&c[0]) })
+        .collect::<Result<_, _>>()?;
+    log(format!("{} transfer proofs checked in {} circuits: {:.1?}", leaves.len(), level.len(), t.elapsed()));
+    while level.len() > 1 {
+        let t = std::time::Instant::now();
+        let mut next = Vec::with_capacity(level.len().div_ceil(2));
+        let mut it = level.into_iter();
+        while let Some(a) = it.next() {
+            next.push(match it.next() {
+                Some(b) => fold_nodes(&a, &b)?,
+                None => a,
+            });
+        }
+        level = next;
+        log(format!("folded to {}: {:.1?}", level.len(), t.elapsed()));
+    }
+    let t = std::time::Instant::now();
+    let root = shrink(&level.pop().unwrap())?;
+    log(format!("root re-proved small: {:.1?}", t.elapsed()));
+    Ok(root)
+}
+
+pub fn proof_bytes(n: &Node) -> usize {
+    postcard::to_allocvec(&n.proof).map(|v| v.len()).unwrap_or(0)
+}
+
+pub fn verify(n: &Node, statement: &[F]) -> Result<(), E> {
+    n.verifier.verify(&n.proof, statement).map_err(err)
+}
+
+
+use p3_recursion::artifact::{ArtifactLimits, CanonicalStatement, ExpectedVerifierArtifact, PortableArtifactExport, PortableVerifier};
+
+fn limits() -> ArtifactLimits {
+    ArtifactLimits::default()
+}
+
+impl Node {
+    /// The root circuit's verifier, portable. It depends only on the transfers' shapes, in order.
+    pub fn verifier_bytes(&self) -> Result<Vec<u8>, E> {
+        self.verifier.encode_verifier_artifact(limits()).map_err(err)
+    }
+    pub fn proof_bytes(&self) -> Result<Vec<u8>, E> {
+        self.verifier.encode_proof_artifact(&self.proof, limits()).map_err(err)
+    }
+}
+
+/// Little-endian 4-byte words, as the portable verifier takes a statement.
+pub fn statement_bytes(s: &[F]) -> Vec<u8> {
+    use p3_field::PrimeField32;
+    s.iter().flat_map(|v| v.as_canonical_u32().to_le_bytes()).collect()
+}
+
+/// Check a block proof with nothing but the pinned verifier for its shapes and the expected statement.
+pub fn check(pinned_verifier: &[u8], proof: &[u8], statement: &[F]) -> Result<(), E> {
+    let v = PortableVerifier::decode(pinned_verifier, ExpectedVerifierArtifact::from_trusted_bytes(pinned_verifier), limits())
+        .map_err(err)?;
+    v.verify_encoded(proof, CanonicalStatement::new(&statement_bytes(statement), statement.len())).map_err(err)
+}
