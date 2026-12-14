@@ -25,5 +25,8 @@ bincode = { version = "2", features = ["serde"] }
 zstd = "0.13"
 serde = "1"
 
+[dev-dependencies]
+pq-relation = { path = "../relation" }
+
 [profile.release]
 debug = false

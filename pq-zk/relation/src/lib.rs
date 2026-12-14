@@ -14,6 +14,8 @@ pub mod kdf;
 pub mod address;
 pub mod transfer;
 pub mod selfnote;
+pub mod poseidon2;
+mod poseidon2_constants;
 pub use hash_to_point::hash_to_ec;
 
 #[cfg(feature = "json")]
