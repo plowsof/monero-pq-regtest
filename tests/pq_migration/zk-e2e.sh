@@ -169,6 +169,8 @@ d pq_time_update "{\"time\":$(( $(date +%s) + 7200 ))}" >/dev/null
 ok "paths 2 and 1: waiting, then migrated after the delay"
 
 # the legacy outputs are frozen: H cannot spend them on the legacy chain any more
+# (10 blocks first, so the wallet sees them unlocked and the daemon is what refuses)
+d generateblocks "{\"amount_of_blocks\":10,\"wallet_address\":\"$(g address "$X")\"}" >/dev/null
 w restore_deterministic_wallet "{\"filename\":\"h2\",\"password\":\"\",\"seed\":\"$H_SEED\",\"restore_height\":0}" >/dev/null
 w refresh '{}' >/dev/null
 R=$(w transfer "{\"destinations\":[{\"amount\":1000000000000,\"address\":\"$(g address "$X")\"}],\"priority\":0}")
