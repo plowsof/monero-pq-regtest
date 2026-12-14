@@ -538,8 +538,8 @@ pub fn relation(input: &Input) -> Result<PublicValues, &'static str> {
         }
     }
 
-    // 11. new output: pq_amount_commitment = Keccak256("pq_amount_commitment" || a || r)
-    if keccak(&[b"pq_amount_commitment", &w.amount.to_le_bytes(), &w.pq_amount_randomness]) != st.pq_amount_commitment {
+    // 11. new output: pq_amount_commitment = H(AMOUNT; r, a), the transfer side's Poseidon2 commitment
+    if transfer::amount_commitment(w.amount, &w.pq_amount_randomness) != st.pq_amount_commitment {
         return Err("equation 11");
     }
 

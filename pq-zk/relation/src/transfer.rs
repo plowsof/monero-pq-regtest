@@ -1,43 +1,73 @@
 //! The post-quantum payment: spending PQ outputs (from migrations or earlier transfers) into new PQ outputs.
 //!
-//! Only hashes (Keccak256), so a quantum computer gains nothing over a classical one but Grover's square root.
+//! Only hashes, so a quantum computer gains nothing over a classical one but Grover's square root. The hash is
+//! Poseidon2 over KoalaBear ([crate::poseidon2]), the one a dedicated STARK proves cheaply. Every 32-byte value is
+//! 8 little-endian u32, each taken mod p (the hash's outputs are already below p).
 //!
-//! - spend key `k` (32 random bytes, private); address key `apk = H("pq_apk" || k)`
-//! - owner commitment of an output: `H("pq_owner" || apk || rho)`, `rho` random per output, so outputs to the same
-//!   address do not look alike
-//! - amount commitment: `H("pq_amount_commitment" || a LE8 || r)`, equation 11 of the migration
-//! - output tree leaf: `H("pq_out" || owner commitment || amount commitment)`, Keccak Merkle tree of depth 32
-//! - PQ key image: `H("pq_key_image" || k || leaf index LE8)`: one per output (the index is fixed by the Merkle path,
-//!   `k` by `apk`), and without `k` it cannot be linked to its output
+//! - spend key `k` (32 random bytes, private); address key `apk = H(APK; k)`
+//! - owner commitment of an output: `H(OWNER; apk, rho)`, `rho` random per output, so outputs to the same address do
+//!   not look alike
+//! - amount commitment: `H(AMOUNT; r, amount as 4 x 16 bits)`, equation 11 of the migration
+//! - output tree leaf: `H(LEAF; owner commitment, amount commitment)`, Merkle tree of depth 32 with nodes
+//!   `H(NODE; left, right)` and empty leaves of zero
+//! - PQ key image: `H(KEY_IMAGE; k, leaf index)`: one per output (the index is fixed by the Merkle path, `k` by
+//!   `apk`), and without `k` it cannot be linked to its output
 //!
 //! The proof shows, for public (root, key images, new outputs, fee, notes hash): every input is a leaf of the tree
 //! with that root, owned by its `k`, with that key image; and the amounts in equal the amounts out plus the fee.
 
 use serde::{Deserialize, Serialize};
 
-use crate::{keccak, merkle_root_from_path, MERKLE_DEPTH};
+use crate::poseidon2 as p2;
+use crate::{keccak, MERKLE_DEPTH};
 
 pub const MAX_INPUTS: usize = 16;
 pub const MAX_OUTPUTS: usize = 16;
 
+fn d(b: &[u8; 32]) -> p2::Digest {
+    p2::from_random(b)
+}
+
 pub fn apk(k: &[u8; 32]) -> [u8; 32] {
-    keccak(&[b"pq_apk", k])
+    p2::to_bytes(&p2::apk(&d(k)))
 }
 
 pub fn owner_commitment(apk: &[u8; 32], rho: &[u8; 32]) -> [u8; 32] {
-    keccak(&[b"pq_owner", apk, rho])
+    p2::to_bytes(&p2::owner_commitment(&d(apk), &d(rho)))
 }
 
 pub fn amount_commitment(a: u64, r: &[u8; 32]) -> [u8; 32] {
-    keccak(&[b"pq_amount_commitment", &a.to_le_bytes(), r])
+    p2::to_bytes(&p2::amount_commitment(a, &d(r)))
 }
 
 pub fn pq_leaf(owner_commitment: &[u8; 32], amount_commitment: &[u8; 32]) -> [u8; 32] {
-    keccak(&[b"pq_out", owner_commitment, amount_commitment])
+    p2::to_bytes(&p2::leaf(&d(owner_commitment), &d(amount_commitment)))
 }
 
+/// The leaf index is below 2^32 (the tree's depth).
 pub fn key_image(k: &[u8; 32], leaf_index: u64) -> [u8; 32] {
-    keccak(&[b"pq_key_image", k, &leaf_index.to_le_bytes()])
+    p2::to_bytes(&p2::key_image(&d(k), leaf_index as u32))
+}
+
+fn node(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+    p2::to_bytes(&p2::node(&d(a), &d(b)))
+}
+
+/// The empty subtree of each height of the PQ output tree.
+pub fn zero_hashes() -> Vec<[u8; 32]> {
+    p2::zero_hashes(MERKLE_DEPTH).iter().map(p2::to_bytes).collect()
+}
+
+/// The root of the PQ output tree from a leaf and its path (None if the index or the path does not fit the depth).
+pub fn merkle_root_from_path(leaf: [u8; 32], index: u64, path: &[[u8; 32]]) -> Option<[u8; 32]> {
+    if path.len() != MERKLE_DEPTH || index >= (1u64 << MERKLE_DEPTH) {
+        return None;
+    }
+    let mut cur = leaf;
+    for (level, sibling) in path.iter().enumerate() {
+        cur = if (index >> level) & 1 == 0 { node(&cur, sibling) } else { node(sibling, &cur) };
+    }
+    Some(cur)
 }
 
 /// What the proof commits to for the encrypted notes: H("pq_notes" || for each output: len LE8 || note).
@@ -178,7 +208,7 @@ pub fn transfer_relation(t: &Transfer) -> Result<TransferPublic, &'static str> {
 
 /// The Merkle path of leaf `index` among `leaves` (zero leaves after the last), as the daemon builds its tree.
 pub fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
-    let zeros = crate::zero_hashes();
+    let zeros = zero_hashes();
     let mut path = Vec::with_capacity(MERKLE_DEPTH);
     let mut level: Vec<[u8; 32]> = leaves.to_vec();
     for h in 0..MERKLE_DEPTH {
@@ -187,7 +217,7 @@ pub fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
         let mut up = Vec::with_capacity(level.len().div_ceil(2));
         for i in 0..level.len().div_ceil(2) {
             let right = if 2 * i + 1 < level.len() { level[2 * i + 1] } else { zeros[h] };
-            up.push(keccak(&[&level[2 * i], &right]));
+            up.push(node(&level[2 * i], &right));
         }
         level = up;
         index >>= 1;
@@ -197,7 +227,7 @@ pub fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
 
 pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
     if leaves.is_empty() {
-        return crate::zero_hashes()[MERKLE_DEPTH];
+        return zero_hashes()[MERKLE_DEPTH];
     }
     merkle_root_from_path(leaves[0], 0, &merkle_path(leaves, 0)).unwrap()
 }
@@ -275,13 +305,13 @@ mod tests {
     #[test]
     fn root_matches_frontier_of_daemon() {
         // the empty tree and a one-leaf tree, as the daemon's frontier computes them
-        let z = crate::zero_hashes();
+        let z = zero_hashes();
         assert_eq!(merkle_root(&[]), z[MERKLE_DEPTH]);
         let leaf = [5u8; 32];
-        let mut node = leaf;
+        let mut cur = leaf;
         for h in 0..MERKLE_DEPTH {
-            node = keccak(&[&node, &z[h]]);
+            cur = node(&cur, &z[h]);
         }
-        assert_eq!(merkle_root(&[leaf]), node);
+        assert_eq!(merkle_root(&[leaf]), cur);
     }
 }

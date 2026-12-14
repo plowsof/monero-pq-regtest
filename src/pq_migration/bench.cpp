@@ -25,6 +25,7 @@ extern "C"
 #include "ringct/rctOps.h"
 #include "ringct/rctSigs.h"
 #include "pq_hf16.hpp"
+#include "poseidon2.h"
 
 using namespace PQHF16;
 using clock_type = std::chrono::steady_clock;
@@ -187,15 +188,8 @@ namespace
     m.statement.path = path;
     m.statement.pq_output.owner_commitment.bytes.resize(32);
     crypto::generate_random_bytes_thread_safe(32, m.statement.pq_output.owner_commitment.bytes.data());
-    unsigned char input[20 + 8 + 32] = {};
-    std::memcpy(input, "pq_amount_commitment", 20);
-    for (int i = 0; i < 8; ++i)
-      input[20 + i] = static_cast<unsigned char>(a >> (8 * i));
-    std::memcpy(input + 28, w.pq_amount_randomness.bytes.data(), 32);
-    crypto::hash h;
-    crypto::cn_fast_hash(input, sizeof(input), h);
-    m.statement.pq_output.amount_commitment.bytes.assign(reinterpret_cast<const std::uint8_t*>(&h),
-                                                         reinterpret_cast<const std::uint8_t*>(&h) + 32);
+    const auto c = pq_poseidon2::amount_commitment_bytes(a, w.pq_amount_randomness.bytes.data());
+    m.statement.pq_output.amount_commitment.bytes.assign(c.begin(), c.end());
     return MigrationProof::prove(f.state, m.statement, w, m.proof);
   }
 

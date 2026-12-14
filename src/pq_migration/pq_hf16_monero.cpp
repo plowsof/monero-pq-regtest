@@ -13,6 +13,7 @@ extern "C"
 }
 
 #include "pq_hf16.hpp"
+#include "poseidon2.h"
 
 namespace PQHF16
 {
@@ -652,16 +653,9 @@ bool equation_11_new_output(
   {
     return false;
   }
-  unsigned char input[20 + 8 + 32] = {};
-  std::memcpy(input, "pq_amount_commitment", 20);
-  for (int i = 0; i < 8; ++i)
-  {
-    input[20 + i] = static_cast<unsigned char>(a >> (8 * i));
-  }
-  std::memcpy(input + 28, pq_amount_randomness.bytes.data(), 32);
-  unsigned char hash[32] = {};
-  keccak(input, sizeof(input), hash, 32);
-  return std::memcmp(hash, pq_amount_commitment.bytes.data(), 32) == 0;
+  // H(AMOUNT; r, a): Poseidon2, the commitment the PQ transfer proofs open (pq-zk/relation/src/transfer.rs)
+  const auto hash = pq_poseidon2::amount_commitment_bytes(a, pq_amount_randomness.bytes.data());
+  return std::memcmp(hash.data(), pq_amount_commitment.bytes.data(), 32) == 0;
 }
 
 }

@@ -26,29 +26,6 @@ fn same_permutation_as_plonky3() {
     }
 }
 
-#[test]
-fn same_hashes_as_the_air() {
-    // pq-p3-transfer's hashes (what the proof computes) against pq-relation's (what the wallet and guest compute)
-    use pq_p3_transfer as air;
-    let mut rng = StdRng::seed_from_u64(2);
-    for _ in 0..20 {
-        let a: [u32; 8] = core::array::from_fn(|_| rng.random_range(0..0x7f00_0001));
-        let b: [u32; 8] = core::array::from_fn(|_| rng.random_range(0..0x7f00_0001));
-        let fa = a.map(KoalaBear::from_u32);
-        let fb = b.map(KoalaBear::from_u32);
-        let amount: u64 = rng.random();
-        let index: u32 = rng.random();
-        let canon = |d: [KoalaBear; 8]| d.map(|x| x.as_canonical_u32());
-        assert_eq!(plain::node(&a, &b), canon(air::node(&fa, &fb)));
-        assert_eq!(plain::leaf(&a, &b), canon(air::leaf(&fa, &fb)));
-        assert_eq!(plain::owner_commitment(&a, &b), canon(air::owner_commitment(&fa, &fb)));
-        assert_eq!(plain::apk(&a), canon(air::apk(&fa)));
-        assert_eq!(plain::amount_commitment(amount, &a), canon(air::amount_commitment(amount, &fa)));
-        assert_eq!(plain::key_image(&a, index), canon(air::key_image(&fa, index)));
-    }
-    let _ = KoalaBear::ZERO;
-}
-
 /// Test vectors for the daemon's C++ copy (src/pq_migration/poseidon2.h): printed with --nocapture.
 #[test]
 fn print_vectors_for_cpp() {

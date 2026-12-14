@@ -1,83 +1,74 @@
-use p3_field::PrimeCharacteristicRing;
-use pq_p3_transfer::*;
+use pq_p3_transfer::{prover, public_values, sample, Shape, TransferAir};
 
-fn d(x: u32) -> Digest {
-    core::array::from_fn(|i| F::from_u32(x * 100 + i as u32))
+fn constraints_hold(t: &pq_p3_transfer::Transfer) {
+    let air = TransferAir::new(t.shape().unwrap(), None);
+    p3_air::check_constraints(&air, &t.trace(air.rows()), &public_values(&t.public()).unwrap());
 }
 
-fn sample() -> Transfer {
-    Transfer {
-        spend_key: d(1),
-        rho: d(2),
-        amount: 5_000_000_000_000,
-        randomness: d(3),
-        leaf_index: 2_345_678,
-        path: core::array::from_fn(|i| d(10 + i as u32)),
-        outputs: [
-            Output { owner_commitment: d(4), amount: 3_990_000_000_000, randomness: d(5) },
-            Output { owner_commitment: d(6), amount: 1_000_000_000_000, randomness: d(7) },
-        ],
-        fee: 10_000_000_000,
-        notes_hash: d(8),
+#[test]
+fn honest_transfers_of_every_kind_of_shape() {
+    for (i, o) in [(1, 1), (1, 2), (2, 2), (3, 5), (16, 16)] {
+        constraints_hold(&sample::transfer(i, o, i as u64));
     }
 }
 
 #[test]
-fn honest_trace_satisfies_the_constraints() {
-    let t = sample();
-    let air = TransferAir::new(6);
-    p3_air::check_constraints(&air, &t.trace(air.rows()), &t.public_values());
-}
-
-fn check(t: &Transfer) {
-    let air = TransferAir::new(6);
-    p3_air::check_constraints(&air, &t.trace(air.rows()), &t.public_values());
+fn proof_round_trip_and_tampering() {
+    let t = sample::transfer(2, 2, 3);
+    let proof = prover::prove(&t).unwrap();
+    assert_eq!(prover::verify(&proof).unwrap(), t.public());
+    // a changed byte anywhere in the statement or the STARK: refused
+    for at in [9, 9 + 40, 9 + 100, proof.len() / 2, proof.len() - 1] {
+        let mut bad = proof.clone();
+        bad[at] ^= 1;
+        assert!(prover::verify(&bad).is_err(), "byte {at} changed: accepted");
+    }
 }
 
 #[test]
 #[should_panic]
 fn more_out_than_in_refused() {
-    let mut t = sample();
+    let mut t = sample::transfer(1, 2, 1);
     t.outputs[0].amount += 1;
-    check(&t);
+    constraints_hold(&t);
 }
 
 #[test]
 #[should_panic]
 fn less_out_than_in_refused() {
-    let mut t = sample();
+    let mut t = sample::transfer(1, 2, 1);
     t.fee -= 1;
-    check(&t);
+    constraints_hold(&t);
 }
 
 #[test]
 #[should_panic]
 fn amounts_that_wrap_around_2_64_refused() {
-    // 5 XMR = (2^64 - 1) + (5 XMR - fee + 1) - 2^64 + fee: equal modulo 2^64, not as integers
-    let mut t = sample();
+    let mut t = sample::transfer(1, 2, 1);
     t.outputs[0].amount = u64::MAX;
-    t.outputs[1].amount = t.amount - t.fee + 1;
-    check(&t);
+    t.outputs[1].amount = t.inputs[0].amount - t.fee + 1;
+    constraints_hold(&t);
 }
 
 #[test]
 #[should_panic]
-fn public_values_of_another_transfer_refused() {
-    let t = sample();
-    let mut other = sample();
-    other.spend_key[0] += F::ONE;
-    let air = TransferAir::new(6);
-    p3_air::check_constraints(&air, &t.trace(air.rows()), &other.public_values());
+fn someone_elses_output_refused() {
+    let mut t = sample::transfer(2, 1, 1);
+    t.inputs[1].spend_key[0] ^= 1;
+    constraints_hold(&t);
 }
 
 #[test]
-fn hash_matches_the_air() {
-    // the trace's Poseidon2 rows give the same root and key image as the native hash
-    let t = sample();
-    let pv = t.public_values();
-    let owner = owner_commitment(&apk(&t.spend_key), &t.rho);
-    let l = leaf(&owner, &amount_commitment(t.amount, &t.randomness));
-    assert_eq!(&pv[PV_ROOT..PV_ROOT + 8], &root_from_path(l, t.leaf_index, &t.path));
-    assert_eq!(&pv[PV_KEY_IMAGE..PV_KEY_IMAGE + 8], &key_image(&t.spend_key, t.leaf_index));
-    check(&t);
+#[should_panic]
+fn same_output_twice_needs_the_same_key_image() {
+    // spending one output twice in a transfer gives two equal key images: the node refuses those (not the proof)
+    let mut t = sample::transfer(2, 1, 1);
+    t.inputs[1] = t.inputs[0].clone();
+    let p = t.public();
+    assert_ne!(p.key_images[0], p.key_images[1]);
+}
+
+#[test]
+fn shapes_out_of_range_refused() {
+    assert!(Shape::new(0, 1).is_none() && Shape::new(17, 1).is_none() && Shape::new(1, 17).is_none());
 }

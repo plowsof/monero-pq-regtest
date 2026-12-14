@@ -7,6 +7,7 @@ description = "PQ transfer relation as a dedicated Plonky3 STARK (Poseidon2 over
 [workspace]
 
 [dependencies]
+pq-relation = { path = "../relation" }
 p3-air = "0.8.0"
 p3-challenger = "0.8.0"
 p3-commit = "0.8.0"
@@ -25,8 +26,6 @@ bincode = { version = "2", features = ["serde"] }
 zstd = "0.13"
 serde = "1"
 
-[dev-dependencies]
-pq-relation = { path = "../relation" }
 
 [profile.release]
 debug = false

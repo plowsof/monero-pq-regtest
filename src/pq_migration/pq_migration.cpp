@@ -1,4 +1,5 @@
 #include "pq_migration.h"
+#include "poseidon2.h"
 
 #include <chrono>
 #include <cstdio>
@@ -521,11 +522,42 @@ namespace
     return keccak_of(b);
   }
 
-  // an append-only tree: the left siblings on the way up, and the number of leaves
+  // the PQ output tree hashes with Poseidon2 (pq-zk/relation/src/transfer.rs): empty leaves of zero, nodes H(NODE; l, r)
+  node32 pq_node(const node32& a, const node32& b)
+  {
+    return pq_poseidon2::node_bytes(a, b);
+  }
+
+  const std::vector<node32>& pq_zero_hashes()
+  {
+    static const std::vector<node32> zeros = [] {
+      std::vector<node32> z(merkle_depth + 1);
+      z[0].fill(0);
+      for (std::size_t i = 0; i < merkle_depth; ++i)
+        z[i + 1] = pq_node(z[i], z[i]);
+      return z;
+    }();
+    return zeros;
+  }
+
+  // an append-only tree: the left siblings on the way up, and the number of leaves. The legacy tree hashes with
+  // Keccak (the migration proof checks it); the PQ output tree (pq = true) with Poseidon2.
   struct frontier
   {
+    explicit frontier(bool pq_tree = false) : pq(pq_tree) {}
+    bool pq;
     std::vector<node32> branch = std::vector<node32>(merkle_depth);
     std::uint64_t size = 0;
+
+    node32 pair(const node32& a, const node32& b) const
+    {
+      return pq ? pq_node(a, b) : hash_pair(a, b);
+    }
+
+    const std::vector<node32>& zeros() const
+    {
+      return pq ? pq_zero_hashes() : zero_hashes();
+    }
 
     void append(node32 node)
     {
@@ -538,18 +570,18 @@ namespace
           branch[h] = node;
           return;
         }
-        node = hash_pair(branch[h], node);
+        node = pair(branch[h], node);
         s >>= 1;
       }
     }
 
     node32 root() const
     {
-      node32 node = zero_hashes()[0];
+      node32 node = zeros()[0];
       std::uint64_t s = size;
       for (std::size_t h = 0; h < merkle_depth; ++h)
       {
-        node = (s & 1) ? hash_pair(branch[h], node) : hash_pair(node, zero_hashes()[h]);
+        node = (s & 1) ? pair(branch[h], node) : pair(node, zeros()[h]);
         s >>= 1;
       }
       return node;
@@ -631,13 +663,12 @@ namespace
 
 namespace
 {
-  // a leaf of the PQ output tree: Keccak256("pq_out" || owner commitment || amount commitment)
+  // a leaf of the PQ output tree: H(LEAF; owner commitment, amount commitment), Poseidon2
   node32 pq_leaf(const PQOwnedOutput& o)
   {
-    std::string b = "pq_out";
-    b.append(o.owner_commitment.bytes.begin(), o.owner_commitment.bytes.end());
-    b.append(o.amount_commitment.bytes.begin(), o.amount_commitment.bytes.end());
-    return keccak_of(b);
+    if (o.owner_commitment.bytes.size() != 32 || o.amount_commitment.bytes.size() != 32)
+      return node32{};
+    return pq_poseidon2::leaf_bytes(o.owner_commitment.bytes.data(), o.amount_commitment.bytes.data());
   }
 
   // what a transfer proof commits to for its notes: Keccak256("pq_notes" || for each output: len LE8 || note)
@@ -1075,11 +1106,11 @@ void manager::refresh_pq_tree(const std::vector<PQOwnedOutput>& outputs)
   {
     m_pq_leaves.clear();
     m_pq_roots.clear();
-    m_pq_roots.emplace(frontier().root(), 0);
+    m_pq_roots.emplace(frontier(true).root(), 0);
   }
   if (m_pq_leaves.size() == outputs.size())
     return;
-  frontier tree;
+  frontier tree(true);
   for (const node32& leaf : m_pq_leaves)
     tree.append(leaf);
   while (m_pq_leaves.size() < outputs.size())
@@ -1607,6 +1638,12 @@ void manager::chain_time_update()
 
 bool manager::prepare(std::string& error)
 {
+  static const bool poseidon2_ok = pq_poseidon2::self_test();
+  if (!poseidon2_ok)
+  {
+    error = "Poseidon2 self-test failed: this build cannot hash the PQ output tree";
+    return false;
+  }
   if (!refresh_legacy_state(error))
     return false;
   if (!m_loaded)
@@ -1772,17 +1809,10 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
     w.amount_mask.bytes = pod32(o.mask);
     w.amount_mask_valid = o.mask_valid;
 
-    // equation 11: the hash commitment of pq_hf16_monero.cpp
+    // equation 11: the Poseidon2 amount commitment of pq_hf16_monero.cpp
     {
-      unsigned char input[20 + 8 + 32] = {};
-      std::memcpy(input, "pq_amount_commitment", 20);
-      for (int i = 0; i < 8; ++i)
-        input[20 + i] = static_cast<unsigned char>(o.amount >> (8 * i));
-      std::memcpy(input + 28, w.pq_amount_randomness.bytes.data(), 32);
-      crypto::hash h;
-      crypto::cn_fast_hash(input, sizeof(input), h);
-      m.pq_output.amount_commitment.bytes.assign(reinterpret_cast<const std::uint8_t*>(&h),
-                                                 reinterpret_cast<const std::uint8_t*>(&h) + 32);
+      const auto c = pq_poseidon2::amount_commitment_bytes(o.amount, w.pq_amount_randomness.bytes.data());
+      m.pq_output.amount_commitment.bytes.assign(c.begin(), c.end());
     }
 
     if (request.path != MigrationPath::spend_key)
@@ -1896,7 +1926,7 @@ bool manager::get_info(info& result, std::string& error)
   result.pq_used_key_images = m_pq_state.used_key_images.size();
   result.pq_transfers = m_pq_transfers;
   refresh_pq_tree(m_pq_state.outputs);
-  frontier tree;
+  frontier tree(true);
   for (const node32& leaf : m_pq_leaves)
     tree.append(leaf);
   result.pq_root = to_hex(tree.root());
