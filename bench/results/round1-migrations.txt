@@ -1,0 +1,20 @@
+Round 1: PQ proof of concept, SP1 6.10.0 compressed STARK proofs, code at 4e48b75
+Machine: vast.ai offer 53942701, 36 vCPU (Xeon E5-2697 v4), 126 GB RAM shown (host 72 CPU / 251 GB), Ubuntu 22.04
+SP1 workers: defaults. Run 2026-12-13 23:55-00:24 UTC. Stopped after the migrations at a test bug (legacy outputs still locked);
+the transfers are in round1-full.txt.
+
+proof                                            cycles   exec ms   prove s  peak GB  proof bytes
+path 3 seed, polyseed, coinbase (execute only)   17270325     28000         -        -            -
+path 3 seed, cake, coinbase (execute only)       657707     25622         -        -            -
+path 3 seed, trezor, coinbase (execute only)     631511     25508         -        -            -
+path 3 seed, mymonero, coinbase (execute only)     618746     24801         -        -            -
+path 3 seed, ledger, coinbase (execute only)     618911     25726         -        -            -
+path 3 seed (default wallet), RingCT             686366         -     138.6     27.7      1272699
+path 3 seed (default wallet), RingCT             684519         -     139.7     27.7      1272699
+path 3 seed, polyseed, coinbase                17270325         -     337.7     70.8      1272699
+path 3 seed, cake, coinbase                      657707         -     179.1     26.9      1272699
+path 2 spend + view key                          611230         -     138.8     25.6      1272699
+path 1 spend key                                 614943         -     137.9     27.0      1272699
+
+daemon verify (pq-verify, new process per proof, includes SP1 setup): 29.6-31.2 s per proof
+note per migration: 1176 bytes (ML-KEM-768)
