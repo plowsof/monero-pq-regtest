@@ -68,7 +68,7 @@ post-quantum.
   balance. Each new output carries a 1176-byte ML-KEM-768 note so its owner finds it. A change output gets the same
   note size as a payment, so the note size does not show which output is the change.
 - `pq-zk/program`: the SP1 guest, one program for migrations, batches and transfers.
-- Tools: `pq-wallet` (keys, scan, migrate, transfer), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
+- Tools: `pq-wallet` (keys, scan, migrate, transfer), `pq-kem-bench` (the ML-KEM sizes compared), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
   `pq-exec witness.json` (cycles only), `pq-check witness.json` (native check, no SP1), `pq-keygen <scheme>`.
 - `pq-verify` checks a compressed proof with the light `sp1-verifier` crate. The verifying key's hash is computed
   once and cached next to the program (`pq-verify.vkey`). `--sdk` uses the full SP1 SDK instead.
@@ -100,6 +100,37 @@ passed. The whole output is in `bench/results/round2-full.txt`; the run before t
 Proving needs 20-70 GB of RAM. GitHub's free runner cannot finish it, so CI runs the quick part on every build
 (`PQ_ZK_QUICK=1`: relation tests, the regtest chain, every seed scheme executed in the guest). The full run is a
 manual workflow run with the `prove` input, for a runner that is big enough.
+
+### Which ML-KEM for the notes
+
+Each PQ transfer output carries a note, so its owner can find it and learn the amount. The note is an ML-KEM
+ciphertext, the 72-byte body and a 16-byte MAC. The PoC uses ML-KEM-768. `pq-kem-bench` compares the three sizes
+(laptop, Intel i5-10210U, one thread, medians of 3000 runs, 2026-12-14):
+
+| | ML-KEM-512 | **ML-KEM-768 (used)** | ML-KEM-1024 |
+|---|---|---|---|
+| NIST level (about as hard as breaking) | 1 (AES-128) | 3 (AES-192) | 5 (AES-256) |
+| note per output | 856 B | 1176 B | 1656 B |
+| notes of a 1 in -> 2 out transfer | 1.7 KB | 2.4 KB | 3.3 KB |
+| share of that transfer (proof ~790 KB with zstd) | 0.2% | 0.3% | 0.4% |
+| PQ address (address key + ML-KEM key + checksum) | 836 B | 1220 B | 1604 B |
+| make a note (sender) | 15 us | 24 us | 33 us |
+| read a note (every wallet, for every PQ output it scans) | 13 us | 16 us | 19.5 us |
+| scan 1 million PQ outputs | 13 s | 16 s | 19.5 s |
+
+What to weigh:
+- **Size hardly depends on it.** The STARK proof is more than 99% of a transfer. Going down to ML-KEM-512 saves 640
+  bytes on a 790 KB transfer.
+- **Speed hardly depends on it.** All three read a note in under 20 us, so scanning is not the bottleneck.
+- **What a break would expose.** The notes protect privacy, not funds. Spending needs the PQ spend key `k`, which
+  the notes never hold. Whoever breaks the KEM learns amounts and which outputs a wallet received.
+- **The notes stay on the chain forever.** An attacker can store them now and decrypt them years later. A level
+  that is fine for a short-lived session key is less fine for a permanent public record. ML-KEM-512 also has the
+  thinnest margin of the three: some cryptographers argue it falls short of level 1.
+- **Address length is the main cost of a higher level.** Even ML-KEM-512 makes the address about 9 times longer
+  than a Monero address (95 characters, 69 bytes).
+
+So ML-KEM-768 stays: the bigger choices change less than 0.5% of a transfer, while the chain keeps the notes for good.
 
 ## RPC (JSON-RPC on the unrestricted port, regtest only)
 

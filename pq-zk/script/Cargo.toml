@@ -9,6 +9,10 @@ name = "pq-prove"
 path = "src/bin/prove.rs"
 
 [[bin]]
+name = "pq-kem-bench"
+path = "src/bin/kem_bench.rs"
+
+[[bin]]
 name = "pq-verify"
 path = "src/bin/verify.rs"
 
