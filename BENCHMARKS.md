@@ -180,9 +180,9 @@ The wallet's side is the same in every PQ design.
 | make a transaction | **0.06 s** | 0.9 s on a laptop, one thread |
 | peak RAM | **12 MB** | 21 MB |
 | transaction sent | **1.5 KB** | 186 KB (185 KB proof + 1.2 KB notes) |
-| scan a 2-output transaction that is not yours | 135 us | **92 us** (one X25519 for the view tags; a match then costs one ML-KEM-768 decapsulation) |
-| data to scan per output | **9 bytes**, plus 32 per transaction | 11 bytes, plus 1,155 per transaction (one X-Wing ciphertext and a header) |
-| address | **95 characters** | 1,772 characters (`xmrq...`, laid out as in Jamtis; the ML-KEM-768 key is most of it) |
+| scan a 2-output transaction that is not yours | 135 us | **64 us** (one X25519 for the view tags; a match then costs one ML-KEM-768 decapsulation) |
+| data to scan per output | **9 bytes**, plus 32 per transaction | 11 bytes, plus 1,136 per transaction (one X-Wing ciphertext and the address tag) |
+| address | **95 characters** | 1,765 characters (`xmrq...`, laid out as in Jamtis; the ML-KEM-768 key is most of it) |
 | move an old output to PQ, once per output | - | 139 s and 25 GB on a 36-core server (SP1 proof, not zero-knowledge; needs a dedicated proof, not built yet) |
 | what a future quantum computer reveals | amounts, senders and receivers of every transaction on the chain | nothing from PQ transactions; history before the move is as exposed as today |
 
@@ -320,41 +320,50 @@ Measured with the canonical shape ([round8-full.txt](bench/results/round8-full.t
 checked in 33 ms. In the full regtest test, monerod checked a block proof of 2 transactions in **38 ms**, against
 11.5 s before, when it had to make the verifier first; the verifier for 2 transactions was made ahead of time.
 
-## Wallet protocol: Jamtis-PQ, like for like where a KEM allows
+## Wallet protocol: Jamtis, like for like where a KEM allows
 
-MRL's direction for addressing is tevador's Jamtis-PQ ([draft](https://gist.github.com/tevador/639d083c994c1ef9401832c08e2b7832),
-[research-lab #151](https://github.com/monero-project/research-lab/issues/151)). The PoC's wallet copies it
-([jamtis.rs](pq-zk/script/src/jamtis.rs)) except where Jamtis needs a non-interactive key exchange:
+MRL chose Jamtis over Carrot for addressing. The newest draft is tevador's Jamtis-383
+([draft](https://gist.github.com/tevador/8fc1e47ef9bce264a614fad71e335801), December 2026): Jamtis for FCMP++ on the
+383-bit curves M-383 and Helios-383. Those curves are not post-quantum, so the PoC's wallet
+([jamtis.rs](pq-zk/script/src/jamtis.rs)) copies Jamtis-383 everywhere except the key exchange, and what follows
+from it. It also takes the post-quantum ideas of the older Jamtis-PQ draft
+([gist](https://gist.github.com/tevador/639d083c994c1ef9401832c08e2b7832),
+[research-lab #151](https://github.com/monero-project/research-lab/issues/151)).
 
-| Jamtis-PQ | this PoC | |
+| Jamtis-383 | this PoC | |
 |---|---|---|
-| key tiers: Master, ViewAll, ViewReceived, FilterAssist, AddrGen | the same tiers, the same tree (kps, svb, kgi, svr, dfa, sga, sct, self key) | like for like: the circuit proves the address key `H(kps, kgi)` and key images `H(kgi, leaf index)`, so ViewAll (svb, hence kgi) sees spends and only kps spends |
-| hybrid key exchange: Curve25519 + CSIDH-1024 | X-Wing: X25519 + ML-KEM-768 | **differs**: ML-KEM is a NIST standard and fast; CSIDH costs about 250 ms per matching output (tevador's figure) and has no Rust implementation. If MRL keeps CSIDH or MIKE, only this module changes |
-| one key exchange per transaction, self-send change | the same | like for like |
-| view tags for a filter-assist server (classical) | 3-byte view tags from the X25519 secret; FilterAssist holds only dfa | like for like |
-| encrypted amount, encrypted payment ID | 8-byte amount an output; 16-byte payment ID | like for like |
-| address: header, 120-bit checksum, address tag first (visual prefix), base62 | `xmrq` + network, 120-bit checksum, tag first, base62; 1,772 characters | like for like, but `q` instead of Jamtis's version `1` so a Jamtis wallet refuses it; the ML-KEM key makes it long |
-| address index encrypted in the address tag (block cipher under sct, 24-bit address view tag) | the same (a 4-round Keccak Feistel on 16 bytes) | like for like |
+| key tiers: Master, ViewAll, ViewReceived, FindReceived, AddrGen | the same tiers, the same tree (kps, Kps, svb, sgp, kgi from sgp and Kps, svr, sfr, dfr, sga, sct, self key) | like for like. The circuit proves the address key `H(kps, kgi)` and key images `H(kgi, leaf index)`, so ViewAll (svb) sees spends and only kps spends |
+| hash: Blake2b, personalization "Monero", output length per use (H3 to H64) | the same | like for like (Poseidon2 inside the proofs) |
+| key exchange: M-383 Diffie-Hellman | X-Wing: X25519 + ML-KEM-768 | **differs**: a post-quantum design needs a post-quantum key exchange. ML-KEM is a NIST standard and fast; X25519 has the view-tag role M-383 has. If MRL picks another KEM, only this module changes |
+| one ephemeral key for a 2-output transaction, change found with an internal key | one ciphertext per recipient, change found with the self key | like for like |
+| mandatory change: every transaction has a change output, of zero if needed | the same | like for like: no transaction shows it has no change |
+| 3-byte view tags; FindReceived holds only dfr | the same, from the X25519 secret | like for like |
+| view tag bound to an input context (the first key image) | bound to the transaction's ciphertext | **differs**: the output list wallets read has no key images, and a copied note gains nothing: the copy needs its own funded, balancing transaction, and two equal outputs are both spendable because a key image is `H(kgi, leaf index)` |
+| encrypted address tag in every enote, 16 bytes | once per transaction, 16 bytes | **differs**: one KEM ciphertext has one recipient, so once is enough |
+| encrypted amount, 8 bytes | the same | like for like |
+| no payment ID | none | like for like |
+| 16-byte address index, encrypted with AES-128 under sct | the same | like for like |
+| address: `xmr1` + network, 128-bit checksum (22 characters), payload in Monero base58 (8 bytes to 11 characters); 247 characters | `xmrq` + network, the same checksum and base58; **1,765 characters** | like for like, but `q` instead of version `1` so a Jamtis wallet refuses it; the 1,184-byte ML-KEM key makes it long |
 | unlinkable addresses (rerandomized keys), Janus protection | no: a KEM key cannot be rerandomized, so a wallet's addresses share keys and can be linked; Janus protection then has nothing to keep apart | **cannot with a KEM**. tevador's stage-3 sketch ([#167](https://github.com/monero-project/research-lab/issues/167)) has the same limit |
-| an address generator that cannot decrypt | yes: AddrGen holds sga and the public keys only | like for like, possible here because the keys are shared |
-| burning-bug protection (input context) | not needed: a key image is `H(kgi, leaf index)`, so two equal outputs are both spendable | different mechanism, same property |
+| an address generator that cannot decrypt | yes: AddrGen holds sga and the public keys only | like for like |
 
 Sizes and times ([notes.txt](bench/results/notes.txt), laptop, one thread):
 
-| 2-output transfer (payment + change) | one ML-KEM note per output (first layout) | Jamtis-style (now) |
+| 2-output transaction (payment + change) | one ML-KEM note per output (first layout) | Jamtis-style (now) |
 |---|---|---|
-| notes | 2 x 1,176 = 2,352 B | 1,166 + 11 = **1,177 B** |
+| notes | 2 x 1,176 = 2,352 B | 1,147 + 11 = **1,158 B** |
 | on chain per transaction, one proof per day | 2.6 KB | **1.4 KB** (today: 1.5 KB) |
-| make the notes | 2 x 30 us | 169 us |
-| filter-assist check (view tags only) | - | 80 us |
-| scan a transaction that is not yours | 34 us | 92 us (today: 135 us) |
-| scan a transaction that pays you | 34 us | 131 us |
+| make the notes | 2 x 30 us | 114 us |
+| find-received check (view tags only) | - | 62 us |
+| scan a transaction that is not yours | 34 us | 64 us (today: 135 us) |
+| scan a transaction that pays you | 34 us | 91 us |
 | shows which output is the change | no | no |
-| each further output / recipient | +1,176 B | +11 B / +1,155 B |
+| each further output / recipient | +1,176 B | +11 B / +1,147 B |
 
-The X25519 work (a Montgomery ladder) is most of the time; it buys the filter-assist tier and a classical half
-in the shared secret, as in Jamtis. Not checked: the X-Wing combiner against its test vectors, and the end-to-end
-regtest test with the new wallet (it needs SP1 migrations); the module and the wallet have unit tests.
+The X25519 work (a Montgomery ladder) is most of the time; it buys the find-received tier and a classical half
+in the shared secret. Checked: Monero's base58 test vector, and unit tests for the tiers, addresses, mandatory
+change and altered notes. Not checked: the X-Wing combiner against its test vectors, and the end-to-end regtest
+test with the new wallet (it needs SP1 migrations).
 
 ## How it was measured
 

@@ -29,17 +29,17 @@ BLOCKS_DAY = 720
 # A 1 in -> 2 out transaction. Today: 1,507 bytes (regtest), check 13 ms, make 60 ms, 12 MB (pq-bench, laptop).
 TODAY_TX, TODAY_CHECK, TODAY_MAKE, TODAY_RAM = 1507, 0.013, 0.060, 12e6
 # Dedicated STARK in the canonical shape (p3-transfer-canonical.txt, laptop, 1 thread, 1 in -> 2 out): 185,246 B proof,
-# 0.958 s, 11.2 ms, 21 MB; plus the notes (notes.txt: one X-Wing ciphertext, a header, 11 bytes an output: 1,177 B for
+# 0.958 s, 11.2 ms, 21 MB; plus the notes (notes.txt: one X-Wing ciphertext, an address tag, 11 bytes an output: 1,158 B for
 # 2 outputs) and the statement kept with the outputs (232 B).
 PQ_PROOF, PQ_MAKE, PQ_CHECK, PQ_RAM = 185246, 0.958, 0.0112, 21e6
-NOTES, STATEMENT = 1177, 232
+NOTES, STATEMENT = 1158, 232
 EVERY_TX = PQ_PROOF + NOTES
 # Block proof at 128 bits (p3-block-128.txt): 347,186 bytes for 42 transfers; checked in 24.7 ms.
 BLOCK_PROOF, BLOCK_CHECK = 347186, 0.0247
 BLOCK_TX = BLOCK_PROOF / (TX_DAY / BLOCKS_DAY) + NOTES + STATEMENT
-# Scanning (laptop, 1 thread): today 135 us for a 2-output transaction that is not ours (scan.txt); PQ 92 us
+# Scanning (laptop, 1 thread): today 135 us for a 2-output transaction that is not ours (scan.txt); PQ 64 us
 # (notes.txt: one X25519 for the view tags, and the self view tags).
-TODAY_SCAN, PQ_SCAN = 135.3e-6, 91.7e-6
+TODAY_SCAN, PQ_SCAN = 135.3e-6, 64.5e-6
 # Block producer, 42 transfers (p3-block-128.txt, 36-core Xeon E5-2697 v4): 106 s with pairs in parallel; folding as
 # they arrive: 199.6 s spread before the last transfer, 19.9 s after it.
 FOLD_PARALLEL, FOLD_TAIL, FOLD_BEFORE = 106.2, 19.9, 199.6
@@ -156,7 +156,7 @@ def chain_growth():
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year). One proof per day: blocks still proven and\nchecked as they arrive, one proof a day kept. A proof in every tx folded daily gives the same line.", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB.\n"
-             "PQ: 1 in -> 2 out, notes 1,177 B (notes.txt); p3-transfer-canonical.txt, p3-block-128.txt, p3-range-720.txt.", fontsize=8.5, color=TEXT2)
+             "PQ: 1 in -> 2 out, notes 1,158 B (notes.txt); p3-transfer-canonical.txt, p3-block-128.txt, p3-range-720.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)
@@ -174,8 +174,8 @@ def wallet():
              human_seconds),
             ("Size of the transaction sent", [(N_TODAY, TODAY_TX, TODAY), (N_PQ, EVERY_TX, EVERY)], human_bytes),
         ],
-        "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-canonical.txt (dedicated "
-        "STARK, canonical shape), notes.txt (ML-KEM-768, one ciphertext a transaction).",
+        "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-canonical.txt\n"
+        "(dedicated STARK, canonical shape), notes.txt (X-Wing, one ciphertext a transaction).",
     )
 
 

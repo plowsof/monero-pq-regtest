@@ -73,11 +73,11 @@ post-quantum.
   keys from the wallet's self key), with no ML-KEM ciphertext.
 - **PQ transfers**: Merkle paths over all PQ outputs, ownership (address key `H(kps, kgi)`), key images `H(kgi || leaf index)` and the amount
   balance.
-- **Wallet protocol laid out as in Jamtis-PQ** (`pq-zk/script/src/jamtis.rs`): the Jamtis key tiers (Master,
-  ViewAll, ViewReceived, FilterAssist, AddrGen), `xmrq` addresses with an encrypted index and a 120-bit checksum,
-  one X-Wing (ML-KEM-768 + X25519) ciphertext per transfer, view tags for a filter-assist server, an encrypted
-  payment ID, and change found with the self key (no second ciphertext, and it looks like any other output). A
-  2-output transfer carries 1,177 bytes of notes. Where it differs from Jamtis and why: BENCHMARKS.md.
+- **Wallet protocol laid out as in Jamtis (Jamtis-383 draft)** (`pq-zk/script/src/jamtis.rs`): the Jamtis key tiers (Master,
+  ViewAll, ViewReceived, FindReceived, AddrGen), Blake2b hashing, `xmrq` addresses with an AES-encrypted 16-byte
+  index and a 128-bit checksum in base58, one X-Wing (ML-KEM-768 + X25519) ciphertext per transfer, view tags for a
+  find-received server, and a change output in every transfer, found with the self key (it looks like any other
+  output). A 2-output transfer carries 1,158 bytes of notes. Where it differs from Jamtis and why: BENCHMARKS.md.
 - `pq-zk/program`: the SP1 guest, one program for migrations, batches and transfers.
 - Tools: `pq-wallet` (keys, scan, migrate, transfer), `pq-kem-bench` (the ML-KEM sizes compared), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
   `pq-exec witness.json` (cycles only), `pq-check witness.json` (native check, no SP1), `pq-keygen <scheme>`.
@@ -115,7 +115,7 @@ manual workflow run with the `prove` input, for a runner that is big enough.
 ### Which ML-KEM for the notes
 
 The table below measured the first layout, one ML-KEM note (ciphertext, 72-byte body, 16-byte MAC) per output. The
-wallet now writes one X-Wing ciphertext per transfer and 11 bytes per output: 1,177 bytes for a 2-output transfer
+wallet now writes one X-Wing ciphertext per transfer and 11 bytes per output: 1,158 bytes for a 2-output transfer
 instead of 2,352 ([notes.txt](bench/results/notes.txt)). The choice between the three ML-KEM sizes is unchanged. `pq-kem-bench`
 (laptop, Intel i5-10210U, one thread, medians of 3000 runs, 2026-12-14):
 

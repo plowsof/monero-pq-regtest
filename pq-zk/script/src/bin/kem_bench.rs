@@ -73,14 +73,14 @@ fn main() {
 
 fn transfer_notes(runs: usize) {
     use pq_relation::transfer as tr;
-    use pq_zk_tools::jamtis::{decode_address, filter, make, scan_change, scan_received, Keys, Network, To};
+    use pq_zk_tools::jamtis::{decode_address, find_received, make, scan_change, scan_received, Keys, Network, To};
     let (payer, recipient, other) = (Keys::from_master(&[1; 32]), Keys::from_master(&[2; 32]), Keys::from_master(&[3; 32]));
     let to = decode_address(&recipient.view.address_gen().address(0, Network::Main)).unwrap().0;
     let outs = [(To::Recipient, 40), (To::Payer, 7)];
     let made = time(runs, || {
-        std::hint::black_box(make(&to, &payer.self_key, &outs, [0; 16], [7; 64]).unwrap());
+        std::hint::black_box(make(&to, &payer.self_key, &outs, [7; 64]).unwrap());
     });
-    let (notes, opened) = make(&to, &payer.self_key, &outs, [0; 16], [7; 64]).unwrap();
+    let (notes, opened) = make(&to, &payer.self_key, &outs, [7; 64]).unwrap();
     let chain: Vec<(&[u8], [u8; 32], [u8; 32])> = notes
         .iter()
         .zip(&opened)
@@ -91,7 +91,7 @@ fn transfer_notes(runs: usize) {
     assert_eq!(scan_change(&payer.self_key, &payer.view.apk, &chain).len(), 1);
     let note_refs: Vec<&[u8]> = notes.iter().map(Vec::as_slice).collect();
     let filtered = time(runs, || {
-        std::hint::black_box(filter(&other.view.dfa, &note_refs));
+        std::hint::black_box(find_received(&other.view.dfr, &note_refs));
     });
     let not_ours = time(runs, || {
         std::hint::black_box(scan_received(&other.view, &chain));
@@ -104,11 +104,11 @@ fn transfer_notes(runs: usize) {
     let addr = recipient.view.address_gen().address(0, Network::Main);
     println!();
     println!("Notes as pq-wallet writes them (pq_zk_tools::jamtis): X-Wing (ML-KEM-768 + X25519) once per transfer,");
-    println!("a 35-byte encrypted header (address tag, payment ID), then a 3-byte view tag and 8-byte amount an output");
+    println!("a 16-byte encrypted address tag (AES-128 of the 16-byte index), then a 3-byte view tag and 8-byte amount an output");
     println!("2-output transfer (payment + change): notes {:?} = {} bytes (one ML-KEM note an output: 2 x 1176 = 2352)", sizes, sizes.iter().sum::<usize>());
     println!("address: {} characters", addr.len());
     println!("make the notes: {made:.1} us");
-    println!("filter-assist check of a transfer (view tags only): {filtered:.1} us");
+    println!("find-received check of a transfer (view tags only): {filtered:.1} us");
     println!("scan a transfer that is not ours (view tags + self view tags): {not_ours:.1} us");
-    println!("scan a transfer that pays us (decapsulate, open, read the header): {ours:.1} us");
+    println!("scan a transfer that pays us (decapsulate, open, decrypt the address tag): {ours:.1} us");
 }
