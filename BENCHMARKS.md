@@ -9,8 +9,8 @@ a miner, a cryptographer and a developer.
   node checks it and keeps it. Runs end to end in monerod on regtest.
 - **PQ, one proof per block**: wallets make the same proof and nodes check it when it is relayed. The block producer
   then folds all of a block's proofs into one block proof, and only that one is kept on the chain.
-- **PQ, one proof per block + one range proof a day**: as above, and each day's block proofs are folded into one
-  range proof; nodes then drop the day's block proofs. The best of the four on size: chain growth about today's.
+- **PQ, one proof per day**: as one proof per block, and each day's block proofs are then folded into one range
+  proof; nodes keep only that. Each block is still proven and checked as it arrives. The best of the four on size: chain growth about today's.
   Proposed as a later step in Ethereum's EIP-8288 ([see below](#from-lean-ethereum-one-proof-a-day-and-bundles-in-the-mempool)).
 
 All PQ designs are hash-based (Poseidon2 STARKs, no trusted setup), set for 128 bits by the usual count of FRI
@@ -22,7 +22,7 @@ charts: [bench/charts.py](bench/charts.py). Earlier stages (SP1, 100-bit setting
 
 ## The trade-off in one table
 
-| | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, + one range proof a day |
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
 | safe against a quantum computer | **no** | yes | yes | yes |
 | on chain per transaction | **1.5 KB** | 188 KB | 10.8 KB | **2.6 KB**, computed (notes and statement; the proofs are about 11 bytes) |
@@ -41,7 +41,7 @@ chain would grow about 70 times faster than today.
 proving on a server, adds a second, larger body of unaudited code, and means an old transaction's own proof can no
 longer be re-checked, only its block's proof (which proves the same thing).
 
-**One range proof a day** brings chain growth back to about today's (29 GB a year against 28 GB) for little extra
+**One proof per day** (each block still proven on arrival, one range proof a day kept) brings chain growth back to about today's (29 GB a year against 28 GB) for little extra
 work, and a new node checks 365 proofs for a year of history instead of 263,000. What is left on the chain is each
 transaction's public data, mostly its ML-KEM notes; the proofs are about 11 bytes a transaction. EIP-8288 keeps
 its block proofs out of the block body partly to leave room for exactly this ("proofs covering a range of blocks");

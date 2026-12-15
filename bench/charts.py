@@ -19,7 +19,7 @@ from matplotlib.ticker import FuncFormatter, NullLocator  # noqa: E402
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charts")
 TODAY, EVERY, BLOCK, RANGE = "#262626", "#1a9e77", "#2f6fd6", "#c2410c"
 N_TODAY, N_EVERY, N_BLOCK = "Monero today", "PQ, proof in every transaction", "PQ, one proof per block"
-N_RANGE = "PQ, + one range proof a day"
+N_RANGE = "PQ, one proof per day"
 N_PQ = "PQ (both designs)"
 INK, GRID, TEXT2 = "#262626", "#e6e6e6", "#666666"
 
@@ -152,7 +152,7 @@ def chain_growth():
         ax.spines[side].set_color(GRID)
     fig.text(0.012, 0.97, "Full node size, if today's transactions were post-quantum", fontsize=13.5,
              fontweight="bold", va="top")
-    fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year).", fontsize=10,
+    fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year). One proof per day: each block is still\nproven and checked as it arrives; only one proof a day is kept.", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB.\n"
              "PQ: 1 in -> 2 out, 128 bits by query count (67-83 proven); p3-transfer-canonical.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
@@ -199,6 +199,7 @@ def node():
               (N_RANGE, sync(YEAR_RANGE, 365 * RANGE_CHECK), RANGE)], human_seconds),
         ],
         "Sizes and growth computed from measured sizes; check times measured (block proof: server).\n"
+        "One proof per day: each block is still proven and checked as it arrives; only one proof a day is kept.\n"
         "A real sync today is faster: monerod uses all cores and skips checks below checkpoints.",
     )
 
