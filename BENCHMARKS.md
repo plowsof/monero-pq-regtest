@@ -163,7 +163,7 @@ checkpoints, so a real sync today is much faster than 40 h.
 | | Monero today | PQ (both designs) |
 |---|---|---|
 | hardness assumption | discrete log on Ed25519: broken by Shor's algorithm | collision resistance of Poseidon2 (proofs); Module-LWE (ML-KEM-768, notes) |
-| soundness | about 128 bits classical, none against a quantum computer | 128 bits by the usual count (FRI queries at the Johnson bound: blowup 16, 56 queries, 16 bits of grinding). **Strictly proven (BCIKS20, which adds a term for the field size): 83 bits for a transaction proof, 74 for a folding layer, 67 for the root layer.** The field (KoalaBear^4, about 2^124) is too small: a degree-5 field (about 2^155) gives 103 to 113; 128 needs a larger field still, or newer proximity-gap bounds. Against Grover, about half of each |
+| soundness | about 128 bits classical, none against a quantum computer | 128 bits by the usual count (FRI queries at the Johnson bound: blowup 16, 56 queries, 16 bits of grinding). **Strictly proven (BCIKS20, which adds a term for the field size): 83 bits for a transaction proof, 74 for a folding layer, 67 for the root layer.** The field (KoalaBear^4, about 2^124) is too small. **Fix under way: a degree-8 field (about 2^248) gives 131 bits on every layer; the transaction proof already runs with it (see "Getting to 128 bits proven" below)** |
 | bound used | - | the Johnson regime; not the conjectured "up to capacity" bound, refuted in ePrint 2025/2046 and 2026/782. The proven figures above are computed in [bench/results/soundness.txt](bench/results/soundness.txt) |
 | hash output | - | 8 KoalaBear elements (about 248 bits): about 124 bits of classical collision resistance, 83 quantum (BHT). Below 128: a wider digest is the next change |
 | zero-knowledge | ring signature (16 members) + RingCT | full: hiding FRI (salted Merkle commitments, random trace padding) on each transaction proof |
@@ -171,10 +171,37 @@ checkpoints, so a real sync today is much faster than 40 h.
 | double spends | key image `x * Hp(P)` | PQ key image `H(KEY_IMAGE; k, leaf index)`, proven inside the STARK |
 | notes (amounts, receiver) | ECDH, readable by a future quantum computer | ML-KEM-768 (FIPS 203, NIST level 3) |
 | trusted setup | none | none |
-| one proof per block | - | the block proof folds the transaction proofs with recursive STARKs, the same settings at every layer (proven bits above); bound to the block's transactions by a Poseidon2 hash chain, so it cannot be reused for another set, order or a changed one (tested). The folding layers are not zero-knowledge, but they only take in proofs that were public in the mempool |
+| one proof per block | - | the block proof folds the transaction proofs with recursive STARKs, the same settings at every layer (proven bits above); bound to the block's transactions by a Poseidon2 hash chain, so it cannot be reused for another set, order or a changed one (tested). Whether the folding layers are zero-knowledge has not been checked; they only take in proofs that were public in the mempool, so they should have nothing secret to leak |
 
-Higher levels cost size. A rough estimate: about 270 KB a proof at 192 bits and 360 KB at 256 bits, against 185 KB
-at 128.
+## Getting to 128 bits proven
+
+A post-quantum design should not be weaker than what it replaces, so 128 bits proven on every layer is a requirement.
+The weak term is the commit phase of FRI, whose proven bound depends on the size of the field the random challenges
+come from. Lean Ethereum avoids it with a field of 2^128 or more; the same works here with KoalaBear's degree-8
+extension (about 2^248), already in Plonky3. Proven bits ([bench/soundness.py](bench/soundness.py)):
+
+| field | transaction proof | folding layer | root layer |
+|---|---|---|---|
+| KoalaBear^4, today | 83 | 74 | 67 |
+| KoalaBear^5 | 113 | 103 | 98 |
+| KoalaBear^5 + 16 bits of commit-phase grinding | 121 | 114 | 113 |
+| **KoalaBear^8, 2 more queries** | **131** | **131** | **131** |
+
+The transaction proof at degree 8, measured ([p3-transfer-d8.txt](bench/results/p3-transfer-d8.txt), laptop, one
+thread, 1 in -> 2 out):
+
+| | degree 4 (today) | degree 8 |
+|---|---|---|
+| proven soundness | 83 bits | **131 bits** |
+| proof | 183 KB | 228 KB (+25%) |
+| make | 0.88 s | 1.15 s (+30%) |
+| check | 11 ms | 14 ms |
+| peak RAM | 21 MB | 24 MB |
+
+Still to do: the folding layers. The recursion library does its arithmetic at degree 8 but has no degree-8
+configurations, and its Poseidon2 table accepts only degrees 2, 4 and 5; both need adding. The Poseidon2 digest (8
+elements, about 124 bits of collision resistance) also needs widening to reach 128. Until then, every figure on this
+page is at degree 4.
 
 ## Developer
 

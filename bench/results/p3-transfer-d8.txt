@@ -1,0 +1,14 @@
+Dedicated transfer STARK, canonical shape, degree-8 extension field (KoalaBear^8, about 2^248), feature d8:
+blowup 16, 58 queries, 16 bits of grinding, 8 random codewords. Proven (bench/soundness.py): 131 bits.
+Laptop Intel i5-10210U, RAYON_NUM_THREADS=1, 15 Dec 2026: cargo run --release --example bits128 --features d8
+
+58 queries: 228599 bytes, prove 1619 ms, check 16.26 ms
+58 queries: 228151 bytes, prove 1150 ms, check 14.21 ms
+58 queries: 229143 bytes, prove 1298 ms, check 16.41 ms
+Maximum resident set size: 23,608 KB
+
+Same machine, default (degree 4, 56 queries, 83 bits proven):
+56 queries: 183403 bytes, prove 1127 ms, check 11.13 ms
+56 queries: 182347 bytes, prove 890 ms, check 11.35 ms
+56 queries: 184619 bytes, prove 878 ms, check 13.80 ms
+Maximum resident set size: 20,612 KB
