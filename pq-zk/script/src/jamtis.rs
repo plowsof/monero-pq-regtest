@@ -18,10 +18,11 @@
 //!   not see key images in the output list, and a copied note gains nothing, since the copy needs its own funded,
 //!   balancing transaction and both outputs stay spendable (key images differ by leaf index).
 //! - The header is "xmrq" (q: this post-quantum version, so a Jamtis wallet refuses it) and the network character.
-//!   The payload holds a 1,184-byte ML-KEM key, so an address is 1,765 characters, not 247.
+//!   The payload holds a 1,184-byte ML-KEM key, so an address is 1,787 characters, not 247.
 //!
 //! Keys, from the master secret sm. H_n is Blake2b with an n-byte output and personalization "Monero", over
-//! "JamtisPQ " || label || parts.
+//! "JamtisPQ " || label || parts. The keys and values the transfer proof hashes (kps, kgi, rho, the amount blinding,
+//! the address key) are 48 bytes, the size of a PQ digest; the others 32.
 //!
 //! | key | from | tier, what it can do |
 //! |---|---|---|
@@ -41,7 +42,7 @@
 //! A transfer's notes: the first output's note is `ct_M (1,088) || ct_X (32) || encrypted address tag (16) ||
 //! view tag (3) || amount (8)`, every other output's `view tag (3) || amount (8)`. For output i with secret s (the
 //! X-Wing shared secret for the recipient, the self key for change): base = H32("output secret" || s || ct || i),
-//! rho = H32("rho" || base), r = H32("amount blinding" || base), amount pad = H8("amount" || base). View tag of a
+//! rho = H48("rho" || base), r = H48("amount blinding" || base), amount pad = H8("amount" || base). View tag of a
 //! recipient output: H3("view tag" || X25519 secret || ct_X || i); of change: H3("self view tag" || self key || ct ||
 //! i). The commitment check stands in for a MAC; the proof binds the notes' hash, so a relay cannot change them.
 
@@ -50,7 +51,7 @@ use aes::Aes128;
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use ml_kem::ml_kem_768::{Ciphertext, DecapsulationKey, EncapsulationKey};
 use ml_kem::{Decapsulate, KeyExport, Seed, B32};
-use pq_relation::transfer as tr;
+use pq_relation::transfer::{self as tr, Pq};
 use sha3::{Digest, Sha3_256};
 
 pub const CT_M: usize = 1088;
@@ -86,14 +87,14 @@ pub struct ViewReceived {
     pub dfr: [u8; 32],
     pub dfr_pub: [u8; 32],
     pub sga: [u8; 32],
-    pub apk: [u8; 32],
+    pub apk: Pq,
 }
 
 /// The ViewAll tier: everything the wallet receives, change included, and which outputs are spent; it cannot spend.
 #[derive(Clone)]
 pub struct ViewAll {
     pub svb: [u8; 32],
-    pub kgi: [u8; 32],
+    pub kgi: Pq,
     pub self_key: [u8; 32],
     pub view: ViewReceived,
 }
@@ -101,31 +102,31 @@ pub struct ViewAll {
 /// Every key of a wallet.
 #[derive(Clone)]
 pub struct Keys {
-    pub kps: [u8; 32],
+    pub kps: Pq,
     pub svb: [u8; 32],
-    pub kgi: [u8; 32],
+    pub kgi: Pq,
     pub self_key: [u8; 32],
     pub view: ViewReceived,
 }
 
 /// The address key in the owner commitment: H(kps, kgi), proven in the transfer STARK.
-pub fn owner_key(kps: &[u8; 32], kgi: &[u8; 32]) -> [u8; 32] {
+pub fn owner_key(kps: &Pq, kgi: &Pq) -> Pq {
     tr::apk(kps, kgi)
 }
 
 /// Kps, the public prove-spend key.
-pub fn public_spend_key(kps: &[u8; 32]) -> [u8; 32] {
+pub fn public_spend_key(kps: &Pq) -> [u8; 32] {
     h32("prove-spend public key", &[kps])
 }
 
-fn generate_image_key(svb: &[u8; 32], kps_pub: &[u8; 32]) -> [u8; 32] {
+fn generate_image_key(svb: &[u8; 32], kps_pub: &[u8; 32]) -> Pq {
     let sgp = h32("generate-image secret", &[svb]);
-    h32("generate-image key", &[&sgp, kps_pub])
+    hn::<48>("generate-image key", &[&sgp, kps_pub])
 }
 
 impl ViewAll {
     /// From the view-balance secret, Kps and the address key (Kps and the address key are public parts of a wallet).
-    pub fn from_secret(svb: &[u8; 32], kps_pub: &[u8; 32], apk: [u8; 32]) -> Self {
+    pub fn from_secret(svb: &[u8; 32], kps_pub: &[u8; 32], apk: Pq) -> Self {
         let svr = h32("view-received secret", &[svb]);
         ViewAll {
             svb: *svb,
@@ -134,14 +135,14 @@ impl ViewAll {
             view: ViewReceived::from_secret(&svr, apk),
         }
     }
-    pub fn key_image(&self, leaf_index: u64) -> [u8; 32] {
+    pub fn key_image(&self, leaf_index: u64) -> Pq {
         tr::key_image(&self.kgi, leaf_index)
     }
 }
 
 impl Keys {
     pub fn from_master(sm: &[u8; 32]) -> Self {
-        let kps = h32("prove-spend key", &[sm]);
+        let kps = hn::<48>("prove-spend key", &[sm]);
         let svb = h32("view-balance secret", &[sm]);
         let kps_pub = public_spend_key(&kps);
         let apk = owner_key(&kps, &generate_image_key(&svb, &kps_pub));
@@ -152,13 +153,13 @@ impl Keys {
         ViewAll { svb: self.svb, kgi: self.kgi, self_key: self.self_key, view: self.view.clone() }
     }
     /// A key image of the wallet: what the ViewAll tier compares with the chain's to see spends.
-    pub fn key_image(&self, leaf_index: u64) -> [u8; 32] {
+    pub fn key_image(&self, leaf_index: u64) -> Pq {
         tr::key_image(&self.kgi, leaf_index)
     }
 }
 
 impl ViewReceived {
-    pub fn from_secret(svr: &[u8; 32], apk: [u8; 32]) -> Self {
+    pub fn from_secret(svr: &[u8; 32], apk: Pq) -> Self {
         let mut seed = [0u8; 64];
         seed[..32].copy_from_slice(&h32("unlock-received d", &[svr]));
         seed[32..].copy_from_slice(&h32("unlock-received z", &[svr]));
@@ -184,7 +185,7 @@ impl ViewReceived {
 /// The keys every address of the wallet carries.
 #[derive(Clone, PartialEq, Debug)]
 pub struct PublicKeys {
-    pub apk: [u8; 32],
+    pub apk: Pq,
     pub dfr_pub: [u8; 32],
     pub ek: Vec<u8>,
 }
@@ -248,7 +249,8 @@ pub struct Address {
 
 const B58: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const B58_SIZES: [usize; 9] = [0, 2, 3, 5, 6, 7, 9, 10, 11];
-const PAYLOAD_LEN: usize = TAG_LEN + 32 + 32 + EK_M;
+const APK_LEN: usize = 48;
+const PAYLOAD_LEN: usize = TAG_LEN + APK_LEN + 32 + EK_M;
 const HEADER: usize = 5;
 const CHECKSUM_CHARS: usize = 22;
 
@@ -323,9 +325,9 @@ pub fn decode_address(s: &str) -> Result<(Address, Network), String> {
         return Err("wrong address checksum (a typo?)".into());
     }
     let keys = PublicKeys {
-        apk: payload[TAG_LEN..TAG_LEN + 32].try_into().unwrap(),
-        dfr_pub: payload[TAG_LEN + 32..TAG_LEN + 64].try_into().unwrap(),
-        ek: payload[TAG_LEN + 64..].to_vec(),
+        apk: payload[TAG_LEN..TAG_LEN + APK_LEN].try_into().unwrap(),
+        dfr_pub: payload[TAG_LEN + APK_LEN..TAG_LEN + APK_LEN + 32].try_into().unwrap(),
+        ek: payload[TAG_LEN + APK_LEN + 32..].to_vec(),
     };
     Ok((Address { tag: payload[..TAG_LEN].try_into().unwrap(), keys }, network))
 }
@@ -342,14 +344,14 @@ pub enum To {
 /// An output's secrets, from which its owner and amount commitments are made.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Opened {
-    pub rho: [u8; 32],
+    pub rho: Pq,
     pub amount: u64,
-    pub randomness: [u8; 32],
+    pub randomness: Pq,
 }
 
-fn derive(s: &[u8; 32], ct: &[u8], i: usize) -> ([u8; 32], [u8; 32], [u8; 8]) {
+fn derive(s: &[u8; 32], ct: &[u8], i: usize) -> (Pq, Pq, [u8; 8]) {
     let b = h32("output secret", &[s, ct, &(i as u32).to_le_bytes()]);
-    (h32("rho", &[&b]), h32("amount blinding", &[&b]), hn::<8>("amount", &[&b]))
+    (hn::<48>("rho", &[&b]), hn::<48>("amount blinding", &[&b]), hn::<8>("amount", &[&b]))
 }
 
 fn view_tag(x: &[u8; 32], ct_x: &[u8], i: usize) -> [u8; 3] {
@@ -445,9 +447,9 @@ fn find_with_secret(dfr: &[u8; 32], notes: &[&[u8]]) -> ([u8; 32], Vec<usize>) {
 }
 
 /// One output of a transfer as the chain shows it: its note and its owner and amount commitments.
-pub type Seen<'a> = (&'a [u8], [u8; 32], [u8; 32]);
+pub type Seen<'a> = (&'a [u8], Pq, Pq);
 
-fn open_at(s: &[u8; 32], ct: &[u8], apk: &[u8; 32], i: usize, o: &Seen) -> Option<Opened> {
+fn open_at(s: &[u8; 32], ct: &[u8], apk: &Pq, i: usize, o: &Seen) -> Option<Opened> {
     let (rho, randomness, pad) = derive(s, ct, i);
     let mut a: [u8; 8] = o.0[o.0.len() - 8..].try_into().unwrap();
     xor_into(&mut a, &pad);
@@ -477,7 +479,7 @@ pub fn scan_received(v: &ViewReceived, outs: &[Seen]) -> (Vec<(usize, Opened)>, 
 }
 
 /// The ViewAll tier adds the change: the wallet's own outputs among one transfer's outputs.
-pub fn scan_change(self_key: &[u8; 32], apk: &[u8; 32], outs: &[Seen]) -> Vec<(usize, Opened)> {
+pub fn scan_change(self_key: &[u8; 32], apk: &Pq, outs: &[Seen]) -> Vec<(usize, Opened)> {
     let notes: Vec<&[u8]> = outs.iter().map(|o| o.0).collect();
     if !well_formed(&notes) {
         return Vec::new();
@@ -493,9 +495,9 @@ pub fn scan_change(self_key: &[u8; 32], apk: &[u8; 32], outs: &[Seen]) -> Vec<(u
 mod tests {
     use super::*;
 
-    type Out = (Vec<u8>, [u8; 32], [u8; 32]);
+    type Out = (Vec<u8>, Pq, Pq);
 
-    fn chain(notes: &[Vec<u8>], opened: &[Opened], apks: &[[u8; 32]]) -> Vec<Out> {
+    fn chain(notes: &[Vec<u8>], opened: &[Opened], apks: &[Pq]) -> Vec<Out> {
         notes
             .iter()
             .zip(opened)
@@ -539,7 +541,7 @@ mod tests {
         let j = (1u128 << 100) + 42;
         let s = k.view.address_gen().address(j, Network::Main);
         assert!(s.starts_with("xmrqm"));
-        assert_eq!(s.len(), 1765);
+        assert_eq!(s.len(), 1787);
         let (a, n) = decode_address(&s).unwrap();
         assert_eq!(n, Network::Main);
         assert_eq!(a.keys, k.view.public());

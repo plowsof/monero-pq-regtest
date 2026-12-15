@@ -20,7 +20,7 @@
 //! note is a 40-byte self-note (pq_relation::selfnote) under the self key.
 
 use pq_zk_tools::jamtis::{self as jt, Keys, Network, To};
-use pq_relation::transfer::{self as tr, NewOutput, SpentOutput, Transfer};
+use pq_relation::transfer::{self as tr, NewOutput, Pq, SpentOutput, Transfer};
 use pq_relation::{kdf, keccak, selfnote, GuestInput, GuestPublic, MigrationBatch, MAX_BATCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -65,6 +65,11 @@ fn h32(s: &str) -> [u8; 32] {
     hex::decode(s).ok().and_then(|v| v.try_into().ok()).unwrap_or_else(|| die(format!("not 32 bytes of hex: {s}")))
 }
 
+/// A PQ value (48 bytes) from hex.
+fn h48(s: &str) -> Pq {
+    hex::decode(s).ok().and_then(|v| v.try_into().ok()).unwrap_or_else(|| die(format!("not 48 bytes of hex: {s}")))
+}
+
 fn keys(master: &[u8; 32]) -> Keys {
     Keys::from_master(master)
 }
@@ -103,8 +108,8 @@ fn save(path: &str, w: &WalletFile) {
 
 struct Seen {
     index: u64,
-    owner: [u8; 32],
-    amount_c: [u8; 32],
+    owner: Pq,
+    amount_c: Pq,
     note: Vec<u8>,
     origin: String,
 }
@@ -149,7 +154,7 @@ fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
     let mut rescan = (total as usize) < w.leaves.len();
     if !rescan && !w.leaves.is_empty() {
         let o = &rpc(daemon, "pq_get_outputs", json!({"start": w.leaves.len() - 1, "count": 1})).unwrap_or_else(|e| die(e))["outputs"][0];
-        let leaf = tr::pq_leaf(&h32(o["owner_commitment"].as_str().unwrap_or("")), &h32(o["amount_commitment"].as_str().unwrap_or("")));
+        let leaf = tr::pq_leaf(&h48(o["owner_commitment"].as_str().unwrap_or("")), &h48(o["amount_commitment"].as_str().unwrap_or("")));
         rescan = hex::encode(leaf) != w.leaves[w.leaves.len() - 1];
     }
     if rescan {
@@ -165,8 +170,8 @@ fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
         }
         for o in outs {
             let index = o["index"].as_u64().unwrap();
-            let owner = h32(o["owner_commitment"].as_str().unwrap());
-            let amount_c = h32(o["amount_commitment"].as_str().unwrap());
+            let owner = h48(o["owner_commitment"].as_str().unwrap());
+            let amount_c = h48(o["amount_commitment"].as_str().unwrap());
             w.leaves.push(hex::encode(tr::pq_leaf(&owner, &amount_c)));
             let note = hex::decode(o["note"].as_str().unwrap_or("")).unwrap_or_default();
             let origin = o["origin"].as_str().unwrap_or("").to_string();
@@ -348,16 +353,16 @@ fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str,
     if sum < need {
         die(format!("not enough unspent PQ outputs: have {sum}, need {need}"));
     }
-    let leaves: Vec<[u8; 32]> = w.leaves.iter().map(|l| h32(l)).collect();
+    let leaves: Vec<Pq> = w.leaves.iter().map(|l| h48(l)).collect();
     let pq_root = tr::merkle_root(&leaves);
     let inputs: Vec<SpentOutput> = chosen
         .iter()
         .map(|o| SpentOutput {
             spend_key: keys.kps,
             image_key: keys.kgi,
-            rho: h32(&o.rho),
+            rho: h48(&o.rho),
             amount: o.amount,
-            randomness: h32(&o.randomness),
+            randomness: h48(&o.randomness),
             leaf_index: o.index,
             merkle_path: tr::merkle_path(&leaves, o.index),
         })

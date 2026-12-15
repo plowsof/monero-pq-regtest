@@ -649,13 +649,13 @@ bool equation_11_new_output(
   const PQAmountRandomness& pq_amount_randomness
 )
 {
-  if (pq_amount_randomness.bytes.size() != 32 || pq_amount_commitment.bytes.size() != 32)
+  if (pq_amount_randomness.bytes.size() != 48 || pq_amount_commitment.bytes.size() != 48)
   {
     return false;
   }
   // H(AMOUNT; r, a): Poseidon2, the commitment the PQ transfer proofs open (pq-zk/relation/src/transfer.rs)
   const auto hash = pq_poseidon2::amount_commitment_bytes(a, pq_amount_randomness.bytes.data());
-  return std::memcmp(hash.data(), pq_amount_commitment.bytes.data(), 32) == 0;
+  return std::memcmp(hash.data(), pq_amount_commitment.bytes.data(), 48) == 0;
 }
 
 }

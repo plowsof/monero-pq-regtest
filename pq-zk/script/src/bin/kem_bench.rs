@@ -81,7 +81,7 @@ fn transfer_notes(runs: usize) {
         std::hint::black_box(make(&to, &payer.self_key, &outs, [7; 64]).unwrap());
     });
     let (notes, opened) = make(&to, &payer.self_key, &outs, [7; 64]).unwrap();
-    let chain: Vec<(&[u8], [u8; 32], [u8; 32])> = notes
+    let chain: Vec<(&[u8], [u8; 48], [u8; 48])> = notes
         .iter()
         .zip(&opened)
         .zip([recipient.view.apk, payer.view.apk])

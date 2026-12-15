@@ -233,13 +233,19 @@ namespace
     return epee::string_tools::buff_to_hex_nodelimer(std::string(reinterpret_cast<const char*>(v.data()), v.size()));
   }
 
-  bool parse_key32(const std::string& hex, std::array<std::uint8_t, 32>& out)
+  template <std::size_t N>
+  bool parse_key(const std::string& hex, std::array<std::uint8_t, N>& out)
   {
     std::string bin;
-    if (hex.size() != 64 || !epee::string_tools::parse_hexstr_to_binbuff(hex, bin) || bin.size() != 32)
+    if (hex.size() != 2 * N || !epee::string_tools::parse_hexstr_to_binbuff(hex, bin) || bin.size() != N)
       return false;
-    std::memcpy(out.data(), bin.data(), 32);
+    std::memcpy(out.data(), bin.data(), N);
     return true;
+  }
+
+  bool parse_key32(const std::string& hex, std::array<std::uint8_t, 32>& out)
+  {
+    return parse_key(hex, out);
   }
 
   template <class T>
@@ -523,15 +529,15 @@ namespace
   }
 
   // the PQ output tree hashes with Poseidon2 (pq-zk/relation/src/transfer.rs): empty leaves of zero, nodes H(NODE; l, r)
-  node32 pq_node(const node32& a, const node32& b)
+  pq48 pq_node(const pq48& a, const pq48& b)
   {
     return pq_poseidon2::node_bytes(a, b);
   }
 
-  const std::vector<node32>& pq_zero_hashes()
+  const std::vector<pq48>& pq_zero_hashes()
   {
-    static const std::vector<node32> zeros = [] {
-      std::vector<node32> z(merkle_depth + 1);
+    static const std::vector<pq48> zeros = [] {
+      std::vector<pq48> z(merkle_depth + 1);
       z[0].fill(0);
       for (std::size_t i = 0; i < merkle_depth; ++i)
         z[i + 1] = pq_node(z[i], z[i]);
@@ -540,26 +546,31 @@ namespace
     return zeros;
   }
 
-  // an append-only tree: the left siblings on the way up, and the number of leaves. The legacy tree hashes with
-  // Keccak (the migration proof checks it); the PQ output tree (pq = true) with Poseidon2.
+  // the two trees' hashes: the legacy tree's 32-byte Keccak nodes (the migration proof checks them), the PQ output
+  // tree's 48-byte Poseidon2 nodes
+  node32 tree_pair(const node32& a, const node32& b) { return hash_pair(a, b); }
+  pq48 tree_pair(const pq48& a, const pq48& b) { return pq_node(a, b); }
+  const std::vector<node32>& tree_zeros(const node32*) { return zero_hashes(); }
+  const std::vector<pq48>& tree_zeros(const pq48*) { return pq_zero_hashes(); }
+
+  // an append-only tree: the left siblings on the way up, and the number of leaves
+  template <class Node>
   struct frontier
   {
-    explicit frontier(bool pq_tree = false) : pq(pq_tree) {}
-    bool pq;
-    std::vector<node32> branch = std::vector<node32>(merkle_depth);
+    std::vector<Node> branch = std::vector<Node>(merkle_depth);
     std::uint64_t size = 0;
 
-    node32 pair(const node32& a, const node32& b) const
+    Node pair(const Node& a, const Node& b) const
     {
-      return pq ? pq_node(a, b) : hash_pair(a, b);
+      return tree_pair(a, b);
     }
 
-    const std::vector<node32>& zeros() const
+    const std::vector<Node>& zeros() const
     {
-      return pq ? pq_zero_hashes() : zero_hashes();
+      return tree_zeros(static_cast<const Node*>(nullptr));
     }
 
-    void append(node32 node)
+    void append(Node node)
     {
       ++size;
       std::uint64_t s = size;
@@ -575,9 +586,9 @@ namespace
       }
     }
 
-    node32 root() const
+    Node root() const
     {
-      node32 node = zeros()[0];
+      Node node = zeros()[0];
       std::uint64_t s = size;
       for (std::size_t h = 0; h < merkle_depth; ++h)
       {
@@ -664,15 +675,16 @@ namespace
 namespace
 {
   // a leaf of the PQ output tree: H(LEAF; owner commitment, amount commitment), Poseidon2
-  node32 pq_leaf(const PQOwnedOutput& o)
+  pq48 pq_leaf(const PQOwnedOutput& o)
   {
-    if (o.owner_commitment.bytes.size() != 32 || o.amount_commitment.bytes.size() != 32)
-      return node32{};
+    if (o.owner_commitment.bytes.size() != 48 || o.amount_commitment.bytes.size() != 48)
+      return pq48{};
     return pq_poseidon2::leaf_bytes(o.owner_commitment.bytes.data(), o.amount_commitment.bytes.data());
   }
 
-  // what a transfer proof commits to for its notes: Keccak256("pq_notes" || for each output: len LE8 || note)
-  node32 notes_hash(const std::vector<PQOwnedOutput>& outputs)
+  // what a transfer proof commits to for its notes: Keccak256("pq_notes" || for each output: len LE8 || note), then
+  // 16 bytes of Keccak256("second" || the same), 48 bytes like every PQ value (keccak48 in pq-zk/relation)
+  pq48 notes_hash(const std::vector<PQOwnedOutput>& outputs)
   {
     std::string b = "pq_notes";
     for (const PQOwnedOutput& o : outputs)
@@ -680,7 +692,11 @@ namespace
       put_u64(b, o.note.bytes.size());
       b.append(o.note.bytes.begin(), o.note.bytes.end());
     }
-    return keccak_of(b);
+    const node32 first = keccak_of(b), second = keccak_of("second" + b);
+    pq48 out;
+    std::memcpy(out.data(), first.data(), 32);
+    std::memcpy(out.data() + 32, second.data(), 16);
+    return out;
   }
 
   bool scheme_from_name(const std::string& name, KeyDerivationScheme& scheme)
@@ -773,7 +789,7 @@ bool manager::refresh_legacy_state(std::string& error)
     // the outputs in chain order: each block's miner tx, then its txs; the Merkle root after every block
     LegacyState state;
     std::uint64_t timestamp = 0;
-    frontier tree;
+    frontier<node32> tree;
     std::vector<node32> leaves;
     std::set<node32> roots;
     for (std::uint64_t h = 0; h < height; ++h)
@@ -915,17 +931,17 @@ bool manager::parse_migration_line(const std::string& line, proved_migration& pr
   if (ok && proved.batch)
   {
     std::string notes_hex;
-    ok = static_cast<bool>(fields >> notes_hex >> n) && parse_key32(notes_hex, proved.notes_hash) && n >= 1 && n <= 64;
+    ok = static_cast<bool>(fields >> notes_hex >> n) && parse_key(notes_hex, proved.notes_hash) && n >= 1 && n <= 64;
   }
   for (std::size_t i = 0; ok && i < n; ++i)
   {
     std::string ki_hex, owner_hex, amount_hex;
     unsigned path = 0;
-    std::array<std::uint8_t, 32> owner, amount;
+    pq48 owner, amount;
     MigrationProof::Statement st = {};
     ok = static_cast<bool>(fields >> ki_hex >> owner_hex >> amount_hex >> path) && path <= 2
-         && parse_key32(ki_hex, st.legacy_key_image.bytes) && parse_key32(owner_hex, owner)
-         && parse_key32(amount_hex, amount);
+         && parse_key32(ki_hex, st.legacy_key_image.bytes) && parse_key(owner_hex, owner)
+         && parse_key(amount_hex, amount);
     if (!ok)
       break;
     st.pq_output.owner_commitment.bytes.assign(owner.begin(), owner.end());
@@ -946,26 +962,26 @@ bool manager::parse_transfer_line(const std::string& line, proved_transfer& prov
   std::string root_hex, notes_hex, hex;
   std::uint64_t n_in = 0, n_out = 0;
   bool ok = static_cast<bool>(fields >> root_hex >> proved.fee >> notes_hex >> n_in) && n_in <= 1024
-         && parse_key32(root_hex, proved.pq_root) && parse_key32(notes_hex, proved.notes_hash);
+         && parse_key(root_hex, proved.pq_root) && parse_key(notes_hex, proved.notes_hash);
   for (std::uint64_t i = 0; ok && i < n_in; ++i)
   {
-    node32 k;
-    ok = static_cast<bool>(fields >> hex) && parse_key32(hex, k);
+    pq48 k;
+    ok = static_cast<bool>(fields >> hex) && parse_key(hex, k);
     proved.key_images.push_back(k);
   }
   ok = ok && static_cast<bool>(fields >> n_out) && n_out <= 1024;
   for (std::uint64_t i = 0; ok && i < n_out; ++i)
   {
-    node32 owner, amount;
+    pq48 owner, amount;
     std::string owner_hex;
-    ok = static_cast<bool>(fields >> owner_hex >> hex) && parse_key32(owner_hex, owner) && parse_key32(hex, amount);
+    ok = static_cast<bool>(fields >> owner_hex >> hex) && parse_key(owner_hex, owner) && parse_key(hex, amount);
     proved.outputs.emplace_back(owner, amount);
   }
   return ok;
 }
 
 bool manager::run_verifier(const std::vector<std::uint8_t>& proof, node32& root,
-                           std::vector<MigrationProof::Statement>& statements, bool& batch, node32& notes,
+                           std::vector<MigrationProof::Statement>& statements, bool& batch, pq48& notes,
                            std::uint64_t& ms, std::string& error)
 {
   std::vector<std::string> lines;
@@ -1106,12 +1122,12 @@ void manager::refresh_pq_tree(const std::vector<PQOwnedOutput>& outputs)
   {
     m_pq_leaves.clear();
     m_pq_roots.clear();
-    m_pq_roots.emplace(frontier(true).root(), 0);
+    m_pq_roots.emplace(frontier<pq48>().root(), 0);
   }
   if (m_pq_leaves.size() == outputs.size())
     return;
-  frontier tree(true);
-  for (const node32& leaf : m_pq_leaves)
+  frontier<pq48> tree;
+  for (const pq48& leaf : m_pq_leaves)
     tree.append(leaf);
   while (m_pq_leaves.size() < outputs.size())
   {
@@ -1193,7 +1209,7 @@ void manager::submit_verified_transfer(const std::vector<std::uint8_t>& proof, c
   result.verify_ms = ms;
   result.fee = proved.fee;
   result.pq_root = to_hex(proved.pq_root);
-  for (const node32& k : proved.key_images)
+  for (const pq48& k : proved.key_images)
     result.key_images.push_back(to_hex(k));
   if (notes.size() != proved.outputs.size())
   {
@@ -1206,7 +1222,7 @@ void manager::submit_verified_transfer(const std::vector<std::uint8_t>& proof, c
     result.reason = "the proof is against a PQ root this node does not know";
     return;
   }
-  for (const node32& k : proved.key_images)
+  for (const pq48& k : proved.key_images)
     for (const PQKeyImage& used : m_pq_state.used_key_images)
       if (used.bytes == std::vector<std::uint8_t>(k.begin(), k.end()))
       {
@@ -1216,7 +1232,7 @@ void manager::submit_verified_transfer(const std::vector<std::uint8_t>& proof, c
 
   PQTransaction t = {};
   t.type = PQTransactionType::transfer;
-  for (const node32& k : proved.key_images)
+  for (const pq48& k : proved.key_images)
     t.transfer.key_images.push_back({std::vector<std::uint8_t>(k.begin(), k.end())});
   for (std::size_t i = 0; i < proved.outputs.size(); ++i)
   {
@@ -1381,7 +1397,8 @@ bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<s
     return false;
   }
 
-  node32 root, proved_notes;
+  node32 root;
+  pq48 proved_notes;
   std::vector<MigrationProof::Statement> statements;
   bool batch = false;
   std::uint64_t ms = 0;
@@ -1396,7 +1413,7 @@ bool manager::submit_verified(const std::vector<std::uint8_t>& proof, const prov
 {
   const node32& root = proved.root;
   const std::vector<MigrationProof::Statement>& statements = proved.statements;
-  const node32& proved_notes = proved.notes_hash;
+  const pq48& proved_notes = proved.notes_hash;
   if (proved.batch)
   {
     // the proof commits to its notes: a relay cannot swap them
@@ -1732,9 +1749,9 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
   if (!request.pq_owner_commitment.empty())
   {
     std::string bin;
-    if (!epee::string_tools::parse_hexstr_to_binbuff(request.pq_owner_commitment, bin) || bin.size() != 32)
+    if (!epee::string_tools::parse_hexstr_to_binbuff(request.pq_owner_commitment, bin) || bin.size() != 48)
     {
-      error = "pq_owner_commitment must be 64 hex characters";
+      error = "pq_owner_commitment must be 96 hex characters";
       return false;
     }
     owner_commitment.assign(bin.begin(), bin.end());
@@ -1794,8 +1811,8 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
 
     if (owner_commitment.empty())
     {
-      m.pq_output.owner_commitment.bytes.resize(32);
-      crypto::generate_random_bytes_thread_safe(32, m.pq_output.owner_commitment.bytes.data());
+      m.pq_output.owner_commitment.bytes.resize(48);
+      crypto::generate_random_bytes_thread_safe(48, m.pq_output.owner_commitment.bytes.data());
     }
     else
       m.pq_output.owner_commitment.bytes = owner_commitment;
@@ -1804,8 +1821,8 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
     w.output_index = o.j;
     w.output_secret_key.bytes = pod32(o.x);
     w.amount = o.amount;
-    w.pq_amount_randomness.bytes.resize(32);
-    crypto::generate_random_bytes_thread_safe(32, w.pq_amount_randomness.bytes.data());
+    w.pq_amount_randomness.bytes.resize(48);
+    crypto::generate_random_bytes_thread_safe(48, w.pq_amount_randomness.bytes.data());
     w.amount_mask.bytes = pod32(o.mask);
     w.amount_mask_valid = o.mask_valid;
 
@@ -1926,8 +1943,8 @@ bool manager::get_info(info& result, std::string& error)
   result.pq_used_key_images = m_pq_state.used_key_images.size();
   result.pq_transfers = m_pq_transfers;
   refresh_pq_tree(m_pq_state.outputs);
-  frontier tree(true);
-  for (const node32& leaf : m_pq_leaves)
+  frontier<pq48> tree;
+  for (const pq48& leaf : m_pq_leaves)
     tree.append(leaf);
   result.pq_root = to_hex(tree.root());
   return true;

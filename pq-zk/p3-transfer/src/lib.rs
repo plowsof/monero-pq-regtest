@@ -1,8 +1,8 @@
 //! The PQ transfer relation (1 to 16 inputs, 1 to 16 outputs) as a dedicated Plonky3 STARK, zero-knowledge: the
-//! relation of `pq-relation/src/transfer.rs` with its Poseidon2 hashes (width 24, KoalaBear), proved in a fraction of
+//! relation of `pq-relation/src/transfer.rs` with its Poseidon2 hashes (width 32, KoalaBear), proved in a fraction of
 //! a second instead of SP1's minutes. The public statement is `pq_relation::transfer::TransferPublic`.
 //!
-//! One row is one Poseidon2 permutation `H(tag; a[8], b[8], c[7])`. A fixed (preprocessed) schedule, one per shape
+//! One row is one Poseidon2 permutation `H(tag; a[12], b[12], c[7])`. A fixed (preprocessed) schedule, one per shape
 //! (inputs, outputs), says what each row is:
 //!
 //! | rows | hash | a | b | c |
@@ -18,7 +18,7 @@
 //! | for each output: | amount out, then its limbs 1 to 3 | r | 0 | amount limbs |
 //! | then 3 rows | balance check, one 16-bit limb carry a row | | | |
 //!
-//! Public values: root, fee (4 limbs), notes hash (16 x 16 bits), the key images, then each output's amount and
+//! Public values: root, fee (4 limbs), notes hash (24 x 16 bits), the key images, then each output's amount and
 //! owner commitments, then one enable bit per input slot and per output slot. The owner commitments and the notes
 //! hash are only bound by the transcript.
 //!
@@ -34,8 +34,8 @@ use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::{
     GenericPoseidon2LinearLayersKoalaBear, KoalaBear, KOALABEAR_POSEIDON2_HALF_FULL_ROUNDS,
-    KOALABEAR_POSEIDON2_PARTIAL_ROUNDS_24, KOALABEAR_POSEIDON2_RC_24_EXTERNAL_FINAL,
-    KOALABEAR_POSEIDON2_RC_24_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_24_INTERNAL, KOALABEAR_S_BOX_DEGREE,
+    KOALABEAR_POSEIDON2_PARTIAL_ROUNDS_32, KOALABEAR_POSEIDON2_RC_32_EXTERNAL_FINAL,
+    KOALABEAR_POSEIDON2_RC_32_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_32_INTERNAL, KOALABEAR_S_BOX_DEGREE,
 };
 use p3_matrix::dense::RowMajorMatrix;
 use p3_poseidon2_air::{generate_trace_rows, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
@@ -48,11 +48,17 @@ pub mod sample;
 
 pub type F = KoalaBear;
 
-const W: usize = 24;
+const W: usize = 32;
+/// A digest: the first D elements of a permutation's output. The inputs are a at 0, b at B0, c (7 elements) at C0,
+/// and the tag last.
+const D: usize = p2::DIGEST;
+const B0: usize = D;
+const C0: usize = 2 * D;
+const TAG: usize = W - 1;
 const SBOX_DEGREE: u64 = KOALABEAR_S_BOX_DEGREE;
 const SBOX_REGISTERS: usize = 0;
 const HALF_FULL: usize = KOALABEAR_POSEIDON2_HALF_FULL_ROUNDS;
-const PARTIAL: usize = KOALABEAR_POSEIDON2_PARTIAL_ROUNDS_24;
+const PARTIAL: usize = KOALABEAR_POSEIDON2_PARTIAL_ROUNDS_32;
 type P2Air = Poseidon2Air<F, GenericPoseidon2LinearLayersKoalaBear, W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL>;
 type P2Cols<T> = Poseidon2Cols<T, W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL>;
 const P2W: usize = num_cols::<W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL>();
@@ -76,12 +82,12 @@ const B_LIMB: usize = 5 + DEPTH;
 // main columns after the Poseidon2 ones
 // kps, the prove-spend key, and kgi, the generate-image key, of the input
 const C_K: usize = P2W;
-const C_G: usize = C_K + 8;
-const C_BIT: usize = C_G + 8;
+const C_G: usize = C_K + D;
+const C_BIT: usize = C_G + D;
 const C_IDX_LO: usize = C_BIT + 1;
 const C_IDX_HI: usize = C_IDX_LO + 1;
 const C_SAVED: usize = C_IDX_HI + 1;
-const C_ACC: usize = C_SAVED + 8;
+const C_ACC: usize = C_SAVED + D;
 // 16 bits: of one amount limb, or of one carry (6 bits) on the balance rows
 const C_BITS: usize = C_ACC + 4;
 // amount limbs 1 to 3, kept from the amount row to the rows that check them
@@ -117,27 +123,30 @@ const S_TARGETS: usize = 22;
 
 // public values
 const PV_ROOT: usize = 0;
-const PV_FEE: usize = 8;
-const PV_KEY_IMAGES: usize = 28;
+const PV_FEE: usize = D;
+const PV_NOTES: usize = PV_FEE + 4;
+/// the notes hash as 16-bit limbs
+const NOTES_LIMBS: usize = p2::BYTES / 2;
+const PV_KEY_IMAGES: usize = PV_NOTES + NOTES_LIMBS;
 
 fn constants() -> RoundConstants<F, W, HALF_FULL, PARTIAL> {
     RoundConstants::new(
-        KOALABEAR_POSEIDON2_RC_24_EXTERNAL_INITIAL,
-        KOALABEAR_POSEIDON2_RC_24_INTERNAL,
-        KOALABEAR_POSEIDON2_RC_24_EXTERNAL_FINAL,
+        KOALABEAR_POSEIDON2_RC_32_EXTERNAL_INITIAL,
+        KOALABEAR_POSEIDON2_RC_32_INTERNAL,
+        KOALABEAR_POSEIDON2_RC_32_EXTERNAL_FINAL,
     )
 }
 
 fn state(tag: u32, a: &p2::Digest, b: &p2::Digest, c: &[u32; 7]) -> [F; W] {
     let mut s = [F::ZERO; W];
-    for i in 0..8 {
+    for i in 0..D {
         s[i] = F::from_u32(a[i]);
-        s[8 + i] = F::from_u32(b[i]);
+        s[B0 + i] = F::from_u32(b[i]);
     }
     for i in 0..7 {
-        s[16 + i] = F::from_u32(c[i]);
+        s[C0 + i] = F::from_u32(c[i]);
     }
-    s[23] = F::from_u32(tag);
+    s[TAG] = F::from_u32(tag);
     s
 }
 
@@ -166,11 +175,11 @@ impl Shape {
     }
 
     pub fn num_public(&self) -> usize {
-        PV_KEY_IMAGES + 8 * self.inputs + 16 * self.outputs + self.inputs + self.outputs
+        PV_KEY_IMAGES + D * self.inputs + 2 * D * self.outputs + self.inputs + self.outputs
     }
 
     fn pv_enable_in(&self, i: usize) -> usize {
-        PV_KEY_IMAGES + 8 * self.inputs + 16 * self.outputs + i
+        PV_KEY_IMAGES + D * self.inputs + 2 * D * self.outputs + i
     }
 
     fn pv_enable_out(&self, j: usize) -> usize {
@@ -178,7 +187,7 @@ impl Shape {
     }
 
     fn pv_amount_commitment(&self, j: usize) -> usize {
-        PV_KEY_IMAGES + 8 * self.inputs + 16 * j
+        PV_KEY_IMAGES + D * self.inputs + 2 * D * j
     }
 }
 
@@ -187,22 +196,22 @@ impl Shape {
 pub fn public_values(p: &TransferPublic) -> Option<Vec<F>> {
     Shape::new(p.key_images.len(), p.outputs.len())?;
     let shape = CANONICAL;
-    let d = |b: &[u8; 32]| p2::from_bytes(b).map(|d| d.map(F::from_u32));
+    let d = |b: &[u8; p2::BYTES]| p2::from_bytes(b).map(|d| d.map(F::from_u32));
     let mut pv = Vec::with_capacity(shape.num_public());
     pv.extend(d(&p.pq_root)?);
     pv.extend(p2::limbs(p.fee)[..4].iter().map(|&x| F::from_u32(x)));
-    for i in 0..16 {
+    for i in 0..NOTES_LIMBS {
         pv.push(F::from_u32(u16::from_le_bytes([p.notes_hash[2 * i], p.notes_hash[2 * i + 1]]) as u32));
     }
     for ki in &p.key_images {
         pv.extend(d(ki)?);
     }
-    pv.extend(core::iter::repeat_n(F::ZERO, 8 * (shape.inputs - p.key_images.len())));
+    pv.extend(core::iter::repeat_n(F::ZERO, D * (shape.inputs - p.key_images.len())));
     for (owner, amount) in &p.outputs {
         pv.extend(d(amount)?);
         pv.extend(d(owner)?);
     }
-    pv.extend(core::iter::repeat_n(F::ZERO, 16 * (shape.outputs - p.outputs.len())));
+    pv.extend(core::iter::repeat_n(F::ZERO, 2 * D * (shape.outputs - p.outputs.len())));
     for i in 0..shape.inputs {
         pv.push(F::from_bool(i < p.key_images.len()));
     }
@@ -215,33 +224,33 @@ pub fn public_values(p: &TransferPublic) -> Option<Vec<F>> {
 /// The private witness of one input.
 #[derive(Clone)]
 pub struct Input {
-    pub spend_key: [u8; 32],
-    pub image_key: [u8; 32],
-    pub rho: [u8; 32],
+    pub spend_key: [u8; p2::BYTES],
+    pub image_key: [u8; p2::BYTES],
+    pub rho: [u8; p2::BYTES],
     pub amount: u64,
-    pub randomness: [u8; 32],
+    pub randomness: [u8; p2::BYTES],
     pub leaf_index: u32,
-    pub path: Vec<[u8; 32]>,
+    pub path: Vec<[u8; p2::BYTES]>,
 }
 
 #[derive(Clone)]
 pub struct Output {
-    pub owner_commitment: [u8; 32],
+    pub owner_commitment: [u8; p2::BYTES],
     pub amount: u64,
-    pub randomness: [u8; 32],
+    pub randomness: [u8; p2::BYTES],
 }
 
 /// A transfer: its witness and the parts of its statement (root, fee, notes hash) the witness does not give.
 #[derive(Clone)]
 pub struct Transfer {
-    pub pq_root: [u8; 32],
+    pub pq_root: [u8; p2::BYTES],
     pub inputs: Vec<Input>,
     pub outputs: Vec<Output>,
     pub fee: u64,
-    pub notes_hash: [u8; 32],
+    pub notes_hash: [u8; p2::BYTES],
 }
 
-fn r(b: &[u8; 32]) -> p2::Digest {
+fn r(b: &[u8; p2::BYTES]) -> p2::Digest {
     p2::from_random(b)
 }
 
@@ -271,9 +280,10 @@ impl Transfer {
     /// The witness with disabled slots filled in (zero keys and paths, zero amounts), in the canonical shape.
     fn padded(&self) -> Transfer {
         let mut t = self.clone();
-        let dummy_in = Input { spend_key: [0; 32], image_key: [0; 32], rho: [0; 32], amount: 0, randomness: [0; 32], leaf_index: 0, path: Vec::new() };
+        let z = [0; p2::BYTES];
+        let dummy_in = Input { spend_key: z, image_key: z, rho: z, amount: 0, randomness: z, leaf_index: 0, path: Vec::new() };
         t.inputs.resize(MAX_INPUTS, dummy_in);
-        t.outputs.resize(MAX_OUTPUTS, Output { owner_commitment: [0; 32], amount: 0, randomness: [0; 32] });
+        t.outputs.resize(MAX_OUTPUTS, Output { owner_commitment: z, amount: 0, randomness: z });
         t
     }
 
@@ -283,7 +293,7 @@ impl Transfer {
         let shape = CANONICAL;
         let this = &full;
         assert!(rows >= shape.used_rows() && rows.is_power_of_two());
-        const Z: p2::Digest = [0; 8];
+        const Z: p2::Digest = [0; D];
         const Z7: [u32; 7] = [0; 7];
 
         let mut inputs: Vec<[F; W]> = Vec::with_capacity(rows);
@@ -357,7 +367,7 @@ impl Transfer {
                     idx_hi += bit << (level - 16);
                 }
             }
-            for t in 0..8 {
+            for t in 0..D {
                 v[C_K + t] = F::from_u32(k[t]);
                 v[C_G + t] = F::from_u32(g[t]);
                 v[C_SAVED + t] = F::from_u32(saved[t]);
@@ -551,13 +561,13 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         let p2_next: &P2Cols<AB::Var> = next[..P2W].borrow();
         let inp: Vec<AB::Expr> = p2_local.inputs.iter().map(|&x| x.into()).collect();
         let inp_next: Vec<AB::Expr> = p2_next.inputs.iter().map(|&x| x.into()).collect();
-        let out: Vec<AB::Expr> = p2_local.ending_full_rounds[HALF_FULL - 1].post[..8].iter().map(|&x| x.into()).collect();
+        let out: Vec<AB::Expr> = p2_local.ending_full_rounds[HALF_FULL - 1].post[..D].iter().map(|&x| x.into()).collect();
         let col = |c: usize| -> AB::Expr { local[c].into() };
         let col_next = |c: usize| -> AB::Expr { next[c].into() };
         let sel = |c: usize| -> AB::Expr { s[c].into() };
 
         // the schedule's tag, so the kinds of hash never collide
-        builder.assert_eq(inp[23].clone(), sel(S_TAG));
+        builder.assert_eq(inp[TAG].clone(), sel(S_TAG));
 
         // booleans
         builder.assert_bool(col(C_BIT));
@@ -573,40 +583,40 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         builder.when_first_row().assert_zero(col(C_IDX_HI));
 
         // apk = H(kps, kgi); unused inputs are zero
-        for i in 0..8 {
+        for i in 0..D {
             builder.when(sel(S_APK)).assert_eq(inp[i].clone(), col(C_K + i));
-            builder.when(sel(S_APK)).assert_eq(inp[8 + i].clone(), col(C_G + i));
+            builder.when(sel(S_APK)).assert_eq(inp[B0 + i].clone(), col(C_G + i));
         }
-        for i in 16..23 {
+        for i in C0..TAG {
             for z in [S_APK, S_OWNER, S_LEAF, S_NODE] {
                 builder.when(sel(z)).assert_zero(inp[i].clone());
             }
         }
         // amount commitments: b is zero, c holds 4 limbs of 16 bits: limb 0 checked here, limbs 1 to 3 kept for the
         // limb rows that follow
-        for i in 0..8 {
-            builder.when(sel(S_AMOUNT)).assert_zero(inp[8 + i].clone());
+        for i in 0..D {
+            builder.when(sel(S_AMOUNT)).assert_zero(inp[B0 + i].clone());
         }
         let mut bits16 = AB::Expr::ZERO;
         for t in 0..16 {
             bits16 += col(C_BITS + t) * F::from_u32(1 << t);
         }
-        builder.when(sel(S_AMOUNT)).assert_eq(inp[16].clone(), bits16.clone());
+        builder.when(sel(S_AMOUNT)).assert_eq(inp[C0].clone(), bits16.clone());
         for j in 0..3 {
-            builder.when(sel(S_AMOUNT)).assert_eq(inp[17 + j].clone(), col(C_Q + j));
+            builder.when(sel(S_AMOUNT)).assert_eq(inp[C0 + 1 + j].clone(), col(C_Q + j));
         }
         builder.when(sel(S_LIMB)).assert_eq(col(C_Q), bits16);
-        for i in 20..23 {
+        for i in C0 + 4..TAG {
             builder.when(sel(S_AMOUNT)).assert_zero(inp[i].clone());
         }
         // key image = H(kgi, leaf index), the index that the Merkle path's bits make
-        for i in 0..8 {
+        for i in 0..D {
             builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[i].clone(), col(C_G + i));
-            builder.when(sel(S_KEY_IMAGE)).assert_zero(inp[8 + i].clone());
+            builder.when(sel(S_KEY_IMAGE)).assert_zero(inp[B0 + i].clone());
         }
-        builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[16].clone(), col(C_IDX_LO));
-        builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[17].clone(), col(C_IDX_HI));
-        for i in 18..23 {
+        builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[C0].clone(), col(C_IDX_LO));
+        builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[C0 + 1].clone(), col(C_IDX_HI));
+        for i in C0 + 2..TAG {
             builder.when(sel(S_KEY_IMAGE)).assert_zero(inp[i].clone());
         }
 
@@ -622,8 +632,8 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
                     f.assert_zero(en_in(i) * (one.clone() - en_in(i - 1)));
                 }
                 // a disabled input's key image is zero
-                for t in 0..8 {
-                    f.assert_zero((one.clone() - en_in(i)) * pv[PV_KEY_IMAGES + 8 * i + t].clone());
+                for t in 0..D {
+                    f.assert_zero((one.clone() - en_in(i)) * pv[PV_KEY_IMAGES + D * i + t].clone());
                 }
             }
             for j in 0..shape.outputs {
@@ -632,7 +642,7 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
                     f.assert_zero(en_out(j) * (one.clone() - en_out(j - 1)));
                 }
                 // a disabled output's amount and owner commitments are zero
-                for t in 0..16 {
+                for t in 0..2 * D {
                     f.assert_zero((one.clone() - en_out(j)) * pv[shape.pv_amount_commitment(j) + t].clone());
                 }
             }
@@ -641,11 +651,11 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         }
 
         // public values: every enabled input's root; each enabled key image and amount commitment out on its row
-        for t in 0..8 {
+        for t in 0..D {
             for i in 0..shape.inputs {
                 builder
                     .assert_zero(sel(S_ROOT) * sel(self.s_slot(i)) * en_in(i) * (out[t].clone() - pv[PV_ROOT + t].clone()));
-                builder.when(sel(S_TARGETS + i)).assert_zero(en_in(i) * (out[t].clone() - pv[PV_KEY_IMAGES + 8 * i + t].clone()));
+                builder.when(sel(S_TARGETS + i)).assert_zero(en_in(i) * (out[t].clone() - pv[PV_KEY_IMAGES + D * i + t].clone()));
             }
             for j in 0..shape.outputs {
                 builder
@@ -656,10 +666,10 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         // a disabled slot moves no amount: its amount limbs are zero
         for l in 0..4 {
             for i in 0..shape.inputs {
-                builder.assert_zero(sel(S_AMOUNT) * sel(self.s_slot(i)) * (one.clone() - en_in(i)) * inp[16 + l].clone());
+                builder.assert_zero(sel(S_AMOUNT) * sel(self.s_slot(i)) * (one.clone() - en_in(i)) * inp[C0 + l].clone());
             }
             for j in 0..shape.outputs {
-                builder.when(sel(S_TARGETS + shape.inputs + j)).assert_zero((one.clone() - en_out(j)) * inp[16 + l].clone());
+                builder.when(sel(S_TARGETS + shape.inputs + j)).assert_zero((one.clone() - en_out(j)) * inp[C0 + l].clone());
             }
         }
 
@@ -679,15 +689,15 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
 
         // a node takes the row above as its left (bit 0) or right (bit 1) child; N_NODE is zero on the last row, so
         // this needs no transition gate (which would raise its degree to 4, and double the quotient)
-        for i in 0..8 {
-            let (a, b) = (inp_next[i].clone(), inp_next[8 + i].clone());
+        for i in 0..D {
+            let (a, b) = (inp_next[i].clone(), inp_next[B0 + i].clone());
             builder.assert_zero(sel(N_NODE) * (a.clone() - out[i].clone() + col_next(C_BIT) * (b - a)));
         }
 
         // from one row to the next
         let mut t = builder.when_transition();
         let keep = AB::Expr::ONE - sel(N_APK);
-        for i in 0..8 {
+        for i in 0..D {
             // one kps and one kgi in each input's block
             t.assert_zero(keep.clone() * (col_next(C_K + i) - col(C_K + i)));
             t.assert_zero(keep.clone() * (col_next(C_G + i) - col(C_G + i)));
@@ -696,14 +706,14 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
             // owner commitment of apk; leaf of (saved owner, amount commitment)
             t.assert_zero(sel(N_OWNER) * (inp_next[i].clone() - out[i].clone()));
             t.assert_zero(sel(N_LEAF) * (inp_next[i].clone() - col(C_SAVED + i)));
-            t.assert_zero(sel(N_LEAF) * (inp_next[8 + i].clone() - out[i].clone()));
+            t.assert_zero(sel(N_LEAF) * (inp_next[B0 + i].clone() - out[i].clone()));
         }
         // the leaf index from the path's bits, from zero at each input
         t.assert_eq(col_next(C_IDX_LO), keep.clone() * col(C_IDX_LO) + sel(N_POW_LO) * col_next(C_BIT));
         t.assert_eq(col_next(C_IDX_HI), keep * col(C_IDX_HI) + sel(N_POW_HI) * col_next(C_BIT));
         // amounts in minus amounts out, by limb
         for j in 0..4 {
-            t.assert_eq(col_next(C_ACC + j), col(C_ACC + j) + sel(S_SIGN) * inp[16 + j].clone());
+            t.assert_eq(col_next(C_ACC + j), col(C_ACC + j) + sel(S_SIGN) * inp[C0 + j].clone());
         }
         // the kept limbs: unchanged, or moved up one place, until the next amount row sets them
         // (a shift row is never followed by an amount row)

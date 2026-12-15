@@ -15,6 +15,9 @@ pub mod address;
 pub mod transfer;
 pub mod selfnote;
 pub mod poseidon2;
+pub mod pqbytes;
+pub use pqbytes::Pq;
+use poseidon2::BYTES as PQ;
 mod poseidon2_constants;
 pub use hash_to_point::hash_to_ec;
 
@@ -57,8 +60,10 @@ pub struct LegacyOutput {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Statement {
     pub legacy_key_image: [u8; 32],
-    pub pq_owner_commitment: [u8; 32],
-    pub pq_amount_commitment: [u8; 32],
+    #[serde(with = "pqbytes")]
+    pub pq_owner_commitment: Pq,
+    #[serde(with = "pqbytes")]
+    pub pq_amount_commitment: Pq,
     pub path: u8,
 }
 
@@ -70,7 +75,8 @@ pub struct Witness {
     pub merkle_path: Vec<[u8; 32]>,      // membership of L
     pub output_secret_key: [u8; 32],     // x
     pub amount: u64,                     // a
-    pub pq_amount_randomness: [u8; 32],  // pq_amount_randomness
+    #[serde(with = "pqbytes")]
+    pub pq_amount_randomness: Pq,        // pq_amount_randomness
     pub amount_mask: [u8; 32],           // z
     pub amount_mask_valid: bool,
     pub view_secret_key: [u8; 32],       // sk_view
@@ -97,12 +103,13 @@ pub struct Input {
 pub struct PublicValues {
     pub legacy_root: [u8; 32],
     pub statement_key_image: [u8; 32],
-    pub pq_owner_commitment: [u8; 32],
-    pub pq_amount_commitment: [u8; 32],
+    pub pq_owner_commitment: Pq,
+    pub pq_amount_commitment: Pq,
     pub path: u8,
 }
 
-pub const PUBLIC_VALUES_SIZE: usize = 32 * 4 + 1;
+/// legacy root (32), legacy key image (32), PQ owner and amount commitments (48 each), path.
+pub const PUBLIC_VALUES_SIZE: usize = 32 * 2 + PQ * 2 + 1;
 
 impl PublicValues {
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -119,18 +126,29 @@ impl PublicValues {
         if b.len() != PUBLIC_VALUES_SIZE {
             return None;
         }
-        let a = |i: usize| -> [u8; 32] { b[32 * i..32 * (i + 1)].try_into().unwrap() };
+        let a = |o: usize| -> [u8; 32] { b[o..o + 32].try_into().unwrap() };
+        let q = |o: usize| -> Pq { b[o..o + PQ].try_into().unwrap() };
         Some(Self {
             legacy_root: a(0),
-            statement_key_image: a(1),
-            pq_owner_commitment: a(2),
-            pq_amount_commitment: a(3),
-            path: b[128],
+            statement_key_image: a(32),
+            pq_owner_commitment: q(64),
+            pq_amount_commitment: q(64 + PQ),
+            path: b[64 + 2 * PQ],
         })
     }
 }
 
 // hashing
+
+/// 48 bytes, the size of a PQ value: Keccak-256 of the parts, then 16 bytes of Keccak-256 of "second" and the parts.
+pub fn keccak48(parts: &[&[u8]]) -> Pq {
+    let mut out = [0u8; PQ];
+    out[..32].copy_from_slice(&keccak(parts));
+    let mut second: Vec<&[u8]> = vec![b"second"];
+    second.extend_from_slice(parts);
+    out[32..].copy_from_slice(&keccak(&second)[..16]);
+    out
+}
 
 pub fn keccak(parts: &[&[u8]]) -> [u8; 32] {
     let mut k = Keccak::v256();
@@ -210,14 +228,20 @@ pub const MAX_BATCH: usize = 64;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MigrationBatch {
     pub inputs: Vec<Input>,
-    pub notes_hash: [u8; 32],
+    #[serde(with = "pqbytes")]
+    pub notes_hash: Pq,
 }
+
+/// A batch's public bytes: legacy root (32), notes hash (48), count (4), then per migration the legacy key image
+/// (32), the PQ owner and amount commitments (48 each) and the path.
+pub const BATCH_HEADER: usize = 32 + PQ + 4;
+pub const BATCH_ITEM: usize = 32 + 2 * PQ + 1;
 
 /// What a batch proof makes public: the root, the notes hash, and each migration's statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BatchPublic {
     pub legacy_root: [u8; 32],
-    pub notes_hash: [u8; 32],
+    pub notes_hash: Pq,
     pub items: Vec<PublicValues>,
 }
 
@@ -236,28 +260,28 @@ impl BatchPublic {
     }
 
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        if b.len() < 68 {
+        if b.len() < BATCH_HEADER {
             return None;
         }
-        let n = u32::from_le_bytes(b[64..68].try_into().ok()?) as usize;
-        if n == 0 || n > MAX_BATCH || b.len() != 68 + 97 * n {
+        let n = u32::from_le_bytes(b[32 + PQ..BATCH_HEADER].try_into().ok()?) as usize;
+        if n == 0 || n > MAX_BATCH || b.len() != BATCH_HEADER + BATCH_ITEM * n {
             return None;
         }
         let legacy_root: [u8; 32] = b[..32].try_into().ok()?;
-        let a = |off: usize| -> [u8; 32] { b[off..off + 32].try_into().unwrap() };
+        let q = |off: usize| -> Pq { b[off..off + PQ].try_into().unwrap() };
         let items = (0..n)
             .map(|i| {
-                let o = 68 + 97 * i;
+                let o = BATCH_HEADER + BATCH_ITEM * i;
                 PublicValues {
                     legacy_root,
-                    statement_key_image: a(o),
-                    pq_owner_commitment: a(o + 32),
-                    pq_amount_commitment: a(o + 64),
-                    path: b[o + 96],
+                    statement_key_image: b[o..o + 32].try_into().unwrap(),
+                    pq_owner_commitment: q(o + 32),
+                    pq_amount_commitment: q(o + 32 + PQ),
+                    path: b[o + 32 + 2 * PQ],
                 }
             })
             .collect();
-        Some(Self { legacy_root, notes_hash: b[32..64].try_into().ok()?, items })
+        Some(Self { legacy_root, notes_hash: q(32), items })
     }
 }
 
