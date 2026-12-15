@@ -45,8 +45,29 @@ longer be re-checked, only its block's proof (which proves the same thing).
 
 Ethereum's post-quantum plan does one proof per block too ([EIP-8288](https://eips.ethereum.org/EIPS/eip-8288),
 draft, June 2026). Bundles in the mempool are specified in it (its mempool aggregation). Proofs covering a range of blocks are only
-mentioned there, as a later change its design leaves room for ("such as proofs covering a range of blocks"); the
-range proof here is our build of that idea. Both use the same parameters as the rest of this page:
+mentioned there, in its reason for keeping the proof out of the block body:
+
+> Keeping it separate lets nodes fetch, retain and prune proofs independently of bodies, and leaves room for later
+> changes to how proofs are aggregated, such as proofs covering a range of blocks, without changing the block body
+> format. ([EIP-8288](https://eips.ethereum.org/EIPS/eip-8288#why-recursive-starks), Rationale, "Why recursive STARKs?")
+
+The range proof here is our build of that idea. Others have built proofs over many blocks, none of them
+post-quantum or for a private coin's transactions:
+
+- [Mina](https://minaprotocol.com/blog/22kb-sized-blockchain-a-technical-reference): the whole chain, genesis to
+  the latest block, is one recursive proof of about 22 KB (elliptic curves: Pickles/Kimchi).
+- [Celo Plumo](https://eprint.iacr.org/2021/1361): one proof covers months of daily epochs, for light clients; it
+  proves validator-set changes, not transactions (Groth16, trusted setup).
+- [Scroll](https://docs.scroll.io/en/technology/prover/proof-generation): chunk, batch and bundle proofs; one
+  bundle proof finalizes many batches.
+- [Zcash Tachyon](https://eprint.iacr.org/2025/2031) (Bowe and Miers, proposed): wallets keep recursive proofs so
+  that validators can prune old transaction history.
+
+Ethereum has less need for it: the EIP lets nodes drop old proofs after the weak subjectivity period, keeping only
+their hash, and Ethereum nodes sync from a recent checkpoint. A Monero full node checks from genesis, so a proof for
+each day lets it drop block proofs and still check all history.
+
+Both use the same parameters as the rest of this page:
 
 **One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
 ended, so block proofs in a row fold into one proof for the whole range. A range proof is the same size whatever
