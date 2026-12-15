@@ -22,7 +22,11 @@ use rand::SeedableRng;
 
 use crate::{public_values, Shape, Transfer, TransferAir, F};
 
+#[cfg(not(feature = "d8"))]
 type Challenge = BinomialExtensionField<F, 4>;
+/// Degree 8 (about 2^248): 128 bits proven with 58 queries (bench/soundness.py).
+#[cfg(feature = "d8")]
+type Challenge = BinomialExtensionField<F, 8>;
 type Perm = Poseidon2KoalaBear<16>;
 type Hash = PaddingFreeSponge<Perm, 16, 8, 8>;
 type Compress = TruncatedPermutation<Perm, 2, 8, 16>;
@@ -39,8 +43,16 @@ pub const MAGIC: &[u8; 4] = b"PQP3";
 /// for the field size, and KoalaBear^4 (about 2^124) is too small: 83 bits (bench/soundness.py). The conjectured "up
 /// to capacity" bound would count 4 bits a query, but it was refuted in 2025-2026 (ePrint 2025/2046, 2026/782).
 pub const LOG_BLOWUP: usize = 4;
+#[cfg(not(feature = "d8"))]
 pub const QUERIES: usize = 56;
+#[cfg(feature = "d8")]
+pub const QUERIES: usize = 58;
 pub const POW_BITS: usize = 16;
+/// Random codewords that hide the trace: at least the extension degree.
+#[cfg(not(feature = "d8"))]
+const RANDOM_CODEWORDS: usize = 4;
+#[cfg(feature = "d8")]
+const RANDOM_CODEWORDS: usize = 8;
 pub const CAP_HEIGHT: usize = 0;
 pub const MAX_LOG_ARITY: usize = 2;
 pub const LOG_FINAL_POLY_LEN: usize = 4;
@@ -86,7 +98,7 @@ pub fn config_full(t: &Tuning, seed: Option<u64>) -> Config {
         query_proof_of_work_bits: t.pow_bits,
         mmcs: ExtensionMmcs::new(mmcs.clone()),
     };
-    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, 4, rng()), Challenger::new(perm))
+    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, RANDOM_CODEWORDS, rng()), Challenger::new(perm))
 }
 
 pub fn config() -> Config {

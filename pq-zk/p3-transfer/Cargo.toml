@@ -29,3 +29,6 @@ serde = "1"
 
 [profile.release]
 debug = false
+
+[features]
+d8 = []

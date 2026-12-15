@@ -10,7 +10,7 @@ fn main() {
     let pv = public_values(&t.public()).unwrap();
     let base = TransferAir::new(t.shape().unwrap(), None);
     let air = TransferAir::new(t.shape().unwrap(), Some(base.log_rows.max(8)));
-    let tu = Tuning { queries: 56, ..Tuning::default() };
+    let tu = Tuning::default();
     let (pre, vk) = setup_preprocessed(&config_full(&tu, Some(0)), &air, air.log_rows).unwrap().unwrap();
     for _ in 0..3 {
         let t0 = Instant::now();
@@ -19,6 +19,6 @@ fn main() {
         let t0 = Instant::now();
         verify_with_preprocessed(&config_full(&tu, None), &air, &proof, &pv, Some(&vk)).unwrap();
         let n = bincode::serde::encode_to_vec(&proof, bincode::config::standard()).unwrap().len();
-        println!("128 bits proven: {n} bytes, prove {pm:.0} ms, check {:.2} ms", t0.elapsed().as_secs_f64() * 1e3);
+        println!("{} queries: {n} bytes, prove {pm:.0} ms, check {:.2} ms", pq_p3_transfer::prover::QUERIES, t0.elapsed().as_secs_f64() * 1e3);
     }
 }
