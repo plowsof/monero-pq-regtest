@@ -25,7 +25,7 @@ charts: [bench/charts.py](bench/charts.py). Earlier stages (SP1, 100-bit setting
 | on chain per transaction | **1.5 KB** | 188 KB | 10.8 KB |
 | chain growth a year | **28 GB** | 2.1 TB | 120 GB, computed |
 | a wallet makes a transaction in | **0.06 s** | 0.9 s | 0.9 s |
-| a node checks | 13 ms a transaction | **11 ms** a transaction | 11 ms a relayed transaction; 25 ms a block, with the verifier for its number of transactions, made once ahead of time |
+| a node checks | 13 ms a transaction | **11 ms** a transaction | 11 ms a relayed transaction; 25-33 ms a block, with the verifier for its number of transactions, made once ahead of time |
 | the miner's extra work per block | **none** | **none** | about 2 minutes on a 36-core server |
 | code to trust | today's | + a STARK prover (unaudited) | + a recursion library (unaudited, patched) |
 | runs in monerod | yes | yes, end to end on regtest | the block proof is submitted and checked through monerod (RPC); not yet part of the block format |
@@ -116,7 +116,7 @@ checkpoints, so a real sync today is much faster than 40 h.
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block |
 |---|---|---|---|
 | proof-of-work | unchanged | unchanged | unchanged |
-| extra work per block | none | none | fold 42 proofs: **106 s** on a 36-core server, 18.5 GB RAM |
+| extra work per block | none | none | fold 42 proofs: **106 s** on a 36-core server, 18.5 GB RAM; 154 s and 20.6 GB on a 22-core one with the canonical shape |
 | left to do after the last transaction arrives | none | none | 20 s if it folds as transactions arrive, but that spreads 200 s of work over a 120 s block: this server cannot keep up, one about 1.7 times faster can |
 | hardware | any | any | a server (this one rents for about $0.14 an hour) |
 | open question | - | - | P2Pool and small miners need the block proof too: who makes it, and how fast |
@@ -157,14 +157,18 @@ Each fold's circuit contains the circuits below it, so a block proof's verifier 
 transaction proof now has one canonical shape (4 input slots, 16 output slots; unused slots are switched off by
 public enable bits, must carry a zero amount and have zero public values), so the verifier depends only on the number
 of transactions in the block. A node makes the verifier for each number once, ahead of time; checking a block then
-takes 25 ms. Before this, every new mix of shapes needed a new verifier, which cost as much as the folding.
+takes 25-33 ms. Before this, every new mix of shapes needed a new verifier, which cost as much as the folding.
 
 The canonical shape costs little: 185 KB and 0.9 s per transaction instead of 182 KB and 0.74 s, because 4 inputs
 and 16 outputs fit in the 256 rows every proof uses anyway. A transaction with more than 4 inputs is split in two.
 Ethereum goes further with one verifier for every aggregate (`AGGREGATED_VK` in EIP-8288); the recursion library used
 here has no such mode. Range proofs and mempool bundles still need the same work: their verifiers depend on the
-numbers of transactions in each block or bundle. The block proof figures above were measured before the canonical
-shape (the statement each transaction adds to the chain is now longer: 336 values).
+numbers of transactions in each block or bundle.
+
+Measured with the canonical shape ([round8-full.txt](bench/results/round8-full.txt), a 22-core Xeon E5-2696 v4,
+44 threads): a block proof of 42 transactions is 341,586 bytes (347,186 before), folded in 154 s with 20.6 GB, and
+checked in 33 ms. In the full regtest test, monerod checked a block proof of 2 transactions in **38 ms**, against
+11.5 s before, when it had to make the verifier first; the verifier for 2 transactions was made ahead of time.
 
 ## Notes for each output: which ML-KEM
 
@@ -177,9 +181,11 @@ The choice changes a transfer by less than 0.5%, so the PoC keeps ML-KEM-768 (NI
   runs, and a scan with view tags), one thread, laptop; peak RAM with `/usr/bin/time`. Mainnet volume and sizes: the
   last 21,600 block headers from a node, 2026-12-14.
 - PQ transaction proof: `pq-p3-transfer`, laptop, one thread, best of 3
-  ([p3-transfer-128.txt](bench/results/p3-transfer-128.txt)). Scanning: `pq-kem-bench` ([scan.txt](bench/results/scan.txt)).
+  ([p3-transfer-canonical.txt](bench/results/p3-transfer-canonical.txt); before the canonical shape,
+  [p3-transfer-128.txt](bench/results/p3-transfer-128.txt)). Scanning: `pq-kem-bench` ([scan.txt](bench/results/scan.txt)).
 - Block proof: `pq-p3-block 42` on a rented 36-core Xeon E5-2697 v4 (72 threads), 128 bits
   ([p3-block-128.txt](bench/results/p3-block-128.txt)).
 - Full regtest test: `tests/pq_migration/zk-e2e.sh` on the same kind of server
-  ([round7-full.txt](bench/results/round7-full.txt), 128 bits).
+  ([round7-full.txt](bench/results/round7-full.txt)); again with the canonical shape on a 44-thread E5-2696 v4
+  ([round8-full.txt](bench/results/round8-full.txt)).
 - Moving an old output to PQ: SP1 6.10.0 compressed STARK, from [HISTORY.md](HISTORY.md).
