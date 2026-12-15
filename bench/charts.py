@@ -58,7 +58,7 @@ RANGE_PROOF = 340370
 YEAR_RANGE = per_year(NOTES + STATEMENT) + 365 * RANGE_PROOF
 RANGE_TX = YEAR_RANGE / (TX_DAY * 365)
 YEAR_80K = per_year(80e3)  # what-if: a whole transaction of 80 KB, proof in every transaction
-RANGE_CHECK = 0.0227  # p3-range.txt, server
+RANGE_CHECK = 0.0180  # p3-range-720.txt, server, a full day
 
 
 def human_bytes(b):
@@ -158,7 +158,7 @@ def chain_growth():
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year). One proof per day: blocks still proven and\nchecked as they arrive, one proof a day kept. A proof in every tx folded daily gives the same line.", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB.\n"
-             "PQ: 1 in -> 2 out, 128 bits by query count (67-83 proven); p3-transfer-canonical.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
+             "PQ: 1 in -> 2 out, 128 bits by query count (67-83 proven); p3-transfer-canonical.txt, p3-block-128.txt, p3-range-720.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)
