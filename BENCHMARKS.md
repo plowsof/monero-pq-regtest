@@ -20,6 +20,34 @@ today. Volume is today's mainnet: 30,347 transactions a day, about 42 a block, h
 E5-2697 v4), or computed from measured sizes and times where it says "computed". Sources: [bench/results/](bench/results/);
 charts: [bench/charts.py](bench/charts.py). Earlier stages (SP1, 100-bit settings, rounds 1-5): [HISTORY.md](HISTORY.md).
 
+## hf16_pq as written, and what this PoC adds
+
+[perfect-daemon's `hf16_pq`](https://github.com/perfect-daemon/monero-enhanced/tree/master/hf16_pq) specifies the
+migration: the equations that move a legacy output to a post-quantum one, and the state machine that applies them
+(paths 1 to 3: spend key, spend and view key, seed). As written, the migration is **transparent**: the "proof" is the
+witness itself, keys and seed in the clear. No proof system is chosen, and the post-quantum amount commitment
+(Equation 11) is left open. That design runs here as written (`pq_migrate`), measured with `pq-bench` (medians, one
+laptop thread, [PQ_README.md](PQ_README.md#benchmark-of-the-transparent-kind)):
+
+| hf16_pq migration, as written | size | make | check | what it reveals |
+|---|---|---|---|---|
+| path 1 (spend key) | 209 B | 0.55 ms | 0.29 ms | the spend key |
+| path 2 (spend + view key) | 242 B | 0.70 ms | 0.43 ms | both keys |
+| path 3 (seed) | 347 B | 0.72 ms | 0.44 ms | the seed |
+
+Everything else on this page is added by this PoC, on top of that migration:
+
+| added here | why | measured |
+|---|---|---|
+| Equation 11 as a Poseidon2 hash commitment `H(AMOUNT; r, a)` | needed to open amounts inside a STARK | - |
+| migration by STARK (SP1), keys kept by the wallet | the transparent migration reveals keys | about 790-805 KB, 3 min and 27 GB on a 44-thread server ([round8-full.txt](bench/results/round8-full.txt)); not zero-knowledge |
+| PQ transfers after the migration, proved by a dedicated zero-knowledge STARK | hf16_pq specifies moving outputs, not spending them afterwards | 185 KB, 0.9 s, checked in 11 ms |
+| one canonical transaction shape | one verifier for every transaction | +2% size |
+| one proof per block, one proof per day, mempool bundles | chain growth (from Lean Ethereum's EIP-8288) | the tables below |
+
+So none of the PQ designs below is hf16_pq itself: they are ways to make and store transactions once outputs have
+migrated. "Proof in every transaction" is the closest to it; its proof system is this PoC's choice.
+
 ## The trade-off in one table
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
