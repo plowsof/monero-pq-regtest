@@ -28,8 +28,8 @@ fn d(b: &[u8; 32]) -> p2::Digest {
     p2::from_random(b)
 }
 
-pub fn apk(k: &[u8; 32]) -> [u8; 32] {
-    p2::to_bytes(&p2::apk(&d(k)))
+pub fn apk(kps: &[u8; 32], kgi: &[u8; 32]) -> [u8; 32] {
+    p2::to_bytes(&p2::apk(&d(kps), &d(kgi)))
 }
 
 pub fn owner_commitment(apk: &[u8; 32], rho: &[u8; 32]) -> [u8; 32] {
@@ -83,7 +83,10 @@ pub fn notes_hash(notes: &[Vec<u8>]) -> [u8; 32] {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SpentOutput {
+    /// kps, the prove-spend key
     pub spend_key: [u8; 32],
+    /// kgi, the generate-image key
+    pub image_key: [u8; 32],
     pub rho: [u8; 32],
     pub amount: u64,
     pub randomness: [u8; 32],
@@ -178,7 +181,7 @@ pub fn transfer_relation(t: &Transfer) -> Result<TransferPublic, &'static str> {
             return Err("Merkle path of the wrong depth");
         }
         // ownership: the output's owner commitment opens to this spend key
-        let owner = owner_commitment(&apk(&input.spend_key), &input.rho);
+        let owner = owner_commitment(&apk(&input.spend_key, &input.image_key), &input.rho);
         // amount: the output's amount commitment opens to this amount
         let amount_c = amount_commitment(input.amount, &input.randomness);
         // membership: the output is a leaf of the PQ output tree with the public root
@@ -187,7 +190,7 @@ pub fn transfer_relation(t: &Transfer) -> Result<TransferPublic, &'static str> {
         if root != t.pq_root {
             return Err("membership: the output is not in the PQ output tree");
         }
-        let ki = key_image(&input.spend_key, input.leaf_index);
+        let ki = key_image(&input.image_key, input.leaf_index);
         if key_images.contains(&ki) {
             return Err("the same output twice");
         }
@@ -236,8 +239,12 @@ pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
 mod tests {
     use super::*;
 
+    fn kgi(k: [u8; 32]) -> [u8; 32] {
+        k.map(|b| b ^ 0x55)
+    }
+
     fn note(k: [u8; 32], rho: u8, amount: u64, r: u8) -> ([u8; 32], [u8; 32]) {
-        (owner_commitment(&apk(&k), &[rho; 32]), amount_commitment(amount, &[r; 32]))
+        (owner_commitment(&apk(&k, &kgi(k)), &[rho; 32]), amount_commitment(amount, &[r; 32]))
     }
 
     fn setup() -> (Vec<[u8; 32]>, Transfer) {
@@ -246,6 +253,7 @@ mod tests {
         let leaves: Vec<[u8; 32]> = outs.iter().map(|(o, a)| pq_leaf(o, a)).collect();
         let input = |rho: u8, amount: u64, r: u8, i: u64| SpentOutput {
             spend_key: alice,
+            image_key: kgi(alice),
             rho: [rho; 32],
             amount,
             randomness: [r; 32],
@@ -256,8 +264,8 @@ mod tests {
             pq_root: merkle_root(&leaves),
             inputs: vec![input(2, 5_000, 2, 1), input(4, 3_000, 4, 3)],
             outputs: vec![
-                NewOutput { owner_commitment: owner_commitment(&apk(&bob), &[7; 32]), amount: 6_000, randomness: [8; 32] },
-                NewOutput { owner_commitment: owner_commitment(&apk(&alice), &[9; 32]), amount: 1_990, randomness: [10; 32] },
+                NewOutput { owner_commitment: owner_commitment(&apk(&bob, &kgi(bob)), &[7; 32]), amount: 6_000, randomness: [8; 32] },
+                NewOutput { owner_commitment: owner_commitment(&apk(&alice, &kgi(alice)), &[9; 32]), amount: 1_990, randomness: [10; 32] },
             ],
             fee: 10,
             notes_hash: notes_hash(&[vec![1, 2], vec![3]]),
@@ -269,7 +277,7 @@ mod tests {
     fn valid_transfer() {
         let (_, t) = setup();
         let p = transfer_relation(&t).unwrap();
-        assert_eq!(p.key_images, vec![key_image(&[1u8; 32], 1), key_image(&[1u8; 32], 3)]);
+        assert_eq!(p.key_images, vec![key_image(&kgi([1u8; 32]), 1), key_image(&kgi([1u8; 32]), 3)]);
         assert_eq!(TransferPublic::from_bytes(&p.to_bytes()).unwrap(), p);
     }
 
@@ -285,6 +293,9 @@ mod tests {
         let mut x = t.clone();
         x.inputs[0].spend_key = [2u8; 32];
         assert!(transfer_relation(&x).is_err(), "someone else's output");
+        let mut x = t.clone();
+        x.inputs[0].image_key = kgi([2u8; 32]);
+        assert!(transfer_relation(&x).is_err(), "another image key: another owner, so no fresh key images");
         let mut x = t.clone();
         x.inputs[0].amount = 6_000;
         x.outputs[0].amount = 7_000;

@@ -8,12 +8,12 @@
 //! | rows | hash | a | b | c |
 //! |---|---|---|---|---|
 //! | for each input: | | | | |
-//! | +0 | apk | k | 0 | 0 |
+//! | +0 | apk | kps | kgi | 0 |
 //! | +1 | owner (saved) | row above | rho | 0 |
 //! | +2 | amount in | r | 0 | amount limbs |
 //! | +3 | leaf | saved owner | row above | 0 |
 //! | +4..+35 | node, level 0..31 | row above, or sibling | the other | 0 |
-//! | +36 | key image | k | 0 | index low 16 bits, high 16 bits |
+//! | +36 | key image | kgi | 0 | index low 16 bits, high 16 bits |
 //! | +37..+39 | limbs 1 to 3 of the amount in, 16 bits each (limb 0 is checked on its own row) | | | |
 //! | for each output: | amount out, then its limbs 1 to 3 | r | 0 | amount limbs |
 //! | then 3 rows | balance check, one 16-bit limb carry a row | | | |
@@ -74,8 +74,10 @@ const B_KEY_IMAGE: usize = 4 + DEPTH;
 const B_LIMB: usize = 5 + DEPTH;
 
 // main columns after the Poseidon2 ones
+// kps, the prove-spend key, and kgi, the generate-image key, of the input
 const C_K: usize = P2W;
-const C_BIT: usize = C_K + 8;
+const C_G: usize = C_K + 8;
+const C_BIT: usize = C_G + 8;
 const C_IDX_LO: usize = C_BIT + 1;
 const C_IDX_HI: usize = C_IDX_LO + 1;
 const C_SAVED: usize = C_IDX_HI + 1;
@@ -214,6 +216,7 @@ pub fn public_values(p: &TransferPublic) -> Option<Vec<F>> {
 #[derive(Clone)]
 pub struct Input {
     pub spend_key: [u8; 32],
+    pub image_key: [u8; 32],
     pub rho: [u8; 32],
     pub amount: u64,
     pub randomness: [u8; 32],
@@ -253,7 +256,7 @@ impl Transfer {
             pq_root: self.pq_root,
             fee: self.fee,
             notes_hash: self.notes_hash,
-            key_images: self.inputs.iter().map(|i| p2::to_bytes(&p2::key_image(&r(&i.spend_key), i.leaf_index))).collect(),
+            key_images: self.inputs.iter().map(|i| p2::to_bytes(&p2::key_image(&r(&i.image_key), i.leaf_index))).collect(),
             outputs: self
                 .outputs
                 .iter()
@@ -268,7 +271,7 @@ impl Transfer {
     /// The witness with disabled slots filled in (zero keys and paths, zero amounts), in the canonical shape.
     fn padded(&self) -> Transfer {
         let mut t = self.clone();
-        let dummy_in = Input { spend_key: [0; 32], rho: [0; 32], amount: 0, randomness: [0; 32], leaf_index: 0, path: Vec::new() };
+        let dummy_in = Input { spend_key: [0; 32], image_key: [0; 32], rho: [0; 32], amount: 0, randomness: [0; 32], leaf_index: 0, path: Vec::new() };
         t.inputs.resize(MAX_INPUTS, dummy_in);
         t.outputs.resize(MAX_OUTPUTS, Output { owner_commitment: [0; 32], amount: 0, randomness: [0; 32] });
         t
@@ -286,11 +289,11 @@ impl Transfer {
         let mut inputs: Vec<[F; W]> = Vec::with_capacity(rows);
         let mut owners = Vec::new();
         for i in &this.inputs {
-            let k = r(&i.spend_key);
-            let apk = p2::apk(&k);
+            let (k, g) = (r(&i.spend_key), r(&i.image_key));
+            let apk = p2::apk(&k, &g);
             let owner = p2::owner_commitment(&apk, &r(&i.rho));
             let amount_c = p2::amount_commitment(i.amount, &r(&i.randomness));
-            inputs.push(state(p2::TAG_APK, &k, &Z, &Z7));
+            inputs.push(state(p2::TAG_APK, &k, &g, &Z7));
             inputs.push(state(p2::TAG_OWNER, &apk, &r(&i.rho), &Z7));
             inputs.push(state(p2::TAG_AMOUNT, &r(&i.randomness), &Z, &p2::limbs(i.amount)));
             inputs.push(state(p2::TAG_LEAF, &owner, &amount_c, &Z7));
@@ -304,7 +307,7 @@ impl Transfer {
             let mut c = Z7;
             c[0] = i.leaf_index & 0xffff;
             c[1] = i.leaf_index >> 16;
-            inputs.push(state(p2::TAG_KEY_IMAGE, &k, &Z, &c));
+            inputs.push(state(p2::TAG_KEY_IMAGE, &g, &Z, &c));
             for _ in 0..3 {
                 inputs.push([F::ZERO; W]);
             }
@@ -328,7 +331,7 @@ impl Transfer {
         let mut values = vec![F::ZERO; rows * WIDTH];
         let (mut idx_lo, mut idx_hi) = (0u32, 0u32);
         let mut saved = Z;
-        let mut k = Z;
+        let (mut k, mut g) = (Z, Z);
         let mut acc = [0i64; 4];
         let mut q = [0u32; 3];
         let mut carries = [0i64; 3];
@@ -340,6 +343,7 @@ impl Transfer {
             let (input, at) = (row / ROWS_PER_INPUT, row % ROWS_PER_INPUT);
             if in_block && at == B_APK {
                 k = r(&this.inputs[input].spend_key);
+                g = r(&this.inputs[input].image_key);
                 idx_lo = 0;
                 idx_hi = 0;
             }
@@ -355,6 +359,7 @@ impl Transfer {
             }
             for t in 0..8 {
                 v[C_K + t] = F::from_u32(k[t]);
+                v[C_G + t] = F::from_u32(g[t]);
                 v[C_SAVED + t] = F::from_u32(saved[t]);
             }
             v[C_IDX_LO] = F::from_u32(idx_lo);
@@ -567,10 +572,10 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         builder.when_first_row().assert_zero(col(C_IDX_LO));
         builder.when_first_row().assert_zero(col(C_IDX_HI));
 
-        // apk = H(k); unused inputs are zero
+        // apk = H(kps, kgi); unused inputs are zero
         for i in 0..8 {
             builder.when(sel(S_APK)).assert_eq(inp[i].clone(), col(C_K + i));
-            builder.when(sel(S_APK)).assert_zero(inp[8 + i].clone());
+            builder.when(sel(S_APK)).assert_eq(inp[8 + i].clone(), col(C_G + i));
         }
         for i in 16..23 {
             for z in [S_APK, S_OWNER, S_LEAF, S_NODE] {
@@ -594,9 +599,9 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         for i in 20..23 {
             builder.when(sel(S_AMOUNT)).assert_zero(inp[i].clone());
         }
-        // key image = H(k, leaf index), the index that the Merkle path's bits make
+        // key image = H(kgi, leaf index), the index that the Merkle path's bits make
         for i in 0..8 {
-            builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[i].clone(), col(C_K + i));
+            builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[i].clone(), col(C_G + i));
             builder.when(sel(S_KEY_IMAGE)).assert_zero(inp[8 + i].clone());
         }
         builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[16].clone(), col(C_IDX_LO));
@@ -683,8 +688,9 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         let mut t = builder.when_transition();
         let keep = AB::Expr::ONE - sel(N_APK);
         for i in 0..8 {
-            // one spend key in each input's block
+            // one kps and one kgi in each input's block
             t.assert_zero(keep.clone() * (col_next(C_K + i) - col(C_K + i)));
+            t.assert_zero(keep.clone() * (col_next(C_G + i) - col(C_G + i)));
             // the saved digest (the owner commitment)
             t.assert_eq(col_next(C_SAVED + i), col(C_SAVED + i) + sel(S_SAVE) * (out[i].clone() - col(C_SAVED + i)));
             // owner commitment of apk; leaf of (saved owner, amount commitment)

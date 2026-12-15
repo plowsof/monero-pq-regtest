@@ -110,6 +110,26 @@ Ethereum has less need for it: the EIP lets nodes drop old proofs after the weak
 their hash, and Ethereum nodes sync from a recent checkpoint. A Monero full node checks from genesis, so a proof for
 each day lets it drop block proofs and still check all history.
 
+Ethereum's execution layer is moving to a proof per block as well: under
+[EIP-8025](https://eips.ethereum.org/EIPS/eip-8025) (optional execution proofs, proposed for the Hegota fork)
+validators check zkEVM proofs instead of re-executing a block, with targets of 10 s proving, under 300 KiB and
+128-bit security ([EF, real-time proving](https://blog.ethereum.org/2025/07/10/realtime-proving)). Like the block
+proof here, the proofs travel beside the block, and a server-class prover makes them.
+
+**Against tevador's sketch** ([research-lab #167](https://github.com/monero-project/research-lab/issues/167)). It
+keeps a proof in every transaction and adds an optional aggregate πagg, folded "together with the previous aggregated
+proof", that "can lag behind the chain tip"; new nodes check the latest πagg and the transaction proofs after it.
+Lean Ethereum does not do this: its recursion aggregates the signatures of one slot, not history. The one-proof-a-day
+design is πagg with two choices made:
+
+| | πagg (#167) | one proof per day (here) |
+|---|---|---|
+| depth of recursion | unbounded: each πagg folds the previous one. krado-dev (#167): "Unbounded recursion is a heuristic assumption for us too" | bounded: each day is its own proof, folded as a balanced tree, so about 20 layers from a transaction proof to the day's proof (about 8 within a block of 42, 10 for 720 blocks, a few to close); a year is 365 proofs, not one chain of them |
+| transaction proofs once covered | not said | dropped: only the day's proof is kept |
+| schedule | lags the tip, no fixed range | one per 720 blocks, so every node agrees which proof replaces which blocks |
+| sync a year | the latest πagg, then the proofs after it | 365 proofs (18 ms each), then the proofs after the last |
+| if folding falls behind | nodes keep the transaction proofs | the same |
+
 Both use the same parameters as the rest of this page:
 
 **One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
@@ -209,7 +229,7 @@ checkpoints, so a real sync today is much faster than 40 h.
 | hash output | - | 8 KoalaBear elements (about 248 bits): about 124 bits of classical collision resistance, 83 quantum (BHT). Below 128: a wider digest is the next change |
 | zero-knowledge | ring signature (16 members) + RingCT | full: hiding FRI (salted Merkle commitments, random trace padding) on each transaction proof |
 | anonymity set | 16 ring members | every output in the PQ state (a Merkle tree membership proof) |
-| double spends | key image `x * Hp(P)` | PQ key image `H(KEY_IMAGE; k, leaf index)`, proven inside the STARK |
+| double spends | key image `x * Hp(P)` | PQ key image `H(KEY_IMAGE; kgi, leaf index)`, proven inside the STARK; kgi is the generate-image key of Jamtis, so a view-all wallet sees spends |
 | notes (amounts, receiver) | ECDH, readable by a future quantum computer | X-Wing: ML-KEM-768 (FIPS 203, NIST level 3) + X25519, one ciphertext per transaction, laid out as in Jamtis |
 | trusted setup | none | none |
 | one proof per block | - | the block proof folds the transaction proofs with recursive STARKs, the same settings at every layer (proven bits above); bound to the block's transactions by a Poseidon2 hash chain, so it cannot be reused for another set, order or a changed one (tested). Whether the folding layers are zero-knowledge has not been checked; they only take in proofs that were public in the mempool, so they should have nothing secret to leak |
@@ -308,7 +328,7 @@ MRL's direction for addressing is tevador's Jamtis-PQ ([draft](https://gist.gith
 
 | Jamtis-PQ | this PoC | |
 |---|---|---|
-| key tiers: Master, ViewAll, ViewReceived, FilterAssist, AddrGen | the same tiers, the same tree (kps, svb, kgi, svr, dfa, sga, sct, self key) | like for like; ViewAll sees spends once the circuit takes kgi (next) |
+| key tiers: Master, ViewAll, ViewReceived, FilterAssist, AddrGen | the same tiers, the same tree (kps, svb, kgi, svr, dfa, sga, sct, self key) | like for like: the circuit proves the address key `H(kps, kgi)` and key images `H(kgi, leaf index)`, so ViewAll (svb, hence kgi) sees spends and only kps spends |
 | hybrid key exchange: Curve25519 + CSIDH-1024 | X-Wing: X25519 + ML-KEM-768 | **differs**: ML-KEM is a NIST standard and fast; CSIDH costs about 250 ms per matching output (tevador's figure) and has no Rust implementation. If MRL keeps CSIDH or MIKE, only this module changes |
 | one key exchange per transaction, self-send change | the same | like for like |
 | view tags for a filter-assist server (classical) | 3-byte view tags from the X25519 secret; FilterAssist holds only dfa | like for like |
@@ -317,7 +337,7 @@ MRL's direction for addressing is tevador's Jamtis-PQ ([draft](https://gist.gith
 | address index encrypted in the address tag (block cipher under sct, 24-bit address view tag) | the same (a 4-round Keccak Feistel on 16 bytes) | like for like |
 | unlinkable addresses (rerandomized keys), Janus protection | no: a KEM key cannot be rerandomized, so a wallet's addresses share keys and can be linked; Janus protection then has nothing to keep apart | **cannot with a KEM**. tevador's stage-3 sketch ([#167](https://github.com/monero-project/research-lab/issues/167)) has the same limit |
 | an address generator that cannot decrypt | yes: AddrGen holds sga and the public keys only | like for like, possible here because the keys are shared |
-| burning-bug protection (input context) | not needed: a key image is `H(k, leaf index)`, so two equal outputs are both spendable | different mechanism, same property |
+| burning-bug protection (input context) | not needed: a key image is `H(kgi, leaf index)`, so two equal outputs are both spendable | different mechanism, same property |
 
 Sizes and times ([notes.txt](bench/results/notes.txt), laptop, one thread):
 

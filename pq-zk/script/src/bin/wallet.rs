@@ -118,7 +118,7 @@ fn keep(w: &mut WalletFile, keys: &Keys, s: Seen, o: jt::Opened, received: Optio
         rho: hex::encode(o.rho),
         amount: o.amount,
         randomness: hex::encode(o.randomness),
-        key_image: hex::encode(tr::key_image(&keys.spend_key(), s.index)),
+        key_image: hex::encode(keys.key_image(s.index)),
         spent: false,
         origin: s.origin,
         address_index: received.map(|r| r.address_index),
@@ -355,7 +355,8 @@ fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str,
     let inputs: Vec<SpentOutput> = chosen
         .iter()
         .map(|o| SpentOutput {
-            spend_key: keys.spend_key(),
+            spend_key: keys.kps,
+            image_key: keys.kgi,
             rho: h32(&o.rho),
             amount: o.amount,
             randomness: h32(&o.randomness),

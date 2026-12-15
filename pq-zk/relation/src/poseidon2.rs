@@ -111,8 +111,9 @@ pub fn limbs(amount: u64) -> [u32; 7] {
     c
 }
 
-pub fn apk(k: &Digest) -> Digest {
-    hash(TAG_APK, k, &Z, &Z7)
+/// The address key: from the prove-spend key kps and the generate-image key kgi (Jamtis's two spend-side keys).
+pub fn apk(kps: &Digest, kgi: &Digest) -> Digest {
+    hash(TAG_APK, kps, kgi, &Z7)
 }
 pub fn owner_commitment(apk: &Digest, rho: &Digest) -> Digest {
     hash(TAG_OWNER, apk, rho, &Z7)
@@ -126,7 +127,8 @@ pub fn leaf(owner: &Digest, amount_c: &Digest) -> Digest {
 pub fn node(left: &Digest, right: &Digest) -> Digest {
     hash(TAG_NODE, left, right, &Z7)
 }
-/// One key image per output: the leaf index (below 2^32) fixes the output, `k` the owner.
+/// One key image per output: the leaf index (below 2^32) fixes the output, the generate-image key kgi the owner.
+/// kgi alone makes key images, so a view-all wallet sees spends; spending also needs kps.
 pub fn key_image(k: &Digest, index: u32) -> Digest {
     let mut c = Z7;
     c[0] = index & 0xffff;
@@ -190,6 +192,6 @@ mod tests {
     #[test]
     fn domains_differ() {
         let k: Digest = [5; 8];
-        assert_ne!(apk(&k), key_image(&k, 0));
+        assert_ne!(apk(&k, &k), key_image(&k, 0));
     }
 }

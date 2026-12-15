@@ -20,7 +20,7 @@
 //! |---|---|---|
 //! | kps, prove-spend | sm | spend (Master tier) |
 //! | svb, view-balance | sm | see everything the wallet receives, change included (ViewAll tier) |
-//! | kgi, generate-image | svb | make key images (so ViewAll also sees spends, once the circuit takes kgi) |
+//! | kgi, generate-image | svb | make key images (so ViewAll also sees spends) |
 //! | self key | svb | find change and migrations |
 //! | svr, view-received | svb | see payments received, not change (ViewReceived tier) |
 //! | ML-KEM-768 key (seeds d, z) | svr | open the notes of payments received |
@@ -83,10 +83,34 @@ pub struct Keys {
     pub view: ViewReceived,
 }
 
-/// The address key in the owner commitment. Until the transfer circuit takes kgi, it is H(kps) and key images
-/// come from kps.
-pub fn owner_key(kps: &[u8; 32], _kgi: &[u8; 32]) -> [u8; 32] {
-    tr::apk(kps)
+/// The address key in the owner commitment: H(kps, kgi). Key images are H(kgi, leaf index).
+pub fn owner_key(kps: &[u8; 32], kgi: &[u8; 32]) -> [u8; 32] {
+    tr::apk(kps, kgi)
+}
+
+/// The ViewAll tier: everything the wallet receives, change included, and which outputs are spent; it cannot spend.
+#[derive(Clone)]
+pub struct ViewAll {
+    pub svb: [u8; 32],
+    pub kgi: [u8; 32],
+    pub self_key: [u8; 32],
+    pub view: ViewReceived,
+}
+
+impl ViewAll {
+    /// From the view-balance secret and the wallet's address key (public: every address carries it).
+    pub fn from_secret(svb: &[u8; 32], apk: [u8; 32]) -> Self {
+        let svr = h("jamtis_pq view received secret", &[svb]);
+        ViewAll {
+            svb: *svb,
+            kgi: h("jamtis_pq generate image key", &[svb]),
+            self_key: h("jamtis_pq self send key", &[svb]),
+            view: ViewReceived::from_secret(&svr, apk),
+        }
+    }
+    pub fn key_image(&self, leaf_index: u64) -> [u8; 32] {
+        tr::key_image(&self.kgi, leaf_index)
+    }
 }
 
 impl Keys {
@@ -94,13 +118,15 @@ impl Keys {
         let kps = h("jamtis_pq prove spend key", &[sm]);
         let svb = h("jamtis_pq view balance secret", &[sm]);
         let kgi = h("jamtis_pq generate image key", &[&svb]);
-        let self_key = h("jamtis_pq self send key", &[&svb]);
-        let svr = h("jamtis_pq view received secret", &[&svb]);
-        Keys { kps, svb, kgi, self_key, view: ViewReceived::from_secret(&svr, owner_key(&kps, &kgi)) }
+        let v = ViewAll::from_secret(&svb, owner_key(&kps, &kgi));
+        Keys { kps, svb, kgi: v.kgi, self_key: v.self_key, view: v.view }
     }
-    /// The key that spends (in the circuit) and makes key images, until the circuit takes kgi.
-    pub fn spend_key(&self) -> [u8; 32] {
-        self.kps
+    pub fn view_all(&self) -> ViewAll {
+        ViewAll { svb: self.svb, kgi: self.kgi, self_key: self.self_key, view: self.view.clone() }
+    }
+    /// A key image of the wallet: what the ViewAll tier (svb, so kgi) compares with the chain's to see spends.
+    pub fn key_image(&self, leaf_index: u64) -> [u8; 32] {
+        tr::key_image(&self.kgi, leaf_index)
     }
 }
 
@@ -554,6 +580,10 @@ mod tests {
         // Alice's ViewReceived does not see her change; her ViewAll (self key) does
         assert!(scan_received(&alice.view, &s).0.is_empty());
         assert_eq!(scan_change(&alice.self_key, &alice.view.apk, &s), vec![(0, opened[0])]);
+        // a ViewAll tier from svb alone (and the public address key) sees the change and the key images to spot spends
+        let va = ViewAll::from_secret(&alice.svb, alice.view.apk);
+        assert_eq!(scan_change(&va.self_key, &va.view.apk, &s), vec![(0, opened[0])]);
+        assert_eq!(va.key_image(5), alice.key_image(5));
         // nobody else sees anything
         let carol = Keys::from_master(&[3; 32]);
         assert!(scan_received(&carol.view, &s).0.is_empty());

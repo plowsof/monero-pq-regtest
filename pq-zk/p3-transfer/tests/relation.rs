@@ -61,6 +61,15 @@ fn someone_elses_output_refused() {
 
 #[test]
 #[should_panic]
+fn another_image_key_refused() {
+    // a wrong kgi would give fresh key images for an output already spent: the owner commitment refuses it
+    let mut t = sample::transfer(2, 1, 1);
+    t.inputs[1].image_key[0] ^= 1;
+    constraints_hold(&t);
+}
+
+#[test]
+#[should_panic]
 fn same_output_twice_needs_the_same_key_image() {
     // spending one output twice in a transfer gives two equal key images: the node refuses those (not the proof)
     let mut t = sample::transfer(2, 1, 1);

@@ -118,6 +118,7 @@ fn prove_dedicated(t: &pq_relation::transfer::Transfer) -> Result<(Vec<u8>, Gues
             .iter()
             .map(|i| p3::Input {
                 spend_key: i.spend_key,
+                image_key: i.image_key,
                 rho: i.rho,
                 amount: i.amount,
                 randomness: i.randomness,

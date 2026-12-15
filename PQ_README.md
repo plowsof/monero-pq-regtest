@@ -71,7 +71,7 @@ post-quantum.
   the hash of the outputs' notes, so a relay cannot swap them.
 - **Self-notes**: a migration pays the wallet itself, so its note is 40 bytes (key image and amount, masked with
   keys from the wallet's self key), with no ML-KEM ciphertext.
-- **PQ transfers**: Merkle paths over all PQ outputs, ownership, key images `H(k || leaf index)` and the amount
+- **PQ transfers**: Merkle paths over all PQ outputs, ownership (address key `H(kps, kgi)`), key images `H(kgi || leaf index)` and the amount
   balance.
 - **Wallet protocol laid out as in Jamtis-PQ** (`pq-zk/script/src/jamtis.rs`): the Jamtis key tiers (Master,
   ViewAll, ViewReceived, FilterAssist, AddrGen), `xmrq` addresses with an encrypted index and a 120-bit checksum,
