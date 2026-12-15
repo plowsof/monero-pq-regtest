@@ -57,6 +57,7 @@ YEAR_BLOCK = per_year(NOTES + STATEMENT, BLOCK_PROOF)
 RANGE_PROOF = 340370
 YEAR_RANGE = per_year(NOTES + STATEMENT) + 365 * RANGE_PROOF
 RANGE_TX = YEAR_RANGE / (TX_DAY * 365)
+YEAR_80K = per_year(80e3)  # what-if: a whole transaction of 80 KB, proof in every transaction
 RANGE_CHECK = 0.0227  # p3-range.txt, server
 
 
@@ -124,7 +125,9 @@ def panels(name, title, subtitle, blocks, note):
 
 def chain_growth():
     years = [y / 4 for y in range(0, 21)]
-    lines = [(N_EVERY, YEAR_EVERY, EVERY, "-", 0), (N_BLOCK, YEAR_BLOCK, BLOCK, "-", 0),
+    lines = [(N_EVERY, YEAR_EVERY, EVERY, "-", 0),
+             ("PQ, every tx, if a tx were 80 KB", YEAR_80K, EVERY, (0, (1, 2)), 0),
+             (N_BLOCK, YEAR_BLOCK, BLOCK, "-", 0),
              (N_RANGE, YEAR_RANGE, RANGE, (0, (4, 2.5)), 9),
              (N_TODAY, YEAR_TODAY, TODAY, "-", -9)]
     fig, ax = plt.subplots(figsize=(9.6, 5.2), dpi=150)
@@ -152,7 +155,7 @@ def chain_growth():
         ax.spines[side].set_color(GRID)
     fig.text(0.012, 0.97, "Full node size, if today's transactions were post-quantum", fontsize=13.5,
              fontweight="bold", va="top")
-    fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year). One proof per day: each block is still\nproven and checked as it arrives; only one proof a day is kept.", fontsize=10,
+    fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year). One proof per day: blocks still proven and\nchecked as they arrive, one proof a day kept. A proof in every tx folded daily gives the same line.", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB.\n"
              "PQ: 1 in -> 2 out, 128 bits by query count (67-83 proven); p3-transfer-canonical.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
