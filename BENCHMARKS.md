@@ -239,10 +239,26 @@ thread, 1 in -> 2 out):
 | check | 11 ms | 14 ms |
 | peak RAM | 21 MB | 24 MB |
 
-Still to do: the folding layers. The recursion library does its arithmetic at degree 8 but has no degree-8
-configurations, and its Poseidon2 table accepts only degrees 2, 4 and 5; both need adding. The Poseidon2 digest (8
-elements, about 124 bits of collision resistance) also needs widening to reach 128. Until then, every figure on this
-page is at degree 4.
+The block proof at degree 8 now works too (feature `d8` in [pq-zk/p3-block](pq-zk/p3-block)). The recursion library
+had no degree-8 configurations; our patch adds them the way it already handles degree 5 (base-field Poseidon2 tables,
+a degree-8 FRI backend, binary and salted suites), plus three fixes that degree 8 was the first to need. Every layer
+is then proven to at least 128 bits: 131 for a transaction proof (58 queries), 128.7 for a folding layer (blowup 4,
+114 queries), 131 for the root (blowup 16, 58 queries). At degree 8 the query term sets these figures; the field-size
+term is about 2^-166 at the heights measured (folding layers up to 2^17 rows, the root 2^16), so taller circuits do
+not lower them.
+
+First measurements, on the laptop with 2 threads (a server comparison with degree 4 is still to do):
+
+| block of 4 transactions, degree 8 | |
+|---|---|
+| block proof | 521 KB (at degree 4, a block proof is about 340-350 KB) |
+| folding, chain step to root | 280 s |
+| check | 30 ms |
+| peak RAM | 4.0 GB |
+| block test (changed statement refused) | passes |
+
+Still to do: the server measurements, range proofs and bundles at degree 8, and a wider Poseidon2 digest (8 elements,
+about 124 bits of collision resistance) to reach 128 there too. Every other figure on this page is at degree 4.
 
 ## Developer
 
