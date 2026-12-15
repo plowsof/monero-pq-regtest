@@ -116,7 +116,9 @@ transactions' own proofs. Sources: [p3-range.txt](bench/results/p3-range.txt),
 
 ## Wallet user
 
-| | Monero today | PQ (both designs) |
+The wallet's side is the same in every PQ design.
+
+| | Monero today | PQ (all designs) |
 |---|---|---|
 | make a transaction | **0.06 s** | 0.9 s on a laptop, one thread |
 | peak RAM | **12 MB** | 21 MB |
@@ -131,15 +133,16 @@ transactions' own proofs. Sources: [p3-range.txt](bench/results/p3-range.txt),
 
 ## Node operator
 
-| | Monero today | PQ, proof in every transaction | PQ, one proof per block |
-|---|---|---|---|
-| on chain per transaction | **1.5 KB** | 188 KB | 10.8 KB (8.2 KB share of the block proof + 2.6 KB notes and statement) |
-| chain growth a day | **77 MB** | 5.7 GB | 330 MB, computed |
-| full node in 5 years | **440 GB** | 10.7 TB | 900 GB, computed |
-| relay traffic a day (each transaction once) | **77 MB** | 5.7 GB | 5.7 GB (the proofs are still relayed) |
-| CPU a day, checking | 6.6 min | **5.7 min** | 5.7 min for relayed transactions + 18 s for blocks |
-| sync one year: download at 100 Mbit/s | **37 min** | 46 h | 2.7 h, computed |
-| sync one year: full re-check, one thread | 40 h | 34 h | **1.8 h**, computed |
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
+|---|---|---|---|---|
+| on chain per transaction | **1.5 KB** | 188 KB | 10.8 KB (8.2 KB share of the block proof + 2.6 KB notes and statement) | 2.6 KB, computed (notes and statement; the proofs are about 11 bytes) |
+| chain growth a day | **77 MB** | 5.7 GB | 330 MB, computed | 79 MB, computed |
+| full node in 5 years | **440 GB** | 10.7 TB | 900 GB, computed | 443 GB, computed |
+| held until the day's proof replaces them | - | - | - | the day's block proofs, about 250 MB |
+| relay traffic a day (each transaction once) | **77 MB** | 5.7 GB | 5.7 GB (the proofs are still relayed) | 5.7 GB |
+| CPU a day, checking | 6.6 min | **5.7 min** | 5.7 min for relayed transactions + 18 s for blocks | the same, + 23 ms for the day's proof |
+| sync one year: download at 100 Mbit/s | **37 min** | 46 h | 2.7 h, computed | 38 min, computed |
+| sync one year: checking the proofs, one thread | 40 h | 34 h | 1.8 h, computed | **8 s** (365 proofs of 23 ms), computed; recomputing the hash chain from the stored statements comes on top, as for one proof per block |
 
 The sync rows compare a full re-check on one thread. monerod today uses every core and skips most checks below its
 checkpoints, so a real sync today is much faster than 40 h.
@@ -148,19 +151,20 @@ checkpoints, so a real sync today is much faster than 40 h.
 
 ## Miner (block producer)
 
-| | Monero today | PQ, proof in every transaction | PQ, one proof per block |
-|---|---|---|---|
-| proof-of-work | unchanged | unchanged | unchanged |
-| extra work per block | none | none | fold 42 proofs: **106 s** on a 36-core server, 18.5 GB RAM; 154 s and 20.6 GB on a 22-core one with the canonical shape |
-| left to do after the last transaction arrives | none | none | 20 s if it folds as transactions arrive, but that spreads 200 s of work over a 120 s block: this server cannot keep up, one about 1.7 times faster can |
-| hardware | any | any | a server (this one rents for about $0.14 an hour) |
-| open question | - | - | P2Pool and small miners need the block proof too: who makes it, and how fast |
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
+|---|---|---|---|---|
+| proof-of-work | unchanged | unchanged | unchanged | unchanged |
+| extra work per block | none | none | fold 42 proofs: **106 s** on a 36-core server, 18.5 GB RAM; 154 s and 20.6 GB on a 22-core one with the canonical shape | the same |
+| left to do after the last transaction arrives | none | none | 20 s if it folds as transactions arrive, but that spreads 200 s of work over a 120 s block: this server cannot keep up, one about 1.7 times faster can | the same |
+| the day's proof | - | - | - | one fold per new block, a few seconds on a server; anyone can do it from public data, with no deadline |
+| hardware | any | any | a server (this one rents for about $0.14 an hour) | the same |
+| open question | - | - | P2Pool and small miners need the block proof too: who makes it, and how fast | the same; a variant without block proofs (a proof in every transaction, folded daily) leaves miners unchanged, at the cost of big blocks |
 
 ![Miner](bench/charts/miner.png)
 
 ## Cryptographer
 
-| | Monero today | PQ (both designs) |
+| | Monero today | PQ (all designs) |
 |---|---|---|
 | hardness assumption | discrete log on Ed25519: broken by Shor's algorithm | collision resistance of Poseidon2 (proofs); Module-LWE (ML-KEM-768, notes) |
 | soundness | about 128 bits classical, none against a quantum computer | 128 bits by the usual count (FRI queries at the Johnson bound: blowup 16, 56 queries, 16 bits of grinding). **Strictly proven (BCIKS20, which adds a term for the field size): 83 bits for a transaction proof, 74 for a folding layer, 67 for the root layer.** The field (KoalaBear^4, about 2^124) is too small. **Fix under way: a degree-8 field (about 2^248) gives 131 bits on every layer; the transaction proof already runs with it (see "Getting to 128 bits proven" below)** |
@@ -205,13 +209,13 @@ page is at degree 4.
 
 ## Developer
 
-| | Monero today | PQ, proof in every transaction | PQ, one proof per block |
-|---|---|---|---|
-| prover | - | dedicated AIR in Plonky3 (Rust), [pq-zk/p3-transfer](pq-zk/p3-transfer) | + Plonky3 recursion, patched: [pq-zk/p3-block](pq-zk/p3-block) |
-| verifier in monerod | C++ | separate Rust binary called by monerod (`pq-verify`) | same; one block verifier per number of transactions (1 to 256), made ahead of time (`pq-block-verify --make-pin N`), never while checking a block |
-| full regtest test (migrations, transfers, replays, rollback, restart) | - | passes | passes, with a block proof submitted through monerod |
-| audits | years of them | none | none |
-| proof formats | - | 1 per transaction shape (inputs x outputs) | 1 per list of shapes in a block; a constant verifier is not built yet |
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
+|---|---|---|---|---|
+| prover | - | dedicated AIR in Plonky3 (Rust), [pq-zk/p3-transfer](pq-zk/p3-transfer) | + Plonky3 recursion, patched: [pq-zk/p3-block](pq-zk/p3-block) | + `RangeAccumulator`, folding block proofs as they arrive |
+| verifier in monerod | C++ | separate Rust binary called by monerod (`pq-verify`) | same; one block verifier per number of transactions (1 to 256), made ahead of time (`pq-block-verify --make-pin N`), never while checking a block | not in monerod yet |
+| tests | - | full regtest test passes (migrations, transfers, replays, rollback, restart) | the same, with a block proof submitted through monerod | in the prover library: blocks left out, twice, swapped or out of order, another start and a forged count are refused, also by the circuit itself |
+| audits | years of them | none | none | none |
+| proof formats | - | 1 for every transaction (the canonical shape: 4 inputs, 16 outputs) | 1 per number of transactions in a block | 1 per list of block sizes in the range; a constant verifier is not built yet |
 
 ## One verifier per number of transactions
 
