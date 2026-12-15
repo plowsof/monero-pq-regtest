@@ -73,7 +73,8 @@ old blocks. What each design means for a wallet, a node and a miner:
 - `src/pq_migration/pq_hf16.hpp` and `pq_hf16_monero.cpp`: the upstream equations and state machine, with two changes:
   - `MigrationConfig::delay` can be set with `--pq-migration-delay <seconds>` (default 2 years).
   - Equation 11, the post-quantum amount commitment, is not written upstream, because no post-quantum primitive is
-    chosen yet. Here it is a hash commitment: `Keccak256("pq_amount_commitment" || a (8 bytes LE) || r)`, `r` 32 bytes.
+    chosen yet. Here it is a hash commitment, Poseidon2 `H(AMOUNT; r, a)` over KoalaBear (`poseidon2.h`, `r` from 32
+    bytes), so the PQ transfer proofs can open it inside the STARK.
 - `src/pq_migration/pq_migration.cpp`: builds the legacy state from the node's own chain, in chain order (each block's
   miner tx, then its txs). It scans for the outputs of the given keys the way wallet2 does (main address and
   subaddresses), builds the witness, and merges migrations with `apply_migration_transactions`. Merges are logged and

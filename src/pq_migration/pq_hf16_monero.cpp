@@ -641,8 +641,8 @@ bool (*MigrationProof::zk_verify_hook)(const Statement&, const std::vector<std::
 bool (*PQTransferProof::verify_hook)(const PQState&, const PQTransferTransaction&) = nullptr;
 
 // 11. New output. The post-quantum primitives are not chosen yet, so this proof of concept uses a hash commitment:
-// pq_amount_commitment = Keccak256("pq_amount_commitment" || a, 8 bytes little endian || pq_amount_randomness),
-// with 32 bytes of randomness. Binding and hiding rest on Keccak only.
+// pq_amount_commitment = Poseidon2 H(AMOUNT; r, a as 4 x 16 bits), r from 32 bytes of randomness (poseidon2.h), the
+// same hash the PQ transfer proofs open. Binding and hiding rest on Poseidon2 only.
 bool equation_11_new_output(
   const PQAmountCommitment& pq_amount_commitment,
   std::uint64_t a,

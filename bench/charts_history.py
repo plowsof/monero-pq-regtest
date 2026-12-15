@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Charts for BENCHMARKS.md: today's Monero against the post-quantum proof of concept.
+"""Charts for HISTORY.md: how the proof of concept got here (SP1, rounds 1-5, the first per-block design).
 
 Every number below comes from a file in bench/results/ or from Monero mainnet (see BENCHMARKS.md for each source).
-Run: python3 bench/charts.py   (writes bench/charts/*.png)
+Run: python3 bench/charts_history.py   (writes bench/charts/history/*.png)
 """
 import os
 
@@ -12,7 +12,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charts")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charts", "history")
 TODAY = "#262626"   # today's Monero
 PQ = "#2f6fd6"      # post-quantum, as built
 PQ_LIGHT = "#8fb2ea"  # post-quantum options that are estimates or not the default
