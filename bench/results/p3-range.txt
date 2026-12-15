@@ -1,0 +1,13 @@
+Range proof: block proofs chained across blocks, folded into one proof (128 bits)
+Laptop Intel i5-10210U, RAYON_NUM_THREADS=2, 15 Dec 2026: examples/range 2 2
+
+4 transfer proofs: 2.1s
+block 0: 2 transfers, proof 340338 bytes, 89.4s
+block 1: 2 transfers, proof 344754 bytes, 96.9s
+refused: blocks not chained in order
+  blocks folded to 1: 13.6s
+  range root re-proved small: 47.9s
+range proof: 342800 bytes for 2 blocks (4 transfers), replacing 685092 bytes of block proofs; folding 61.5s; check 19.0ms
+refused for a changed statement
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 6:59.50
+	Maximum resident set size (kbytes): 2094528

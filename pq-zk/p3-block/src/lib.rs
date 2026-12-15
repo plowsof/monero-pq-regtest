@@ -86,7 +86,12 @@ fn link_in_circuit(b: &mut CircuitBuilder<Challenge>, statement: &[Target]) -> V
 
 /// The statement a block proof is checked against: [h_0, h_n, n] for these transfer statements, h_0 = 0.
 pub fn block_statement<'a>(statements: impl IntoIterator<Item = &'a [F]>) -> Vec<F> {
-    let start = [F::ZERO; CHAIN];
+    block_statement_from([F::ZERO; CHAIN], statements)
+}
+
+/// The statement of a block whose chain starts where the previous block's ended (`start`), so that block proofs in
+/// a row fold into one proof for the whole range: [start, end, number of transfers].
+pub fn block_statement_from<'a>(start: [F; CHAIN], statements: impl IntoIterator<Item = &'a [F]>) -> Vec<F> {
     let (mut h, mut n) = (start, 0u64);
     for s in statements {
         h = link(&h, s);
@@ -220,13 +225,23 @@ fn shrink(a: &Node) -> Result<Node, E> {
 /// One proof for all the leaves, in order. The leaves, and then each level's pairs, are proved in parallel.
 /// `log` gets a line per layer.
 pub fn prove_block(leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node, E> {
+    prove_block_from([F::ZERO; CHAIN], leaves, log)
+}
+
+/// The end of a proof's chain: where the next block's chain starts.
+pub fn chain_end(statement: &[F]) -> [F; CHAIN] {
+    statement[CHAIN..2 * CHAIN].try_into().unwrap()
+}
+
+/// A block proof whose chain starts at `start` (the previous block's end).
+pub fn prove_block_from(start: [F; CHAIN], leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node, E> {
     use rayon::prelude::*;
     if leaves.is_empty() {
         return Err("no transfers".into());
     }
     let t = std::time::Instant::now();
     let mut prevs = Vec::with_capacity(leaves.len());
-    let mut h = [F::ZERO; CHAIN];
+    let mut h = start;
     for l in leaves {
         prevs.push(h);
         h = link(&h, &l.statement);
@@ -270,6 +285,11 @@ impl Accumulator {
         Self::default()
     }
 
+    /// For a block whose chain starts at the previous block's end.
+    pub fn starting_at(start: [F; CHAIN]) -> Self {
+        Self { stack: Vec::new(), next_prev: Some(start) }
+    }
+
     pub fn push(&mut self, leaf: &Leaf) -> Result<(), E> {
         let prev = self.next_prev.unwrap_or([F::ZERO; CHAIN]);
         let mut node = (0u32, chain_leaf(leaf, &prev)?);
@@ -290,6 +310,34 @@ impl Accumulator {
         }
         shrink(&acc)
     }
+}
+
+/// One proof for a row of block proofs, each chained from the one before (`prove_block_from`): it proves every
+/// transfer of the range, so the block proofs can be dropped. Pairs are folded in parallel, then the root is
+/// re-proved small. Blocks out of order, or not chained, cannot be folded.
+pub fn prove_range(blocks: Vec<Node>, log: &mut dyn FnMut(String)) -> Result<Node, E> {
+    use rayon::prelude::*;
+    if blocks.is_empty() {
+        return Err("no blocks".into());
+    }
+    for w in blocks.windows(2) {
+        if w[0].statement[CHAIN..2 * CHAIN] != w[1].statement[..CHAIN] {
+            return Err("blocks not chained in this order".into());
+        }
+    }
+    let mut level = blocks;
+    while level.len() > 1 {
+        let t = std::time::Instant::now();
+        let odd = if level.len() % 2 == 1 { level.pop() } else { None };
+        let mut next: Vec<Node> = level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?;
+        next.extend(odd);
+        level = next;
+        log(format!("blocks folded to {}: {:.1?}", level.len(), t.elapsed()));
+    }
+    let t = std::time::Instant::now();
+    let root = shrink(&level.pop().unwrap())?;
+    log(format!("range root re-proved small: {:.1?}", t.elapsed()));
+    Ok(root)
 }
 
 pub fn proof_bytes(n: &Node) -> usize {
