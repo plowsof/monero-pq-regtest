@@ -18,7 +18,8 @@ block), with a PQ transaction of 1 input and 2 outputs:
 | a wallet makes a transaction in | **0.06 s** | 0.9 s | 0.9 s | 0.9 s |
 | a node checks | 13 ms a transaction | **11 ms** a transaction | 33 ms a block | 33 ms a block |
 
-hf16_pq specifies the migration; the transfer proofs and the block and day proofs are this PoC's additions (see
+hf16_pq specifies the migration; its payment protocol and proof system are still open, and the transfer proofs and
+the block and day proofs are this PoC's attempt at them (see
 [hf16_pq as written](BENCHMARKS.md#hf16_pq-as-written-and-what-this-poc-adds)). The proofs are set for 128 bits by
 the usual FRI count, but strictly proven they reach only 67 to 83 bits; a degree-8 field fixes it and is under way
 ([Getting to 128 bits proven](BENCHMARKS.md#getting-to-128-bits-proven)).

@@ -24,10 +24,13 @@ charts: [bench/charts.py](bench/charts.py). Earlier stages (SP1, 100-bit setting
 
 [perfect-daemon's `hf16_pq`](https://github.com/perfect-daemon/monero-enhanced/tree/master/hf16_pq) specifies the
 migration: the equations that move a legacy output to a post-quantum one, and the state machine that applies them
-(paths 1 to 3: spend key, spend and view key, seed). As written, the migration is **transparent**: the "proof" is the
-witness itself, keys and seed in the clear. No proof system is chosen, and the post-quantum amount commitment
-(Equation 11) is left open. That design runs here as written (`pq_migrate`), measured with `pq-bench` (medians, one
-laptop thread, [PQ_README.md](PQ_README.md#benchmark-of-the-transparent-kind)):
+(paths 1 to 3: spend key, spend and view key, seed), with the properties a migration proof must have, soundness and
+zero-knowledge among them. Its own status: "Migration PoC: done. Post-quantum payment protocol: WIP." Its open items
+include picking a post-quantum proof system for the migration (TODO 2), post-quantum primitives (TODO 3) and the
+payment protocol (TODO 5); the amount commitment of Equation 11 is left as `commit(a, r)`. Until a proof system is
+picked, its PoC checks the equations in the clear: the witness, keys or seed included, is the "proof". That runs here
+as written (`pq_migrate`), measured with `pq-bench` (medians, one laptop thread,
+[PQ_README.md](PQ_README.md#benchmark-of-the-transparent-kind)):
 
 | hf16_pq migration, as written | size | make | check | what it reveals |
 |---|---|---|---|---|
@@ -35,18 +38,18 @@ laptop thread, [PQ_README.md](PQ_README.md#benchmark-of-the-transparent-kind)):
 | path 2 (spend + view key) | 242 B | 0.70 ms | 0.43 ms | both keys |
 | path 3 (seed) | 347 B | 0.72 ms | 0.44 ms | the seed |
 
-Everything else on this page is added by this PoC, on top of that migration:
+Everything else on this page is this PoC's attempt at those open items:
 
 | added here | why | measured |
 |---|---|---|
-| Equation 11 as a Poseidon2 hash commitment `H(AMOUNT; r, a)` | needed to open amounts inside a STARK | - |
-| migration by STARK (SP1), keys kept by the wallet | the transparent migration reveals keys | about 790-805 KB, 3 min and 27 GB on a 44-thread server ([round8-full.txt](bench/results/round8-full.txt)); not zero-knowledge |
-| PQ transfers after the migration, proved by a dedicated zero-knowledge STARK | hf16_pq specifies moving outputs, not spending them afterwards | 185 KB, 0.9 s, checked in 11 ms |
+| Equation 11 as a Poseidon2 hash commitment `H(AMOUNT; r, a)` | TODO 3; opens inside a STARK | - |
+| migration by STARK (SP1), keys kept by the wallet | TODO 2 | about 790-805 KB, 3 min and 27 GB on a 44-thread server ([round8-full.txt](bench/results/round8-full.txt)); sound, but not zero-knowledge, so it does not yet meet the spec's zero-knowledge property |
+| PQ transfers (PQ key image, Merkle membership, ML-KEM-768 notes), proved by a dedicated zero-knowledge STARK | TODO 5, the payment protocol | 185 KB, 0.9 s, checked in 11 ms |
 | one canonical transaction shape | one verifier for every transaction | +2% size |
 | one proof per block, one proof per day, mempool bundles | chain growth (from Lean Ethereum's EIP-8288) | the tables below |
 
-So none of the PQ designs below is hf16_pq itself: they are ways to make and store transactions once outputs have
-migrated. "Proof in every transaction" is the closest to it; its proof system is this PoC's choice.
+So none of the PQ designs below is hf16_pq itself: they are one possible answer to its open payment protocol, with
+proof systems this PoC chose. "Proof in every transaction" is the simplest; the others change how proofs are stored.
 
 ## The trade-off in one table
 
