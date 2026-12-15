@@ -1,6 +1,6 @@
 # Post-quantum Monero against Monero today
 
-Three designs, each at its best, compared for the people who would live with them: a wallet user, a node operator,
+Four designs, each at its best, compared for the people who would live with them: a wallet user, a node operator,
 a miner, a cryptographer and a developer.
 
 - **Monero today**: elliptic-curve ring signatures (CLSAG) and range proofs (Bulletproofs+). Small and fast, but a
@@ -9,8 +9,11 @@ a miner, a cryptographer and a developer.
   node checks it and keeps it. Runs end to end in monerod on regtest.
 - **PQ, one proof per block**: wallets make the same proof and nodes check it when it is relayed. The block producer
   then folds all of a block's proofs into one block proof, and only that one is kept on the chain.
+- **PQ, one proof per block + one range proof a day**: as above, and each day's block proofs are folded into one
+  range proof; nodes then drop the day's block proofs. The best of the four on size: chain growth about today's.
+  Proposed as a later step in Ethereum's EIP-8288 ([see below](#from-lean-ethereum-one-proof-a-day-and-bundles-in-the-mempool)).
 
-Both PQ designs are hash-based (Poseidon2 STARKs, no trusted setup), set for 128 bits by the usual count of FRI
+All PQ designs are hash-based (Poseidon2 STARKs, no trusted setup), set for 128 bits by the usual count of FRI
 queries; strictly proven, that is only 67 to 83 bits (see the cryptographer table), less than Monero
 today. Volume is today's mainnet: 30,347 transactions a day, about 42 a block, held flat. A PQ transaction here is
 1 in -> 2 out. Every figure is measured (laptop: Intel i5-10210U, one thread; server: rented 36-core Xeon
@@ -19,16 +22,17 @@ charts: [bench/charts.py](bench/charts.py). Earlier stages (SP1, 100-bit setting
 
 ## The trade-off in one table
 
-| | Monero today | PQ, proof in every transaction | PQ, one proof per block |
-|---|---|---|---|
-| safe against a quantum computer | **no** | yes | yes |
-| on chain per transaction | **1.5 KB** | 188 KB | 10.8 KB |
-| chain growth a year | **28 GB** | 2.1 TB | 120 GB, computed |
-| a wallet makes a transaction in | **0.06 s** | 0.9 s | 0.9 s |
-| a node checks | 13 ms a transaction | **11 ms** a transaction | 11 ms a relayed transaction; 25-33 ms a block, with the verifier for its number of transactions, made once ahead of time |
-| the miner's extra work per block | **none** | **none** | about 2 minutes on a 36-core server |
-| code to trust | today's | + a STARK prover (unaudited) | + a recursion library (unaudited, patched) |
-| runs in monerod | yes | yes, end to end on regtest | the block proof is submitted and checked through monerod (RPC); not yet part of the block format |
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, + one range proof a day |
+|---|---|---|---|---|
+| safe against a quantum computer | **no** | yes | yes | yes |
+| on chain per transaction | **1.5 KB** | 188 KB | 10.8 KB | **2.6 KB**, computed (notes and statement; the proofs are about 11 bytes) |
+| chain growth a year | **28 GB** | 2.1 TB | 120 GB, computed | **29 GB**, computed |
+| a wallet makes a transaction in | **0.06 s** | 0.9 s | 0.9 s | 0.9 s |
+| a node checks | 13 ms a transaction | **11 ms** a transaction | 11 ms a relayed transaction; 25-33 ms a block, with the verifier for its number of transactions, made once ahead of time | the same as it happens; a new node syncing checks one range proof a day (23 ms each) |
+| sync one year: proofs to check | 11.1 million transactions | 11.1 million proofs | 263,000 block proofs | **365 range proofs** |
+| the miner's extra work per block | **none** | **none** | about 2 minutes on a 36-core server | the same, plus about 5 s on a server to fold the block into the day's proof (anyone can do this, not only the miner) |
+| code to trust | today's | + a STARK prover (unaudited) | + a recursion library (unaudited, patched) | the same as one proof per block |
+| runs in monerod | yes | yes, end to end on regtest | the block proof is submitted and checked through monerod (RPC); not yet part of the block format | built and tested in the prover library (16 blocks into one proof); not in monerod yet |
 
 **Proof in every transaction** is simple: wallets prove, nodes check, nothing else changes. Its cost is size: the
 chain would grow about 70 times faster than today.
@@ -36,6 +40,14 @@ chain would grow about 70 times faster than today.
 **One proof per block** keeps the chain about 4 times today's growth, but makes the block producer do recursive
 proving on a server, adds a second, larger body of unaudited code, and means an old transaction's own proof can no
 longer be re-checked, only its block's proof (which proves the same thing).
+
+**One range proof a day** brings chain growth back to about today's (29 GB a year against 28 GB) for little extra
+work, and a new node checks 365 proofs for a year of history instead of 263,000. What is left on the chain is each
+transaction's public data, mostly its ML-KEM notes; the proofs are about 11 bytes a transaction. EIP-8288 keeps
+its block proofs out of the block body partly to leave room for exactly this ("proofs covering a range of blocks");
+Mina, Celo Plumo and Scroll build proofs over many blocks in other settings (citations below). Still to do: one
+fixed verifier for every range proof, a full day measured (16 blocks so far), folding only blocks deep enough not
+to be reorganised, and a place for it in monerod.
 
 ![How the two PQ designs handle a transaction](bench/charts/how-it-works.png)
 

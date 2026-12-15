@@ -17,8 +17,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import FuncFormatter, NullLocator  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charts")
-TODAY, EVERY, BLOCK = "#262626", "#1a9e77", "#2f6fd6"
+TODAY, EVERY, BLOCK, RANGE = "#262626", "#1a9e77", "#2f6fd6", "#c2410c"
 N_TODAY, N_EVERY, N_BLOCK = "Monero today", "PQ, proof in every transaction", "PQ, one proof per block"
+N_RANGE = "PQ, + one range proof a day"
 N_PQ = "PQ (both designs)"
 INK, GRID, TEXT2 = "#262626", "#e6e6e6", "#666666"
 
@@ -55,6 +56,8 @@ YEAR_BLOCK = per_year(NOTES + STATEMENT, BLOCK_PROOF)
 # One range proof a day replacing the day's block proofs (p3-range.txt: 340,370 bytes for 16 blocks, size flat).
 RANGE_PROOF = 340370
 YEAR_RANGE = per_year(NOTES + STATEMENT) + 365 * RANGE_PROOF
+RANGE_TX = YEAR_RANGE / (TX_DAY * 365)
+RANGE_CHECK = 0.0227  # p3-range.txt, server
 
 
 def human_bytes(b):
@@ -122,7 +125,7 @@ def panels(name, title, subtitle, blocks, note):
 def chain_growth():
     years = [y / 4 for y in range(0, 21)]
     lines = [(N_EVERY, YEAR_EVERY, EVERY, "-", 0), (N_BLOCK, YEAR_BLOCK, BLOCK, "-", 0),
-             ("PQ, per block + one proof a day", YEAR_RANGE, BLOCK, (0, (4, 2.5)), 9),
+             (N_RANGE, YEAR_RANGE, RANGE, (0, (4, 2.5)), 9),
              (N_TODAY, YEAR_TODAY, TODAY, "-", -9)]
     fig, ax = plt.subplots(figsize=(9.6, 5.2), dpi=150)
     for name, gy, colour, ls, dy in lines:
@@ -151,7 +154,7 @@ def chain_growth():
              fontweight="bold", va="top")
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year).", fontsize=10,
              color=TEXT2, va="top")
-    fig.text(0.012, 0.012, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. "
+    fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB.\n"
              "PQ: 1 in -> 2 out, 128 bits by query count (67-83 proven); p3-transfer-canonical.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
@@ -179,20 +182,21 @@ def node():
     sync = lambda year_bytes, check_s: year_bytes / NET + check_s  # noqa: E731
     panels(
         "node.png",
-        "Node: a proof in every transaction grows the chain 70x; one per block, about 4x",
+        "Node: chain growth 70x today with a proof in every transaction, 4x per block, 1x per day",
         "Today's volume: 30,347 transactions a day, 42 a block",
         [
             ("On chain per transaction", [(N_TODAY, TODAY_TX, TODAY), (N_EVERY, EVERY_TX, EVERY),
-                                          (N_BLOCK, BLOCK_TX, BLOCK)], human_bytes),
+                                          (N_BLOCK, BLOCK_TX, BLOCK), (N_RANGE, RANGE_TX, RANGE)], human_bytes),
             ("Chain growth a year", [(N_TODAY, YEAR_TODAY, TODAY), (N_EVERY, YEAR_EVERY, EVERY),
-                                     (N_BLOCK, YEAR_BLOCK, BLOCK)], human_bytes),
+                                     (N_BLOCK, YEAR_BLOCK, BLOCK), (N_RANGE, YEAR_RANGE, RANGE)], human_bytes),
             ("CPU to check a transaction (per block: its share)",
              [(N_TODAY, TODAY_CHECK, TODAY), (N_EVERY, PQ_CHECK, EVERY), (N_BLOCK, BLOCK_CHECK / 42, BLOCK)],
              human_seconds),
             ("Initial sync of one year: download at 100 Mbit/s + full re-check on one thread",
              [(N_TODAY, sync(YEAR_TODAY, TX_DAY * 365 * TODAY_CHECK), TODAY),
               (N_EVERY, sync(YEAR_EVERY, TX_DAY * 365 * PQ_CHECK), EVERY),
-              (N_BLOCK, sync(YEAR_BLOCK, BLOCKS_DAY * 365 * BLOCK_CHECK), BLOCK)], human_seconds),
+              (N_BLOCK, sync(YEAR_BLOCK, BLOCKS_DAY * 365 * BLOCK_CHECK), BLOCK),
+              (N_RANGE, sync(YEAR_RANGE, 365 * RANGE_CHECK), RANGE)], human_seconds),
         ],
         "Sizes and growth computed from measured sizes; check times measured (block proof: server).\n"
         "A real sync today is faster: monerod uses all cores and skips checks below checkpoints.",
