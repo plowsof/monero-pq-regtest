@@ -247,17 +247,23 @@ is then proven to at least 128 bits: 131 for a transaction proof (58 queries), 1
 term is about 2^-166 at the heights measured (folding layers up to 2^17 rows, the root 2^16), so taller circuits do
 not lower them.
 
-First measurements, on the laptop with 2 threads (a server comparison with degree 4 is still to do):
+Measured on one rented server, both degrees on the same box ([p3-block-d4-vs-d8.txt](bench/results/p3-block-d4-vs-d8.txt),
+AMD EPYC 7502, 32 cores, 64 threads):
 
-| block of 4 transactions, degree 8 | |
-|---|---|
-| block proof | 521 KB (at degree 4, a block proof is about 340-350 KB) |
-| folding, chain step to root | 280 s |
-| check | 30 ms |
-| peak RAM | 4.0 GB |
-| block test (changed statement refused) | passes |
+| block proof | degree 4 (today) | degree 8 |
+|---|---|---|
+| proven soundness (weakest layer) | 67 bits | **128.7 bits** |
+| proof, 2 / 4 / 8 transactions | 350 / 351 / 356 KB | 525 / 528 / 531 KB (+50%) |
+| made in, 2 / 4 / 8 transactions | 10.7 / 18.6 / 32.2 s | 21.5 / 37.0 / 63.8 s (about 2x) |
+| check (block of 4, whole program) | 20-30 ms | 30-40 ms |
+| peak RAM, 4 / 8 transactions | 2.8 / 5.4 GB | 5.2 / 10.1 GB (about 2x) |
+| making the pinned verifier | 19 s | 37 s |
+| block test (changed statement refused) | passes | passes |
 
-Still to do: the server measurements, range proofs and bundles at degree 8, and a wider Poseidon2 digest (8 elements,
+Degree 8 doubles the proving time and memory and makes the block proof half as big again; it is still one proof of
+about half a megabyte per block, checked in tens of milliseconds. On the laptop (2 threads) a block of 4 took 280 s.
+
+Still to do: range proofs and bundles at degree 8, and a wider Poseidon2 digest (8 elements,
 about 124 bits of collision resistance) to reach 128 there too. Every other figure on this page is at degree 4.
 
 ## Developer

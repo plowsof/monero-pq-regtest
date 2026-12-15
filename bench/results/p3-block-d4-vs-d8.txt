@@ -1,0 +1,88 @@
+# Degree 4 vs degree 8 block proofs, same box: vast.ai AMD EPYC 7502 (32 cores, 64 threads), RAYON_NUM_THREADS=64, 2026-12-15
+# Commit dd354cb, Plonky3-recursion 3a69ba61 + patches/plonky3-recursion.patch. Box rented for this run and destroyed after.
+dd354cb Benchmarks: block proof at degree 8 works, 128 bits proven on every layer
+cda8dca5 Hiding MMCS with a D=1 permutation over a wider extension: claim salts, embed siblings
+nproc 64
+Model name:                              AMD EPYC 7502 32-Core Processor
+=== build d4
+12:47:39
+
+=== d4 make-pin
+OK pin for 4 transfers in /root/pins-d4
+pin 18.79 s, 2937964 KB
+=== d4 write_block 2
+  2 transfer proofs checked and chained: 1.0s, tables up to 2^14 rows
+  folded to 1: 4.1s, tables up to 2^17 rows
+  root re-proved small: 5.2s, tables up to 2^16 rows
+wall 10.66 s, peak 2185656 KB
+-rw-r--r-- 1 root root 349770 Dec 15 12:50 /root/d4-2.pqb
+=== d4 write_block 4
+  4 transfer proofs checked and chained: 1.9s, tables up to 2^14 rows
+  folded to 2: 6.4s, tables up to 2^17 rows
+  folded to 1: 4.4s, tables up to 2^17 rows
+  root re-proved small: 5.1s, tables up to 2^16 rows
+wall 18.55 s, peak 2806700 KB
+-rw-r--r-- 1 root root 351270 Dec 15 12:51 /root/d4-4.pqb
+=== d4 write_block 8
+  8 transfer proofs checked and chained: 3.4s, tables up to 2^14 rows
+  folded to 4: 11.3s, tables up to 2^17 rows
+  folded to 2: 6.5s, tables up to 2^17 rows
+  folded to 1: 4.4s, tables up to 2^17 rows
+  root re-proved small: 5.3s, tables up to 2^16 rows
+wall 32.17 s, peak 5394608 KB
+-rw-r--r-- 1 root root 356318 Dec 15 12:51 /root/d4-8.pqb
+=== d4 check 4
+OKA 4 23
+check 0.03 s
+OKA 4 23
+check 0.02 s
+OKA 4 23
+check 0.02 s
+OKA 4 33
+check 0.03 s
+OKA 4 32
+check 0.03 s
+=== build d8
+12:51:42
+
+=== d8 make-pin
+OK pin for 4 transfers in /root/pins-d8
+pin 36.98 s, 5311992 KB
+=== d8 write_block 2
+  2 transfer proofs checked and chained: 1.7s, tables up to 2^14 rows
+  folded to 1: 8.7s, tables up to 2^17 rows
+  root re-proved small: 10.7s, tables up to 2^16 rows
+wall 21.48 s, peak 3985872 KB
+-rw-r--r-- 1 root root 524682 Dec 15 12:55 /root/d8-2.pqb
+=== d8 write_block 4
+  4 transfer proofs checked and chained: 3.0s, tables up to 2^14 rows
+  folded to 2: 13.9s, tables up to 2^17 rows
+  folded to 1: 8.9s, tables up to 2^17 rows
+  root re-proved small: 10.3s, tables up to 2^16 rows
+wall 37.02 s, peak 5237148 KB
+-rw-r--r-- 1 root root 527750 Dec 15 12:55 /root/d8-4.pqb
+=== d8 write_block 8
+  8 transfer proofs checked and chained: 5.7s, tables up to 2^14 rows
+  folded to 4: 23.9s, tables up to 2^17 rows
+  folded to 2: 13.6s, tables up to 2^17 rows
+  folded to 1: 8.8s, tables up to 2^17 rows
+  root re-proved small: 10.3s, tables up to 2^16 rows
+wall 63.78 s, peak 10115584 KB
+-rw-r--r-- 1 root root 531294 Dec 15 12:57 /root/d8-8.pqb
+=== d8 check 4
+OKA 4 32
+check 0.03 s
+OKA 4 40
+check 0.04 s
+OKA 4 32
+check 0.03 s
+OKA 4 32
+check 0.03 s
+OKA 4 41
+check 0.04 s
+=== d8 block test
+test checked_against_the_chain_of_the_transfers has been running for over 60 seconds
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 80.72s
+
+ALLDONE
