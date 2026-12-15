@@ -41,12 +41,14 @@ longer be re-checked, only its block's proof (which proves the same thing).
 
 ![Full node size](bench/charts/chain-growth.png)
 
-## Copied from Lean Ethereum: one proof a day, and bundles in the mempool
+## Built on one proof per block: one proof a day, and bundles in the mempool
 
 Ethereum's post-quantum plan does one proof per block too ([EIP-8288](https://eips.ethereum.org/EIPS/eip-8288),
-draft, June 2026). Two of its ideas are built here on top of one proof per block, both measured at 128 bits:
+draft, June 2026). Bundles in the mempool come from it (its mempool aggregation). One proof a day does not: EIP-8288
+stops at one proof per block, and folding a range of blocks into one proof is our own extension of the same
+recursion (closer to proving a whole chain recursively, as Mina does). Both use the same parameters as the rest of this page:
 
-**One proof for a range of blocks.** Each block's chain of transactions now starts where the previous block's
+**One proof for a range of blocks (our extension).** Each block's chain of transactions now starts where the previous block's
 ended, so block proofs in a row fold into one proof for the whole range. A range proof is the same size whatever
 it covers (340 KB for 16 blocks, replacing 5.5 MB of block proofs), so one a day replaces 720 block proofs. Nodes
 keep a block's proof only until a range proof covers it.
@@ -62,7 +64,7 @@ keep a block's proof only until a range proof covers it.
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
 1 in -> 2 out transaction, and each extra output adds a 1,176-byte note.
 
-**Bundles in the mempool.** Nodes fold the transactions they hold into bundles and relay one bundle proof instead
+**Bundles in the mempool (from EIP-8288).** Nodes fold the transactions they hold into bundles and relay one bundle proof instead
 of every transaction proof. The miner then links the bundles into the block proof instead of folding every
 transaction itself. For 40 transactions in 4 bundles of 10, on a 36-core server:
 
