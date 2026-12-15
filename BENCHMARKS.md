@@ -56,8 +56,8 @@ proof systems this PoC chose. "Proof in every transaction" is the simplest; the 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
 | safe against a quantum computer | **no** | yes | yes | yes |
-| on chain per transaction | 1.5 KB | 186 KB | 9.6 KB | **1.3 KB**, computed (notes and statement; the proofs are about 11 bytes) |
-| chain growth a year | 28 GB | 2.1 TB | 106 GB, computed | **15 GB**, computed |
+| on chain per transaction | 1.5 KB | 186 KB | 9.6 KB | **1.4 KB**, computed (notes and statement; the proofs are about 11 bytes) |
+| chain growth a year | 28 GB | 2.1 TB | 107 GB, computed | **16 GB**, computed |
 | a wallet makes a transaction in | **0.06 s** | 0.9 s | 0.9 s | 0.9 s |
 | a node checks | 13 ms a transaction | **11 ms** a transaction | 11 ms a relayed transaction; 25-33 ms a block, with the verifier for its number of transactions, made once ahead of time | the same as it happens; a new node syncing checks one range proof a day (18 ms each) |
 | sync one year: proofs to check | 11.1 million transactions | 11.1 million proofs | 263,000 block proofs | **365 range proofs** |
@@ -72,7 +72,7 @@ chain would grow about 70 times faster than today.
 proving on a server, adds a second, larger body of unaudited code, and means an old transaction's own proof can no
 longer be re-checked, only its block's proof (which proves the same thing).
 
-**One proof per day** (each block still proven on arrival, one range proof a day kept) brings chain growth below today's (15 GB a year against 28 GB) for little extra
+**One proof per day** (each block still proven on arrival, one range proof a day kept) brings chain growth below today's (16 GB a year against 28 GB) for little extra
 work, and a new node checks 365 proofs for a year of history instead of 263,000. What is left on the chain is each
 transaction's public data, mostly its ML-KEM notes; the proofs are about 11 bytes a transaction. EIP-8288 keeps
 its block proofs out of the block body partly to leave room for exactly this ("proofs covering a range of blocks");
@@ -125,14 +125,14 @@ block left out, a block twice, blocks swapped, another start and a forged count.
 
 | | one proof per block | + one range proof a day |
 |---|---|---|
-| on chain per transaction | 9.6 KB | 1.3 KB (the notes and statement; the proofs are about 11 bytes) |
-| chain growth a year | 106 GB | 15 GB, about half of today's 28 GB, computed |
-| full node in 5 years | 829 GB | 374 GB, computed |
+| on chain per transaction | 9.6 KB | 1.4 KB (the notes and statement; the proofs are about 11 bytes) |
+| chain growth a year | 107 GB | 16 GB, about half of today's 28 GB, computed |
+| full node in 5 years | 834 GB | 378 GB, computed |
 | to keep the range proof up to date | - | one fold per new block: 2.8 s on average on a 72-thread server, measured over a full day; anyone can do it, not only miners |
 | sync one year: checks | 263,000 block proofs | 365 range proofs (18 ms each) |
 
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
-1 in -> 2 out transaction; each extra output adds 8 bytes of notes, and each extra recipient a 1,088-byte ciphertext.
+1 in -> 2 out transaction; each extra output adds 11 bytes of notes, and each extra recipient a 1,155-byte ciphertext and header.
 
 **Bundles in the mempool (from EIP-8288).** Nodes fold the transactions they hold into bundles and relay one bundle proof instead
 of every transaction proof. The miner then links the bundles into the block proof instead of folding every
@@ -159,10 +159,10 @@ The wallet's side is the same in every PQ design.
 |---|---|---|
 | make a transaction | **0.06 s** | 0.9 s on a laptop, one thread |
 | peak RAM | **12 MB** | 21 MB |
-| transaction sent | **1.5 KB** | 186 KB (185 KB proof + 1.1 KB notes) |
-| scan a 2-output transaction that is not yours | 135 us | **60 us** (one ML-KEM-768 decapsulation, then the commitment checks) |
-| data to scan per output | **9 bytes**, plus 32 per transaction | 8 bytes, plus 1,088 per transaction (one ML-KEM-768 ciphertext) |
-| address | **95 characters** | about 1,700 characters (ML-KEM-768 public key) |
+| transaction sent | **1.5 KB** | 186 KB (185 KB proof + 1.2 KB notes) |
+| scan a 2-output transaction that is not yours | 135 us | **92 us** (one X25519 for the view tags; a match then costs one ML-KEM-768 decapsulation) |
+| data to scan per output | **9 bytes**, plus 32 per transaction | 11 bytes, plus 1,155 per transaction (one X-Wing ciphertext and a header) |
+| address | **95 characters** | 1,772 characters (`xmrq...`, laid out as in Jamtis; the ML-KEM-768 key is most of it) |
 | move an old output to PQ, once per output | - | 139 s and 25 GB on a 36-core server (SP1 proof, not zero-knowledge; needs a dedicated proof, not built yet) |
 | what a future quantum computer reveals | amounts, senders and receivers of every transaction on the chain | nothing from PQ transactions; history before the move is as exposed as today |
 
@@ -172,9 +172,9 @@ The wallet's side is the same in every PQ design.
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
-| on chain per transaction | **1.5 KB** | 186 KB | 9.6 KB (8.2 KB share of the block proof + 1.3 KB notes and statement) | 1.3 KB, computed (notes and statement; the proofs are about 11 bytes) |
-| chain growth a day | 77 MB | 5.7 GB | 290 MB, computed | **41 MB**, computed |
-| full node in 5 years | 440 GB | 10.6 TB | 829 GB, computed | **374 GB**, computed |
+| on chain per transaction | **1.5 KB** | 186 KB | 9.6 KB (8.2 KB share of the block proof + 1.4 KB notes and statement) | 1.4 KB, computed (notes and statement; the proofs are about 11 bytes) |
+| chain growth a day | 77 MB | 5.7 GB | 290 MB, computed | **43 MB**, computed |
+| full node in 5 years | 440 GB | 10.6 TB | 834 GB, computed | **378 GB**, computed |
 | held until the day's proof replaces them | - | - | - | the day's block proofs, about 250 MB |
 | relay traffic a day (each transaction once) | **77 MB** | 5.7 GB | 5.7 GB (the proofs are still relayed) | 5.7 GB |
 | CPU a day, checking | 6.6 min | **5.7 min** | 5.7 min for relayed transactions + 18 s for blocks | the same, + 18 ms for the day's proof |
@@ -210,7 +210,7 @@ checkpoints, so a real sync today is much faster than 40 h.
 | zero-knowledge | ring signature (16 members) + RingCT | full: hiding FRI (salted Merkle commitments, random trace padding) on each transaction proof |
 | anonymity set | 16 ring members | every output in the PQ state (a Merkle tree membership proof) |
 | double spends | key image `x * Hp(P)` | PQ key image `H(KEY_IMAGE; k, leaf index)`, proven inside the STARK |
-| notes (amounts, receiver) | ECDH, readable by a future quantum computer | ML-KEM-768 (FIPS 203, NIST level 3), one ciphertext per transaction as in Jamtis |
+| notes (amounts, receiver) | ECDH, readable by a future quantum computer | X-Wing: ML-KEM-768 (FIPS 203, NIST level 3) + X25519, one ciphertext per transaction, laid out as in Jamtis |
 | trusted setup | none | none |
 | one proof per block | - | the block proof folds the transaction proofs with recursive STARKs, the same settings at every layer (proven bits above); bound to the block's transactions by a Poseidon2 hash chain, so it cannot be reused for another set, order or a changed one (tested). Whether the folding layers are zero-knowledge has not been checked; they only take in proofs that were public in the mempool, so they should have nothing secret to leak |
 
@@ -300,36 +300,41 @@ Measured with the canonical shape ([round8-full.txt](bench/results/round8-full.t
 checked in 33 ms. In the full regtest test, monerod checked a block proof of 2 transactions in **38 ms**, against
 11.5 s before, when it had to make the verifier first; the verifier for 2 transactions was made ahead of time.
 
-## Notes for each output, laid out as in Jamtis
+## Wallet protocol: Jamtis-PQ, like for like where a KEM allows
 
-The notes are most of what stays on the chain once the proofs are folded away, so their layout matters more than the
-choice of ML-KEM size (compared in [PQ_README.md](PQ_README.md#which-ml-kem-for-the-notes); the PoC keeps ML-KEM-768,
-NIST level 3). Carrot and Jamtis share one key exchange across a transaction's outputs and find the change with the
-wallet's own secret. A KEM can do the same, as long as all outputs go to one recipient
-([notes.rs](pq-zk/script/src/notes.rs), [notes.txt](bench/results/notes.txt)):
+MRL's direction for addressing is tevador's Jamtis-PQ ([draft](https://gist.github.com/tevador/639d083c994c1ef9401832c08e2b7832),
+[research-lab #151](https://github.com/monero-project/research-lab/issues/151)). The PoC's wallet copies it
+([jamtis.rs](pq-zk/script/src/jamtis.rs)) except where Jamtis needs a non-interactive key exchange:
 
-| 2-output transfer (payment + change) | one ML-KEM note per output (before) | one ciphertext per transfer (now) |
+| Jamtis-PQ | this PoC | |
 |---|---|---|
-| notes | 2 x 1,176 = 2,352 B | 1,096 + 8 = **1,104 B** |
-| on chain per transaction, one proof per day | 2.6 KB | **1.3 KB** (today: 1.5 KB) |
-| make the notes | 2 x 30 us | 41 us |
-| scan a transaction that is not yours | 34 us (2 decapsulations) | 60 us (1 decapsulation, then 4 commitment checks) |
-| shows which output is the change | no | no: the change is 8 bytes like the payment |
-| each further output / recipient | +1,176 B | +8 B / +1,088 B |
+| key tiers: Master, ViewAll, ViewReceived, FilterAssist, AddrGen | the same tiers, the same tree (kps, svb, kgi, svr, dfa, sga, sct, self key) | like for like; ViewAll sees spends once the circuit takes kgi (next) |
+| hybrid key exchange: Curve25519 + CSIDH-1024 | X-Wing: X25519 + ML-KEM-768 | **differs**: ML-KEM is a NIST standard and fast; CSIDH costs about 250 ms per matching output (tevador's figure) and has no Rust implementation. If MRL keeps CSIDH or MIKE, only this module changes |
+| one key exchange per transaction, self-send change | the same | like for like |
+| view tags for a filter-assist server (classical) | 3-byte view tags from the X25519 secret; FilterAssist holds only dfa | like for like |
+| encrypted amount, encrypted payment ID | 8-byte amount an output; 16-byte payment ID | like for like |
+| address: header, 120-bit checksum, address tag first (visual prefix), base62 | `xmrq` + network, 120-bit checksum, tag first, base62; 1,772 characters | like for like, but `q` instead of Jamtis's version `1` so a Jamtis wallet refuses it; the ML-KEM key makes it long |
+| address index encrypted in the address tag (block cipher under sct, 24-bit address view tag) | the same (a 4-round Keccak Feistel on 16 bytes) | like for like |
+| unlinkable addresses (rerandomized keys), Janus protection | no: a KEM key cannot be rerandomized, so a wallet's addresses share keys and can be linked; Janus protection then has nothing to keep apart | **cannot with a KEM**. tevador's stage-3 sketch ([#167](https://github.com/monero-project/research-lab/issues/167)) has the same limit |
+| an address generator that cannot decrypt | yes: AddrGen holds sga and the public keys only | like for like, possible here because the keys are shared |
+| burning-bug protection (input context) | not needed: a key image is `H(k, leaf index)`, so two equal outputs are both spendable | different mechanism, same property |
 
-Each output's secrets (rho, the amount's blinding, the amount pad) come from the shared key (or, for the change, the
-payer's self key), the ciphertext and the output's position, so the commitment check replaces the MAC and two
-transfers never derive the same output. The keys are split into tiers as in Jamtis: a view-balance secret sees
-every output the wallet receives (payments through the ML-KEM key, change and migrations through the self key);
-only the spend key spends and makes key images, so seeing which outputs are spent needs it too.
+Sizes and times ([notes.txt](bench/results/notes.txt), laptop, one thread):
 
-Monero's burning bug cannot happen here: a key image is `H(k, leaf index)`, so two outputs with the same commitments
-still have different key images and both can be spent.
+| 2-output transfer (payment + change) | one ML-KEM note per output (first layout) | Jamtis-style (now) |
+|---|---|---|
+| notes | 2 x 1,176 = 2,352 B | 1,166 + 11 = **1,177 B** |
+| on chain per transaction, one proof per day | 2.6 KB | **1.4 KB** (today: 1.5 KB) |
+| make the notes | 2 x 30 us | 169 us |
+| filter-assist check (view tags only) | - | 80 us |
+| scan a transaction that is not yours | 34 us | 92 us (today: 135 us) |
+| scan a transaction that pays you | 34 us | 131 us |
+| shows which output is the change | no | no |
+| each further output / recipient | +1,176 B | +11 B / +1,155 B |
 
-Not done: the end-to-end regtest test has not been re-run with the new notes (it needs SP1 migrations); the wallet
-and the note code are covered by unit tests. Jamtis itself uses a non-interactive key exchange (CSIDH or MIKE), which
-gives smaller addresses (183 B against 1,220 B) and smaller notes, at a much higher scanning cost and with far less
-cryptanalysis than ML-KEM.
+The X25519 work (a Montgomery ladder) is most of the time; it buys the filter-assist tier and a classical half
+in the shared secret, as in Jamtis. Not checked: the X-Wing combiner against its test vectors, and the end-to-end
+regtest test with the new wallet (it needs SP1 migrations); the module and the wallet have unit tests.
 
 ## How it was measured
 

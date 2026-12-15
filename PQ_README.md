@@ -13,8 +13,8 @@ block), with a PQ transaction of 1 input and 2 outputs:
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
-| on chain per transaction | 1.5 KB | 186 KB | 9.6 KB | **1.3 KB** |
-| chain growth a year | 28 GB | 2.1 TB | 106 GB | **15 GB** |
+| on chain per transaction | 1.5 KB | 186 KB | 9.6 KB | **1.4 KB** |
+| chain growth a year | 28 GB | 2.1 TB | 107 GB | **16 GB** |
 | a wallet makes a transaction in | **0.06 s** | 0.9 s | 0.9 s | 0.9 s |
 | a node checks | 13 ms a transaction | **11 ms** a transaction | 33 ms a block | 33 ms a block |
 
@@ -72,12 +72,12 @@ post-quantum.
 - **Self-notes**: a migration pays the wallet itself, so its note is 40 bytes (key image and amount, masked with
   keys from the wallet's self key), with no ML-KEM ciphertext.
 - **PQ transfers**: Merkle paths over all PQ outputs, ownership, key images `H(k || leaf index)` and the amount
-  balance. Notes as in Jamtis (`pq-zk/script/src/notes.rs`): one ML-KEM-768 ciphertext per transfer, to the
-  recipient, and 8 bytes per output (the encrypted amount); each output's secrets come from the shared key, the
-  ciphertext and the output's position. The change comes from the payer's self key instead, so it needs no second
-  ciphertext and its 8 bytes look like any other output's. A 2-output transfer carries 1,104 bytes of notes.
-- **Key tiers** as in Jamtis: a view-balance secret (under it the ML-KEM key for payments received and the self key
-  for change and migrations) sees everything the wallet receives; only the spend key spends and makes key images.
+  balance.
+- **Wallet protocol laid out as in Jamtis-PQ** (`pq-zk/script/src/jamtis.rs`): the Jamtis key tiers (Master,
+  ViewAll, ViewReceived, FilterAssist, AddrGen), `xmrq` addresses with an encrypted index and a 120-bit checksum,
+  one X-Wing (ML-KEM-768 + X25519) ciphertext per transfer, view tags for a filter-assist server, an encrypted
+  payment ID, and change found with the self key (no second ciphertext, and it looks like any other output). A
+  2-output transfer carries 1,177 bytes of notes. Where it differs from Jamtis and why: BENCHMARKS.md.
 - `pq-zk/program`: the SP1 guest, one program for migrations, batches and transfers.
 - Tools: `pq-wallet` (keys, scan, migrate, transfer), `pq-kem-bench` (the ML-KEM sizes compared), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
   `pq-exec witness.json` (cycles only), `pq-check witness.json` (native check, no SP1), `pq-keygen <scheme>`.
@@ -115,9 +115,8 @@ manual workflow run with the `prove` input, for a runner that is big enough.
 ### Which ML-KEM for the notes
 
 The table below measured the first layout, one ML-KEM note (ciphertext, 72-byte body, 16-byte MAC) per output. The
-wallet now writes one ciphertext per transfer and 8 bytes per output (see PQ transfers above): 1,104 bytes for a
-2-output transfer instead of 2,352, made in 41 us and scanned in 60 us when it is not yours
-([notes.txt](bench/results/notes.txt)). The choice between the three ML-KEM sizes is unchanged. `pq-kem-bench`
+wallet now writes one X-Wing ciphertext per transfer and 11 bytes per output: 1,177 bytes for a 2-output transfer
+instead of 2,352 ([notes.txt](bench/results/notes.txt)). The choice between the three ML-KEM sizes is unchanged. `pq-kem-bench`
 (laptop, Intel i5-10210U, one thread, medians of 3000 runs, 2026-12-14):
 
 | | ML-KEM-512 | **ML-KEM-768 (used)** | ML-KEM-1024 |
