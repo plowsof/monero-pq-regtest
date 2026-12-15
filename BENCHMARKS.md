@@ -127,5 +127,5 @@ The choice changes a transfer by less than 0.5%, so the PoC keeps ML-KEM-768 (NI
 - Block proof: `pq-p3-block 42` on a rented 36-core Xeon E5-2697 v4 (72 threads), 128 bits
   ([p3-block-128.txt](bench/results/p3-block-128.txt)).
 - Full regtest test: `tests/pq_migration/zk-e2e.sh` on the same kind of server
-  ([round6-full.txt](bench/results/round6-full.txt), 100 bits; the 128-bit run is in progress).
+  ([round7-full.txt](bench/results/round7-full.txt), 128 bits).
 - Moving an old output to PQ: SP1 6.10.0 compressed STARK, from [HISTORY.md](HISTORY.md).
