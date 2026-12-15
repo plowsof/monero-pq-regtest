@@ -57,7 +57,7 @@ pub struct LegacyOutput {
     pub encrypted_mask_and_amount_long_valid: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Statement {
     pub legacy_key_image: [u8; 32],
     #[serde(with = "pqbytes")]
@@ -68,7 +68,7 @@ pub struct Statement {
 }
 
 /// The private inputs; the comment on each field is its name in the equations.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Witness {
     pub output: LegacyOutput,            // L
     pub leaf_index: u64,                 // j
@@ -92,7 +92,7 @@ pub struct Witness {
     pub key_derivation_valid: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Input {
     pub statement: Statement,
     pub witness: Witness,

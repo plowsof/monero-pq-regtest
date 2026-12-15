@@ -89,10 +89,12 @@ fn stored_schedule_keys_are_the_computed_ones() {
     assert!(prover::all_keys_bytes().unwrap() == stored, "run: cargo run --release --example schedule_keys (with the same features)");
 }
 
-// public values of the canonical shape: key images from 28 (4 x 8), outputs from 60 (16 x 16), enable bits from 316
-const PV_KI: usize = 28;
-const PV_EN_IN: usize = 316;
-const PV_EN_OUT: usize = 320;
+// public values of the canonical shape: key images from 40 (4 x 12), outputs from 88 (16 x 24), enable bits from 472
+const D: usize = pq_relation::poseidon2::DIGEST;
+const PV_KI: usize = 40;
+const PV_OUT: usize = PV_KI + 4 * D;
+const PV_EN_IN: usize = PV_OUT + 16 * 2 * D;
+const PV_EN_OUT: usize = PV_EN_IN + 4;
 
 fn constraints_hold_with(t: &pq_p3_transfer::Transfer, pv: &[pq_p3_transfer::F]) {
     let air = TransferAir::new(t.shape().unwrap(), None);
@@ -120,8 +122,8 @@ fn a_disabled_output_cannot_carry_an_amount() {
     hidden.outputs.push(extra);
     // the statement's commitment of output 0 must match the trace: use the hidden transfer's, keep slot 2 disabled
     let mut pv2 = public_values(&hidden.public()).unwrap();
-    for x in 0..16 {
-        pv2[60 + 2 * 16 + x] = pq_p3_transfer::F::default();
+    for x in 0..2 * D {
+        pv2[PV_OUT + 2 * 2 * D + x] = pq_p3_transfer::F::default();
     }
     pv2[PV_EN_OUT + 2] = pv[PV_EN_OUT + 2];
     constraints_hold_with(&hidden, &pv2);
@@ -134,8 +136,8 @@ fn a_disabled_input_cannot_carry_an_amount() {
     let t = sample::transfer(2, 2, 1);
     let mut pv = public_values(&t.public()).unwrap();
     pv[PV_EN_IN + 1] = pq_p3_transfer::F::default();
-    for x in 0..8 {
-        pv[PV_KI + 8 + x] = pq_p3_transfer::F::default();
+    for x in 0..D {
+        pv[PV_KI + D + x] = pq_p3_transfer::F::default();
     }
     constraints_hold_with(&t, &pv);
 }
@@ -145,7 +147,7 @@ fn a_disabled_input_cannot_carry_an_amount() {
 fn a_disabled_slot_has_no_key_image() {
     let t = sample::transfer(1, 2, 1);
     let mut pv = public_values(&t.public()).unwrap();
-    pv[PV_KI + 8] = pq_p3_transfer::F::from_u32(7);
+    pv[PV_KI + D] = pq_p3_transfer::F::from_u32(7);
     constraints_hold_with(&t, &pv);
 }
 

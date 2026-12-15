@@ -182,7 +182,7 @@ The wallet's side is the same in every PQ design.
 | transaction sent | **1.5 KB** | 186 KB (185 KB proof + 1.2 KB notes) |
 | scan a 2-output transaction that is not yours | 135 us | **64 us** (one X25519 for the view tags; a match then costs one ML-KEM-768 decapsulation) |
 | data to scan per output | **9 bytes**, plus 32 per transaction | 11 bytes, plus 1,136 per transaction (one X-Wing ciphertext and the address tag) |
-| address | **95 characters** | 1,765 characters (`xmrq...`, laid out as in Jamtis; the ML-KEM-768 key is most of it) |
+| address | **95 characters** | 1,787 characters (`xmrq...`, laid out as in Jamtis; the ML-KEM-768 key is most of it) |
 | move an old output to PQ, once per output | - | 139 s and 25 GB on a 36-core server (SP1 proof, not zero-knowledge; needs a dedicated proof, not built yet) |
 | what a future quantum computer reveals | amounts, senders and receivers of every transaction on the chain | nothing from PQ transactions; history before the move is as exposed as today |
 
@@ -226,7 +226,7 @@ checkpoints, so a real sync today is much faster than 40 h.
 | hardness assumption | discrete log on Ed25519: broken by Shor's algorithm | collision resistance of Poseidon2 (proofs); Module-LWE (ML-KEM-768, notes) |
 | soundness | about 128 bits classical, none against a quantum computer | 128 bits by the usual count (FRI queries at the Johnson bound: blowup 16, 56 queries, 16 bits of grinding). **Strictly proven (BCIKS20, which adds a term for the field size): 83 bits for a transaction proof, 74 for a folding layer, 67 for the root layer.** The field (KoalaBear^4, about 2^124) is too small. **Fixed with a degree-8 field (about 2^248): 128.7 to 131 bits proven on every layer, and every proof (transaction, block, range, bundles) runs with it (see "Getting to 128 bits proven" below)** |
 | bound used | - | the Johnson regime; not the conjectured "up to capacity" bound, refuted in ePrint 2025/2046 and 2026/782. The proven figures above are computed in [bench/results/soundness.txt](bench/results/soundness.txt) |
-| hash output | - | 8 KoalaBear elements (about 248 bits): about 124 bits of classical collision resistance, 83 quantum (BHT). Below 128: a wider digest is the next change |
+| hash output | - | 12 KoalaBear elements (372 bits, 48 bytes) everywhere: the relation (width-32 Poseidon2), the STARK commitments, every recursion layer and the block chain (width-24 Poseidon2). About 186 bits of classical collision resistance by the generic bound, so the limit is Poseidon2's own 128-bit design target, not the digest; 124 bits quantum (BHT, which needs 2^124 quantum memory; NIST counts SHA-256 collisions as 128). It was 8 elements (124 bits classical), as in the #167 sketch |
 | zero-knowledge | ring signature (16 members) + RingCT | full: hiding FRI (salted Merkle commitments, random trace padding) on each transaction proof |
 | anonymity set | 16 ring members | every output in the PQ state (a Merkle tree membership proof) |
 | double spends | key image `x * Hp(P)` | PQ key image `H(KEY_IMAGE; kgi, leaf index)`, proven inside the STARK; kgi is the generate-image key of Jamtis, so a view-all wallet sees spends |
@@ -343,7 +343,7 @@ from it. It also takes the post-quantum ideas of the older Jamtis-PQ draft
 | encrypted amount, 8 bytes | the same | like for like |
 | no payment ID | none | like for like |
 | 16-byte address index, encrypted with AES-128 under sct | the same | like for like |
-| address: `xmr1` + network, 128-bit checksum (22 characters), payload in Monero base58 (8 bytes to 11 characters); 247 characters | `xmrq` + network, the same checksum and base58; **1,765 characters** | like for like, but `q` instead of version `1` so a Jamtis wallet refuses it; the 1,184-byte ML-KEM key makes it long |
+| address: `xmr1` + network, 128-bit checksum (22 characters), payload in Monero base58 (8 bytes to 11 characters); 247 characters | `xmrq` + network, the same checksum and base58; **1,787 characters** | like for like, but `q` instead of version `1` so a Jamtis wallet refuses it; the 1,184-byte ML-KEM key makes it long |
 | unlinkable addresses (rerandomized keys), Janus protection | no: a KEM key cannot be rerandomized, so a wallet's addresses share keys and can be linked; Janus protection then has nothing to keep apart | **cannot with a KEM**. tevador's stage-3 sketch ([#167](https://github.com/monero-project/research-lab/issues/167)) has the same limit |
 | an address generator that cannot decrypt | yes: AddrGen holds sga and the public keys only | like for like |
 
