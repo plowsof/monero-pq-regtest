@@ -84,6 +84,25 @@ fn link_in_circuit(b: &mut CircuitBuilder<Challenge>, statement: &[Target]) -> V
     [prev, next, vec![one]].concat()
 }
 
+/// A bundle's link, in a circuit: like a transfer's, but the count is the bundle's number of transfers.
+fn bundle_link_in_circuit(b: &mut CircuitBuilder<Challenge>, statement: &[Target]) -> Vec<Target> {
+    let mut out = link_in_circuit(b, statement);
+    out[2 * CHAIN] = statement[2 * CHAIN];
+    out
+}
+
+/// The statement of a block made of mempool bundles, in order: the chain runs over the bundles' statements
+/// ([0, h, n] each), the count is all their transfers.
+pub fn bundles_statement<'a>(bundles: impl IntoIterator<Item = &'a [F]>) -> Vec<F> {
+    let start = [F::ZERO; CHAIN];
+    let (mut h, mut n) = (start, F::ZERO);
+    for s in bundles {
+        h = link(&h, s);
+        n += s[2 * CHAIN];
+    }
+    [&start[..], &h[..], &[n]].concat()
+}
+
 /// The statement a block proof is checked against: [h_0, h_n, n] for these transfer statements, h_0 = 0.
 pub fn block_statement<'a>(statements: impl IntoIterator<Item = &'a [F]>) -> Vec<F> {
     block_statement_from([F::ZERO; CHAIN], statements)
@@ -189,6 +208,61 @@ fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
         verifier: owner.verifier(),
         statement: [&prev[..], &next[..], &[F::ONE]].concat(),
     })
+}
+
+/// A mempool bundle (a block-style proof of some transfers, its chain from zero) as one link of a block's chain.
+fn bundle_link(bundle: &Node, prev: &[F; CHAIN]) -> Result<Node, E> {
+    let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, 4>::new_derived(
+        bundle.source(),
+        outer_config(FOLD.0, FOLD.1),
+        backend(),
+        ProveNextLayerParams::default(),
+        chain_layout().statement_schema(),
+        bundle_link_in_circuit,
+    )
+    .map_err(err)?;
+    let private: Vec<Challenge> = prev.iter().map(|&v| Challenge::from(v)).collect();
+    let out = owner.prove_with_private(bundle.input(), &private).map_err(err)?;
+    let next = link(prev, &bundle.statement);
+    Ok(Node {
+        proof: out.0,
+        verifier: owner.verifier(),
+        statement: [&prev[..], &next[..], &[bundle.statement[2 * CHAIN]]].concat(),
+    })
+}
+
+/// A block proof from mempool bundles, in order, instead of from each transfer proof: the miner links each bundle
+/// (in parallel), folds the links and re-proves the root small. Checked against `bundles_statement`.
+pub fn prove_block_from_bundles(bundles: &[Node], log: &mut dyn FnMut(String)) -> Result<Node, E> {
+    use rayon::prelude::*;
+    if bundles.is_empty() {
+        return Err("no bundles".into());
+    }
+    let t = std::time::Instant::now();
+    let mut prevs = Vec::with_capacity(bundles.len());
+    let mut h = [F::ZERO; CHAIN];
+    for b in bundles {
+        if b.statement[..CHAIN] != [F::ZERO; CHAIN] {
+            return Err("a bundle's chain must start at zero".into());
+        }
+        prevs.push(h);
+        h = link(&h, &b.statement);
+    }
+    let mut level: Vec<Node> =
+        bundles.par_iter().zip(prevs.par_iter()).map(|(b, p)| bundle_link(b, p)).collect::<Result<_, _>>()?;
+    log(format!("{} bundles linked: {:.1?}", bundles.len(), t.elapsed()));
+    while level.len() > 1 {
+        let t = std::time::Instant::now();
+        let odd = if level.len() % 2 == 1 { level.pop() } else { None };
+        let mut next: Vec<Node> = level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?;
+        next.extend(odd);
+        level = next;
+        log(format!("folded to {}: {:.1?}", level.len(), t.elapsed()));
+    }
+    let t = std::time::Instant::now();
+    let root = shrink(&level.pop().unwrap())?;
+    log(format!("root re-proved small: {:.1?}", t.elapsed()));
+    Ok(root)
 }
 
 fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
