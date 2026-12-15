@@ -230,3 +230,59 @@ if __name__ == "__main__":
     miner()
     print(f"growth a year: today {human_bytes(YEAR_TODAY)}, every tx {human_bytes(YEAR_EVERY)}, "
           f"per block {human_bytes(YEAR_BLOCK)}; per tx on chain per block {human_bytes(BLOCK_TX)}")
+
+
+def how_it_works():
+    """The path of a transaction in each PQ design: who proves, who checks, what the chain keeps."""
+    from matplotlib.patches import FancyBboxPatch
+
+    fig, ax = plt.subplots(figsize=(12.6, 5.6), dpi=150)
+    ax.set_xlim(0, 126)
+    ax.set_ylim(0, 54)
+    ax.axis("off")
+
+    def box(x, y, w, h, title, body, colour, fill="white"):
+        ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.3,rounding_size=1.2",
+                                    fc=fill, ec=colour, lw=1.6))
+        ax.text(x + w / 2, y + h - 2.2, title, ha="center", va="top", fontsize=10.5, fontweight="bold", color=INK)
+        ax.text(x + w / 2, y + h - 5.6, body, ha="center", va="top", fontsize=8.8, color=TEXT2, linespacing=1.35)
+
+    def arrow(x0, x1, y):
+        ax.annotate("", (x1, y), (x0, y), arrowprops=dict(arrowstyle="-|>", color=INK, lw=1.3))
+
+    rows = [
+        (31, EVERY, N_EVERY, [
+            ("Wallet", "makes a STARK proof\n182 KB, 0.74 s, laptop"),
+            ("Every node", "checks it as it relays\n10.5 ms"),
+            ("Miner", "puts the transactions\nin a block, as today"),
+        ], ("Chain keeps", "every proof:\n184 KB a transaction\n2.0 TB a year"), "none"),
+        (6, BLOCK, N_BLOCK, [
+            ("Wallet", "makes the same proof\n182 KB, 0.74 s, laptop"),
+            ("Every node", "checks it as it relays\n10.5 ms"),
+            ("Miner", "folds the block's 42 proofs\ninto one: 106 s, 36 cores"),
+        ], ("Chain keeps", "one 347 KB block proof\n+ notes: 10.8 KB a tx\n120 GB a year"), "block"),
+    ]
+    for y, colour, name, steps, keep, _ in rows:
+        ax.text(1, y + 14.5, name, fontsize=12, fontweight="bold", color=colour, va="bottom")
+        xs = [1, 24, 47]
+        for x, (t, b) in zip(xs, steps):
+            box(x, y, 19, 12, t, b, colour)
+        for x in xs:
+            arrow(x + 19.6, x + 23.4, y + 6)
+        box(70.4, y, 21, 12, keep[0], keep[1], colour, fill="#f4f8fd" if colour == BLOCK else "#f1faf6")
+    ax.text(97, 46, "Same PQ protection in both:\n\n- every transaction proven\n  by a hash-based STARK,\n  128 bits\n"
+            "- no elliptic curves\n- zero-knowledge proofs,\n  ML-KEM-768 notes\n\nOnly what is stored differs.",
+            fontsize=9.2, color=INK, va="top", linespacing=1.35)
+    ax.text(97, 17.5, "Per block costs:\n\n- a server for the miner\n- more unaudited code\n- relay traffic unchanged\n"
+            "  (5.6 GB a day)\n- an old tx's own proof\n  is gone", fontsize=9.2, color=INK, va="top", linespacing=1.35)
+    fig.text(0.012, 0.975, "How the two post-quantum designs handle a transaction", fontsize=13.5, fontweight="bold",
+             va="top")
+    fig.text(0.012, 0.93, "Today's volume: about 42 transactions a block. The block proof is checked in 25 ms and "
+             "only fits that block's exact transactions.", fontsize=10, color=TEXT2, va="top")
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.88, bottom=0.01)
+    fig.savefig(os.path.join(OUT, "how-it-works.png"), facecolor="white")
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    how_it_works()

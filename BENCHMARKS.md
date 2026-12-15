@@ -36,6 +36,8 @@ chain would grow about 70 times faster than today.
 proving on a server, adds a second, larger body of unaudited code, and means an old transaction's own proof can no
 longer be re-checked, only its block's proof (which proves the same thing).
 
+![How the two PQ designs handle a transaction](bench/charts/how-it-works.png)
+
 ![Full node size](bench/charts/chain-growth.png)
 
 ## Wallet user
