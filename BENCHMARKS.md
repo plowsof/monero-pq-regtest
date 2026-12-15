@@ -41,14 +41,14 @@ longer be re-checked, only its block's proof (which proves the same thing).
 
 ![Full node size](bench/charts/chain-growth.png)
 
-## Built on one proof per block: one proof a day, and bundles in the mempool
+## From Lean Ethereum: one proof a day, and bundles in the mempool
 
 Ethereum's post-quantum plan does one proof per block too ([EIP-8288](https://eips.ethereum.org/EIPS/eip-8288),
-draft, June 2026). Bundles in the mempool come from it (its mempool aggregation). One proof a day does not: EIP-8288
-stops at one proof per block, and folding a range of blocks into one proof is our own extension of the same
-recursion (closer to proving a whole chain recursively, as Mina does). Both use the same parameters as the rest of this page:
+draft, June 2026). Bundles in the mempool are specified in it (its mempool aggregation). Proofs covering a range of blocks are only
+mentioned there, as a later change its design leaves room for ("such as proofs covering a range of blocks"); the
+range proof here is our build of that idea. Both use the same parameters as the rest of this page:
 
-**One proof for a range of blocks (our extension).** Each block's chain of transactions now starts where the previous block's
+**One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
 ended, so block proofs in a row fold into one proof for the whole range. A range proof is the same size whatever
 it covers (340 KB for 16 blocks, replacing 5.5 MB of block proofs), so one a day replaces 720 block proofs. Nodes
 keep a block's proof only until a range proof covers it.
