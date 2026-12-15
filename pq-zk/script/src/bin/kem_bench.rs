@@ -1,7 +1,9 @@
 //! pq-kem-bench [runs]: ML-KEM-512, -768 and -1024 for the notes of PQ outputs. Sizes, and median times on one
 //! thread of: key generation from the wallet seed, making a note (encapsulate + encrypt) and reading a note
 //! (decapsulate + MAC check: a wallet does this for every PQ output when it scans).
-//! The note is ciphertext || 72-byte body || 16-byte MAC, as in pq-wallet.
+//! The note is ciphertext || 72-byte body || 16-byte MAC, one per output (the old layout). Then the notes pq-wallet
+//! writes now (pq_zk_tools::notes): one ML-KEM-768 ciphertext per transfer and 8 bytes per output, made and scanned
+//! for a 2-output transfer (payment and change) by a wallet that owns neither output, the recipient and the payer.
 use ml_kem::{Decapsulate, KeyExport, Seed, B32};
 use pq_relation::keccak;
 use std::time::Instant;
@@ -66,4 +68,46 @@ fn main() {
     bench!("ML-KEM-512", 1, ml_kem_512, runs);
     bench!("ML-KEM-768", 3, ml_kem_768, runs);
     bench!("ML-KEM-1024", 5, ml_kem_1024, runs);
+    transfer_notes(runs);
+}
+
+fn transfer_notes(runs: usize) {
+    use ml_kem::ml_kem_768::DecapsulationKey;
+    use pq_relation::transfer as tr;
+    use pq_zk_tools::notes::{make, scan, To};
+    let wallet = |tag: &[u8]| {
+        let mut seed = [0u8; 64];
+        seed[..32].copy_from_slice(&keccak(&[b"pq_kem_d", tag]));
+        seed[32..].copy_from_slice(&keccak(&[b"pq_kem_z", tag]));
+        let dk = DecapsulationKey::from_seed(Seed::from(seed));
+        let ek = dk.encapsulation_key().to_bytes().to_vec();
+        (dk, ek, keccak(&[b"self", tag]), tr::apk(&keccak(&[b"k", tag])))
+    };
+    let (adk, _, aself, aapk) = wallet(b"payer");
+    let (bdk, bek, bself, bapk) = wallet(b"recipient");
+    let (cdk, _, cself, capk) = wallet(b"other");
+    let outs = [(To::Recipient, 40), (To::Payer, 7)];
+    let made = time(runs, || {
+        std::hint::black_box(make(&bek, &aself, &outs, [7; 32]).unwrap());
+    });
+    let (notes, opened) = make(&bek, &aself, &outs, [7; 32]).unwrap();
+    let chain: Vec<(&[u8], [u8; 32], [u8; 32])> = notes
+        .iter()
+        .zip(&opened)
+        .zip([bapk, aapk])
+        .map(|((n, o), apk)| (n.as_slice(), tr::owner_commitment(&apk, &o.rho), tr::amount_commitment(o.amount, &o.randomness)))
+        .collect();
+    assert_eq!(scan(&bdk, &bself, &bapk, &chain).len(), 1);
+    assert_eq!(scan(&adk, &aself, &aapk, &chain).len(), 1);
+    let other = time(runs, || {
+        std::hint::black_box(scan(&cdk, &cself, &capk, &chain));
+    });
+    let mine = time(runs, || {
+        std::hint::black_box(scan(&bdk, &bself, &bapk, &chain));
+    });
+    let sizes: Vec<usize> = notes.iter().map(Vec::len).collect();
+    println!();
+    println!("Notes as pq-wallet writes them: one ML-KEM-768 ciphertext per transfer, 8 bytes an output");
+    println!("2-output transfer (payment + change): notes {:?} = {} bytes (old layout: 2 x 1176 = 2352)", sizes, sizes.iter().sum::<usize>());
+    println!("make the notes: {made:.1} us; scan, not ours: {other:.1} us; scan, ours: {mine:.1} us");
 }

@@ -1,0 +1,10 @@
+pq-kem-bench 3000, laptop (Intel i5-10210U), one thread, medians, 2026-12-15
+ML-KEM for PQ output notes, 3000 runs, medians, one thread
+kem           NIST  ek bytes  ct bytes    note B   address B  keygen us    make us    read us   scan 1k ms
+ML-KEM-512       1       800       768       856         836       11.9       16.4       13.9         13.9
+ML-KEM-768       3      1184      1088      1176        1220       21.4       26.9       17.7         17.7
+ML-KEM-1024      5      1568      1568      1656        1604       30.7       38.6       21.8         21.8
+
+Notes as pq-wallet writes them: one ML-KEM-768 ciphertext per transfer, 8 bytes an output
+2-output transfer (payment + change): notes [1096, 8] = 1104 bytes (old layout: 2 x 1176 = 2352)
+make the notes: 41.3 us; scan, not ours: 60.0 us; scan, ours: 51.0 us

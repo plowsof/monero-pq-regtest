@@ -29,16 +29,17 @@ BLOCKS_DAY = 720
 # A 1 in -> 2 out transaction. Today: 1,507 bytes (regtest), check 13 ms, make 60 ms, 12 MB (pq-bench, laptop).
 TODAY_TX, TODAY_CHECK, TODAY_MAKE, TODAY_RAM = 1507, 0.013, 0.060, 12e6
 # Dedicated STARK in the canonical shape (p3-transfer-canonical.txt, laptop, 1 thread, 1 in -> 2 out): 185,246 B proof,
-# 0.958 s, 11.2 ms, 21 MB; plus two ML-KEM-768 notes (2 x 1,176 B) and the statement kept with the outputs (232 B).
+# 0.958 s, 11.2 ms, 21 MB; plus the notes (notes.txt: one ML-KEM-768 ciphertext and 8 bytes an output, 1,104 B for
+# 2 outputs) and the statement kept with the outputs (232 B).
 PQ_PROOF, PQ_MAKE, PQ_CHECK, PQ_RAM = 185246, 0.958, 0.0112, 21e6
-NOTES, STATEMENT = 2352, 232
+NOTES, STATEMENT = 1104, 232
 EVERY_TX = PQ_PROOF + NOTES
 # Block proof at 128 bits (p3-block-128.txt): 347,186 bytes for 42 transfers; checked in 24.7 ms.
 BLOCK_PROOF, BLOCK_CHECK = 347186, 0.0247
 BLOCK_TX = BLOCK_PROOF / (TX_DAY / BLOCKS_DAY) + NOTES + STATEMENT
-# Scanning (scan.txt, laptop, 1 thread): today 135 us for a 2-output transaction that is not ours; PQ 17.1 us an
-# output (ML-KEM-768 decapsulation + MAC), so 34 us for 2 outputs.
-TODAY_SCAN, PQ_SCAN = 135.3e-6, 2 * 17.1e-6
+# Scanning (laptop, 1 thread): today 135 us for a 2-output transaction that is not ours (scan.txt); PQ 60 us
+# (notes.txt: one ML-KEM-768 decapsulation and the commitment checks for both outputs).
+TODAY_SCAN, PQ_SCAN = 135.3e-6, 60.0e-6
 # Block producer, 42 transfers (p3-block-128.txt, 36-core Xeon E5-2697 v4): 106 s with pairs in parallel; folding as
 # they arrive: 199.6 s spread before the last transfer, 19.9 s after it.
 FOLD_PARALLEL, FOLD_TAIL, FOLD_BEFORE = 106.2, 19.9, 199.6
@@ -128,17 +129,14 @@ def chain_growth():
     lines = [(N_EVERY, YEAR_EVERY, EVERY, "-", 0),
              ("PQ, every tx, if a tx were 80 KB", YEAR_80K, EVERY, (0, (1, 2)), 0),
              (N_BLOCK, YEAR_BLOCK, BLOCK, "-", 0),
-             (N_RANGE, YEAR_RANGE, RANGE, (0, (4, 2.5)), 9),
-             (N_TODAY, YEAR_TODAY, TODAY, "-", -9)]
+             (N_TODAY, YEAR_TODAY, TODAY, "-", 7),
+             (N_RANGE, YEAR_RANGE, RANGE, (0, (4, 2.5)), -7)]
     fig, ax = plt.subplots(figsize=(9.6, 5.2), dpi=150)
     for name, gy, colour, ls, dy in lines:
         sizes = [NODE_NOW + gy * y for y in years]
         ax.plot(years, sizes, color=colour, lw=1.1, ls=ls, zorder=3 if ls != "-" else 2)
         ax.annotate(f"{name}: {human_bytes(sizes[-1])}", (years[-1], sizes[-1]), xytext=(8, dy),
                     textcoords="offset points", va="center", fontsize=10.5, color=INK)
-    ax.annotate("the dashed line lies on today's: 3 GB apart after 5 years", (4.2, NODE_NOW + YEAR_TODAY * 4.2),
-                xytext=(3.55, 272e9), fontsize=9, color=TEXT2, ha="center",
-                arrowprops=dict(arrowstyle="-", color=TEXT2, lw=0.8))
     ax.set_yscale("log")
     ax.set_ylim(250e9, 12e12)
     ax.set_yticks([300e9, 1e12, 3e12, 10e12])
@@ -158,7 +156,7 @@ def chain_growth():
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year). One proof per day: blocks still proven and\nchecked as they arrive, one proof a day kept. A proof in every tx folded daily gives the same line.", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB.\n"
-             "PQ: 1 in -> 2 out, 128 bits by query count (67-83 proven); p3-transfer-canonical.txt, p3-block-128.txt, p3-range-720.txt.", fontsize=8.5, color=TEXT2)
+             "PQ: 1 in -> 2 out, notes 1,104 B (notes.txt); p3-transfer-canonical.txt, p3-block-128.txt, p3-range-720.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)
@@ -177,7 +175,7 @@ def wallet():
             ("Size of the transaction sent", [(N_TODAY, TODAY_TX, TODAY), (N_PQ, EVERY_TX, EVERY)], human_bytes),
         ],
         "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-canonical.txt (dedicated "
-        "STARK, canonical shape), scan.txt (ML-KEM-768).",
+        "STARK, canonical shape), notes.txt (ML-KEM-768, one ciphertext a transaction).",
     )
 
 
@@ -271,12 +269,12 @@ def how_it_works():
             ("Wallet", "makes a STARK proof\n185 KB, 0.9 s, laptop"),
             ("Every node", "checks it as it relays\n11 ms"),
             ("Miner", "puts the transactions\nin a block, as today"),
-        ], ("Chain keeps", "every proof:\n188 KB a transaction\n2.1 TB a year"), "none"),
+        ], ("Chain keeps", "every proof:\n186 KB a transaction\n2.1 TB a year"), "none"),
         (6, BLOCK, N_BLOCK, [
             ("Wallet", "makes the same proof\n185 KB, 0.9 s, laptop"),
             ("Every node", "checks it as it relays\n11 ms"),
             ("Miner", "folds the block's 42 proofs\ninto one: 106 s, 36 cores"),
-        ], ("Chain keeps", "one 347 KB block proof\n+ notes: 10.8 KB a tx\n120 GB a year"), "block"),
+        ], ("Chain keeps", "one 347 KB block proof\n+ notes: 9.6 KB a tx\n106 GB a year"), "block"),
     ]
     for y, colour, name, steps, keep, _ in rows:
         ax.text(1, y + 14.5, name, fontsize=12, fontweight="bold", color=colour, va="bottom")
@@ -286,7 +284,7 @@ def how_it_works():
         for x in xs:
             arrow(x + 19.6, x + 23.4, y + 6)
         box(70.4, y, 21, 12, keep[0], keep[1], colour, fill="#f4f8fd" if colour == BLOCK else "#f1faf6")
-    ax.text(97, 46, "Same PQ protection in both:\n\n- every transaction proven\n  by a hash-based STARK,\n  128 bits by query count,\n  67-83 strictly proven\n"
+    ax.text(97, 46, "Same PQ protection in both:\n\n- every transaction proven\n  by a hash-based STARK,\n  128 bits by query count;\n  proven at degree 8\n  (sizes +25-50%)\n"
             "- no elliptic curves\n- zero-knowledge proofs,\n  ML-KEM-768 notes\n\nOnly what is stored differs.",
             fontsize=9.2, color=INK, va="top", linespacing=1.35)
     ax.text(97, 17.5, "Per block costs:\n\n- a server for the miner\n- more unaudited code\n- relay traffic unchanged\n"

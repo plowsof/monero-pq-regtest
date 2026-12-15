@@ -1,6 +1,7 @@
 //! Notes for outputs a wallet pays to itself (migrations): no KEM is needed, because the payer is the owner.
 //! The note is the legacy key image (public anyway) and the amount under a one-time pad; rho and the amount
-//! randomness come from the PQ spend key k and that key image, so the wallet finds and opens the output by hashing.
+//! randomness come from the wallet's self key k (a view secret, not the spend key) and that key image, so the wallet
+//! finds and opens the output by hashing.
 //!   rho = H("pq_self_rho" || k || ki), r = H("pq_self_r" || k || ki), note = ki || amount XOR H("pq_self_amount" || k || ki)[..8]
 use crate::keccak;
 

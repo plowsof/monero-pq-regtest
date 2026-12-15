@@ -13,8 +13,8 @@ block), with a PQ transaction of 1 input and 2 outputs:
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
-| on chain per transaction | **1.5 KB** | 188 KB | 10.8 KB | 2.6 KB |
-| chain growth a year | **28 GB** | 2.1 TB | 120 GB | 29 GB |
+| on chain per transaction | 1.5 KB | 186 KB | 9.6 KB | **1.3 KB** |
+| chain growth a year | 28 GB | 2.1 TB | 106 GB | **15 GB** |
 | a wallet makes a transaction in | **0.06 s** | 0.9 s | 0.9 s | 0.9 s |
 | a node checks | 13 ms a transaction | **11 ms** a transaction | 33 ms a block | 33 ms a block |
 
@@ -70,10 +70,14 @@ post-quantum.
 - **Batches**: one proof migrates up to 64 outputs under one legacy root, with distinct key images. The proof binds
   the hash of the outputs' notes, so a relay cannot swap them.
 - **Self-notes**: a migration pays the wallet itself, so its note is 40 bytes (key image and amount, masked with
-  keys from the PQ spend key), not a 1176-byte ML-KEM note.
+  keys from the wallet's self key), with no ML-KEM ciphertext.
 - **PQ transfers**: Merkle paths over all PQ outputs, ownership, key images `H(k || leaf index)` and the amount
-  balance. Each new output carries a 1176-byte ML-KEM-768 note so its owner finds it. A change output gets the same
-  note size as a payment, so the note size does not show which output is the change.
+  balance. Notes as in Jamtis (`pq-zk/script/src/notes.rs`): one ML-KEM-768 ciphertext per transfer, to the
+  recipient, and 8 bytes per output (the encrypted amount); each output's secrets come from the shared key, the
+  ciphertext and the output's position. The change comes from the payer's self key instead, so it needs no second
+  ciphertext and its 8 bytes look like any other output's. A 2-output transfer carries 1,104 bytes of notes.
+- **Key tiers** as in Jamtis: a view-balance secret (under it the ML-KEM key for payments received and the self key
+  for change and migrations) sees everything the wallet receives; only the spend key spends and makes key images.
 - `pq-zk/program`: the SP1 guest, one program for migrations, batches and transfers.
 - Tools: `pq-wallet` (keys, scan, migrate, transfer), `pq-kem-bench` (the ML-KEM sizes compared), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
   `pq-exec witness.json` (cycles only), `pq-check witness.json` (native check, no SP1), `pq-keygen <scheme>`.
@@ -110,8 +114,10 @@ manual workflow run with the `prove` input, for a runner that is big enough.
 
 ### Which ML-KEM for the notes
 
-Each PQ transfer output carries a note, so its owner can find it and learn the amount. The note is an ML-KEM
-ciphertext, the 72-byte body and a 16-byte MAC. The PoC uses ML-KEM-768. `pq-kem-bench` compares the three sizes
+The table below measured the first layout, one ML-KEM note (ciphertext, 72-byte body, 16-byte MAC) per output. The
+wallet now writes one ciphertext per transfer and 8 bytes per output (see PQ transfers above): 1,104 bytes for a
+2-output transfer instead of 2,352, made in 41 us and scanned in 60 us when it is not yours
+([notes.txt](bench/results/notes.txt)). The choice between the three ML-KEM sizes is unchanged. `pq-kem-bench`
 (laptop, Intel i5-10210U, one thread, medians of 3000 runs, 2026-12-14):
 
 | | ML-KEM-512 | **ML-KEM-768 (used)** | ML-KEM-1024 |
