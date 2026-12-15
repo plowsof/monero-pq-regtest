@@ -40,6 +40,44 @@ longer be re-checked, only its block's proof (which proves the same thing).
 
 ![Full node size](bench/charts/chain-growth.png)
 
+## Copied from Lean Ethereum: one proof a day, and bundles in the mempool
+
+Ethereum's post-quantum plan does one proof per block too ([EIP-8288](https://eips.ethereum.org/EIPS/eip-8288),
+draft, June 2026). Two of its ideas are built here on top of one proof per block, both measured at 128 bits:
+
+**One proof for a range of blocks.** Each block's chain of transactions now starts where the previous block's
+ended, so block proofs in a row fold into one proof for the whole range. A range proof is the same size whatever
+it covers (340 KB for 16 blocks, replacing 5.5 MB of block proofs), so one a day replaces 720 block proofs. Nodes
+keep a block's proof only until a range proof covers it.
+
+| | one proof per block | + one range proof a day |
+|---|---|---|
+| on chain per transaction | 10.8 KB | 2.6 KB (the notes and statement; the proofs are about 11 bytes) |
+| chain growth a year | 120 GB | 29 GB, about today's 28 GB, computed |
+| full node in 5 years | 900 GB | 443 GB, computed |
+| to keep the range proof up to date | - | one fold per new block: about 5 s on a 36-core server; anyone can do it, not only miners |
+| sync one year: checks | 263,000 block proofs | 365 range proofs (23 ms each) |
+
+Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
+1 in -> 2 out transaction, and each extra output adds a 1,176-byte note.
+
+**Bundles in the mempool.** Nodes fold the transactions they hold into bundles and relay one bundle proof instead
+of every transaction proof. The miner then links the bundles into the block proof instead of folding every
+transaction itself. For 40 transactions in 4 bundles of 10, on a 36-core server:
+
+| | from each transaction proof | from bundles |
+|---|---|---|
+| proofs each node downloads | 7.1 MB | 1.4 MB |
+| relay traffic a day, every node | 5.6 GB | about 1.1 GB, computed (bundles of 10) |
+| miner's work once the block's transactions are chosen | 106 s (42 transactions) | 17 s |
+| work moved to the mempool nodes | - | 31 s per bundle of 10 |
+
+What is not solved: the first hop (wallet to node) still carries the whole 182 KB transaction proof; and two
+bundles that share a transaction cannot both go into one block. EIP-8288 merges and de-duplicates bundles inside
+its circuit; this library cannot yet, so a node that only holds overlapping bundles has to wait for the
+transactions' own proofs. Sources: [p3-range.txt](bench/results/p3-range.txt),
+[p3-bundles.txt](bench/results/p3-bundles.txt).
+
 ## Wallet user
 
 | | Monero today | PQ (both designs) |

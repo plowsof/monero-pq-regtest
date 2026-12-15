@@ -52,6 +52,9 @@ def per_year(tx_bytes, block_bytes=0):
 YEAR_TODAY = DAY_TODAY * 365
 YEAR_EVERY = per_year(EVERY_TX)
 YEAR_BLOCK = per_year(NOTES + STATEMENT, BLOCK_PROOF)
+# One range proof a day replacing the day's block proofs (p3-range.txt: 340,370 bytes for 16 blocks, size flat).
+RANGE_PROOF = 340370
+YEAR_RANGE = per_year(NOTES + STATEMENT) + 365 * RANGE_PROOF
 
 
 def human_bytes(b):
@@ -118,12 +121,14 @@ def panels(name, title, subtitle, blocks, note):
 
 def chain_growth():
     years = [y / 4 for y in range(0, 21)]
-    lines = [(N_EVERY, YEAR_EVERY, EVERY), (N_BLOCK, YEAR_BLOCK, BLOCK), (N_TODAY, YEAR_TODAY, TODAY)]
+    lines = [(N_EVERY, YEAR_EVERY, EVERY, "-", 0), (N_BLOCK, YEAR_BLOCK, BLOCK, "-", 0),
+             ("PQ, per block + one proof a day", YEAR_RANGE, BLOCK, (0, (5, 3)), 9),
+             (N_TODAY, YEAR_TODAY, TODAY, "-", -9)]
     fig, ax = plt.subplots(figsize=(9.6, 5.2), dpi=150)
-    for name, gy, colour in lines:
+    for name, gy, colour, ls, dy in lines:
         sizes = [NODE_NOW + gy * y for y in years]
-        ax.plot(years, sizes, color=colour, lw=2)
-        ax.annotate(f"{name}: {human_bytes(sizes[-1])}", (years[-1], sizes[-1]), xytext=(8, 0),
+        ax.plot(years, sizes, color=colour, lw=2, ls=ls)
+        ax.annotate(f"{name}: {human_bytes(sizes[-1])}", (years[-1], sizes[-1]), xytext=(8, dy),
                     textcoords="offset points", va="center", fontsize=10.5, color=INK)
     ax.set_yscale("log")
     ax.set_ylim(250e9, 12e12)
@@ -144,7 +149,7 @@ def chain_growth():
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year).", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.012, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. "
-             "PQ: 1 in -> 2 out, 128 bits proven; p3-transfer-128.txt, p3-block-128.txt.", fontsize=8.5, color=TEXT2)
+             "PQ: 1 in -> 2 out, 128 bits; p3-transfer-128.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)
