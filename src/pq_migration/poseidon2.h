@@ -196,22 +196,26 @@ inline bool self_test()
   for (std::size_t i = 0; i < WIDTH; ++i)
     s[i] = std::uint32_t(std::uint64_t(i) * 0x01010101u % P);
   permute(s);
-  const digest want_permute = {0x79a2cdae, 0x17822a2e, 0x549a886b, 0x54263421,
-                               0x5d7a3f81, 0x6476622b, 0x1683ddf4, 0x3abd2264};
+  const digest want_permute = {0x4c3cbd13, 0x0a1016d4, 0x2eaaebad, 0x72f41407,
+                               0x41a21bc0, 0x3fc354bb, 0x109c18ce, 0x06c04df3,
+                               0x0d65e71c, 0x5be8624a, 0x0ffcf517, 0x587bb53a};
   digest z{};
   for (int h = 0; h < 32; ++h)
     z = node(z, z);
-  const digest want_zero32 = {0x5169c7e0, 0x32dc8ae2, 0x729b8e1e, 0x3ad43309,
-                              0x7a7da7d0, 0x751d68f9, 0x16340a0a, 0x51bb0ecd};
+  const digest want_zero32 = {0x636e2159, 0x5dc1713f, 0x6b3918c0, 0x600a8f0b,
+                              0x066e8334, 0x42f254b5, 0x1363be9b, 0x2aa9f38f,
+                              0x62eb4585, 0x60cb95ad, 0x55fc8681, 0x09c11a44};
   digest one, two, three;
   one.fill(1);
   two.fill(2);
   three.fill(3);
-  const digest want_leaf = {0x5d1c835e, 0x13856a6c, 0x242af752, 0x62fec96c,
-                            0x39770aac, 0x77dce87f, 0x72b9e80b, 0x652b642c};
-  const digest want_amount = {0x2de30417, 0x57b38657, 0x4ec36bb6, 0x37d26bea,
-                              0x499cc565, 0x2fb809c7, 0x085eae24, 0x6db85ab6};
-  for (std::size_t i = 0; i < 8; ++i)
+  const digest want_leaf = {0x545131bc, 0x536004ea, 0x7c599916, 0x22030d4e,
+                            0x5f364292, 0x24702cde, 0x79846938, 0x4c9a3658,
+                            0x2d95f76a, 0x36856299, 0x494ed75e, 0x04a8788a};
+  const digest want_amount = {0x03173f07, 0x246e9a16, 0x4b59ec53, 0x4313975a,
+                              0x35ae617f, 0x1d4d7ca9, 0x765d4e6e, 0x44a6744f,
+                              0x1d9e9dc4, 0x71dea6f4, 0x4fffec42, 0x62025940};
+  for (std::size_t i = 0; i < DIGEST; ++i)
     if (s[i] != want_permute[i])
       return false;
   return z == want_zero32 && leaf(one, two) == want_leaf && amount_commitment(5000000000000ull, three) == want_amount;

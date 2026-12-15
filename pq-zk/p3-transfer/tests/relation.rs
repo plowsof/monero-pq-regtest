@@ -106,7 +106,7 @@ fn every_transfer_has_the_same_verifier() {
     let a = TransferAir::new(Shape::new(1, 1).unwrap(), None);
     let b = TransferAir::new(Shape::new(4, 16).unwrap(), None);
     assert_eq!((a.shape, a.log_rows), (b.shape, b.log_rows));
-    assert_eq!(public_values(&sample::transfer(1, 1, 1).public()).unwrap().len(), 336);
+    assert_eq!(public_values(&sample::transfer(1, 1, 1).public()).unwrap().len(), PV_EN_OUT + 16);
 }
 
 #[test]
