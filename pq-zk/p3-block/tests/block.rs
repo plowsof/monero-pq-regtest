@@ -1,5 +1,6 @@
-//! A block proof is checked against [h_0, h_n, n], which the checker computes from the transfers' statements; its
-//! verifier depends only on the transfers' shapes, so a checker can pin it from its own sample transfers.
+//! A block proof is checked against [h_0, h_n, n], which the checker computes from the transfers' statements. Every
+//! transfer is proved in one canonical shape, so the verifier depends only on the number of transfers: a checker
+//! pins it once per number, from its own sample transfers.
 use pq_p3_block::*;
 use pq_p3_transfer::{sample, F};
 
@@ -13,29 +14,40 @@ fn leaves(shapes: &[(usize, usize)], seed: u64) -> Vec<Leaf> {
 
 #[test]
 fn checked_against_the_chain_of_the_transfers() {
-    let shapes = [(1, 2), (2, 2), (1, 1)];
-    let real = leaves(&shapes, 100);
+    let real = leaves(&[(1, 2), (2, 2), (1, 1)], 100);
     let root = prove_block(&real, &mut |_| {}).unwrap();
     let expected = block_statement(real.iter().map(|l| &l.statement[..]));
     assert_eq!(root.statement, expected);
     assert_eq!(expected.len(), 2 * CHAIN + 1);
 
-    let pin = prove_block(&leaves(&shapes, 200), &mut |_| {}).unwrap().verifier_bytes().unwrap();
-    assert_eq!(root.verifier_bytes().unwrap(), pin, "the verifier depends on more than the shapes");
+    // the pin for 3 transfers, made from other transfers of other shapes in another order: the same verifier
+    let dir = std::env::temp_dir().join(format!("pq-block-pins-test-{}", std::process::id()));
+    let pin = make_pin(&dir, 3).unwrap();
+    assert_eq!(pinned_verifier(&dir, 3).unwrap(), pin);
+    assert_eq!(root.verifier_bytes().unwrap(), pin, "the verifier depends on more than the number of transfers");
     let proof = root.proof_bytes().unwrap();
     check(&pin, &proof, &expected).expect("the block proof under the pin");
 
-    // a changed key image in the second transfer, the transfers in another order, one transfer left out
-    let mut changed: Vec<Vec<F>> = real.iter().map(|l| l.statement.clone()).collect();
+    let s: Vec<&[F]> = real.iter().map(|l| &l.statement[..]).collect();
+    // a changed key image in the second transfer
+    let mut changed: Vec<Vec<F>> = s.iter().map(|x| x.to_vec()).collect();
     changed[1][28] += F::new(1);
-    let wrong = block_statement(changed.iter().map(|s| &s[..]));
-    assert!(check(&pin, &proof, &wrong).is_err(), "a changed statement accepted");
-    let swapped = block_statement([&real[1].statement[..], &real[0].statement, &real[2].statement]);
-    assert!(check(&pin, &proof, &swapped).is_err(), "another order accepted");
-    let fewer = block_statement([&real[0].statement[..], &real[1].statement]);
-    assert!(check(&pin, &proof, &fewer).is_err(), "a transfer left out accepted");
+    assert!(check(&pin, &proof, &block_statement(changed.iter().map(|x| &x[..]))).is_err(), "a changed statement accepted");
+    // another order, one left out, one twice in place of another, one extra
+    assert!(check(&pin, &proof, &block_statement([s[1], s[0], s[2]])).is_err(), "another order accepted");
+    assert!(check(&pin, &proof, &block_statement([s[0], s[1]])).is_err(), "a transfer left out accepted");
+    assert!(check(&pin, &proof, &block_statement([s[0], s[1], s[1]])).is_err(), "a transfer twice accepted");
+    assert!(check(&pin, &proof, &block_statement([s[0], s[1], s[2], s[2]])).is_err(), "an extra transfer accepted");
+    // the right chain with a forged count
+    let mut count = expected.clone();
+    count[2 * CHAIN] += F::new(1);
+    assert!(check(&pin, &proof, &count).is_err(), "a forged count accepted");
 
-    let other = prove_block(&leaves(&[(2, 2), (1, 2), (1, 1)], 300), &mut |_| {}).unwrap().verifier_bytes().unwrap();
-    assert_ne!(other, pin, "shapes in another order give the same verifier");
-    assert!(check(&other, &proof, &expected).is_err(), "accepted under another verifier");
+    // another number of transfers has another verifier, and no pin until one is made
+    assert!(pinned_verifier(&dir, 2).is_err(), "a missing pin was made while checking");
+    let two = make_pin(&dir, 2).unwrap();
+    assert_ne!(two, pin);
+    assert!(check(&two, &proof, &expected).is_err(), "accepted under another verifier");
+    assert!(pinned_verifier(&dir, MAX_BLOCK_TRANSFERS + 1).is_err());
+    std::fs::remove_dir_all(&dir).ok();
 }

@@ -291,6 +291,8 @@ if [ -x "$ZK/pq-block-aggregate" ] && [ -x "$ZK/pq-block-verify" ]; then
   echo "proving 2 dedicated transfers for one block proof..."
   timed blk_tx1 pqw alice transfer "$CAROL" 500000000000 --save-request "$DATA/blk1.req" --no-submit
   timed blk_tx2 pqw bob transfer "$CAROL" 700000000000 --save-request "$DATA/blk2.req" --no-submit
+  # a node makes the verifier for blocks of 2 transfers ahead of time; pq-block-verify never makes one itself
+  timed blk_pin "$ZK/pq-block-verify" --make-pin 2 >/dev/null || fail "cannot make the pin for 2 transfers"
   echo "folding them into one block proof..."
   timed blk "$ZK/pq-block-aggregate" "$DATA/blk.req" "$DATA/blk1.req" "$DATA/blk2.req"
   BLK=$(cat "$DATA/blk.out")

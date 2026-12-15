@@ -1,3 +1,4 @@
+use p3_field::PrimeCharacteristicRing;
 use pq_p3_transfer::{prover, public_values, sample, Shape, TransferAir};
 
 fn constraints_hold(t: &pq_p3_transfer::Transfer) {
@@ -7,7 +8,7 @@ fn constraints_hold(t: &pq_p3_transfer::Transfer) {
 
 #[test]
 fn honest_transfers_of_every_kind_of_shape() {
-    for (i, o) in [(1, 1), (1, 2), (2, 2), (3, 5), (16, 16)] {
+    for (i, o) in [(1, 1), (1, 2), (2, 2), (3, 5), (4, 16)] {
         constraints_hold(&sample::transfer(i, o, i as u64));
     }
 }
@@ -70,11 +71,80 @@ fn same_output_twice_needs_the_same_key_image() {
 
 #[test]
 fn shapes_out_of_range_refused() {
-    assert!(Shape::new(0, 1).is_none() && Shape::new(17, 1).is_none() && Shape::new(1, 17).is_none());
+    assert!(Shape::new(0, 1).is_none() && Shape::new(5, 1).is_none() && Shape::new(1, 17).is_none());
 }
 
 #[test]
 fn stored_schedule_keys_are_the_computed_ones() {
     let stored = include_bytes!("../src/schedule_keys.bin");
     assert!(prover::all_keys_bytes().unwrap() == stored, "run: cargo run --release --example schedule_keys");
+}
+
+// public values of the canonical shape: key images from 28 (4 x 8), outputs from 60 (16 x 16), enable bits from 316
+const PV_KI: usize = 28;
+const PV_EN_IN: usize = 316;
+const PV_EN_OUT: usize = 320;
+
+fn constraints_hold_with(t: &pq_p3_transfer::Transfer, pv: &[pq_p3_transfer::F]) {
+    let air = TransferAir::new(t.shape().unwrap(), None);
+    p3_air::check_constraints(&air, &t.trace(air.rows()), pv);
+}
+
+#[test]
+fn every_transfer_has_the_same_verifier() {
+    let a = TransferAir::new(Shape::new(1, 1).unwrap(), None);
+    let b = TransferAir::new(Shape::new(4, 16).unwrap(), None);
+    assert_eq!((a.shape, a.log_rows), (b.shape, b.log_rows));
+    assert_eq!(public_values(&sample::transfer(1, 1, 1).public()).unwrap().len(), 336);
+}
+
+#[test]
+#[should_panic]
+fn a_disabled_output_cannot_carry_an_amount() {
+    // the trace pays a third output, taken from the first; the statement says the third slot is disabled
+    let t = sample::transfer(1, 2, 1);
+    let pv = public_values(&t.public()).unwrap();
+    let mut hidden = t.clone();
+    let mut extra = hidden.outputs[0].clone();
+    extra.amount = 5;
+    hidden.outputs[0].amount -= 5;
+    hidden.outputs.push(extra);
+    // the statement's commitment of output 0 must match the trace: use the hidden transfer's, keep slot 2 disabled
+    let mut pv2 = public_values(&hidden.public()).unwrap();
+    for x in 0..16 {
+        pv2[60 + 2 * 16 + x] = pq_p3_transfer::F::default();
+    }
+    pv2[PV_EN_OUT + 2] = pv[PV_EN_OUT + 2];
+    constraints_hold_with(&hidden, &pv2);
+}
+
+#[test]
+#[should_panic]
+fn a_disabled_input_cannot_carry_an_amount() {
+    // a second input slot left disabled, but its amount counted in the balance
+    let t = sample::transfer(2, 2, 1);
+    let mut pv = public_values(&t.public()).unwrap();
+    pv[PV_EN_IN + 1] = pq_p3_transfer::F::default();
+    for x in 0..8 {
+        pv[PV_KI + 8 + x] = pq_p3_transfer::F::default();
+    }
+    constraints_hold_with(&t, &pv);
+}
+
+#[test]
+#[should_panic]
+fn a_disabled_slot_has_no_key_image() {
+    let t = sample::transfer(1, 2, 1);
+    let mut pv = public_values(&t.public()).unwrap();
+    pv[PV_KI + 8] = pq_p3_transfer::F::from_u32(7);
+    constraints_hold_with(&t, &pv);
+}
+
+#[test]
+#[should_panic]
+fn enabled_slots_come_first() {
+    let t = sample::transfer(1, 2, 1);
+    let mut pv = public_values(&t.public()).unwrap();
+    pv[PV_EN_OUT + 5] = pq_p3_transfer::F::from_u32(1);
+    constraints_hold_with(&t, &pv);
 }

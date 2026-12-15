@@ -1,9 +1,9 @@
 //! pq-block-verify <block proof file> [--pins DIR]: checks a block proof (PQB1) against the verifier pinned for its
-//! transfers' shapes (DIR, default <this binary>.pins/; made from sample transfers the first time a shape list is
-//! seen), and prints for monerod, as pq-verify does for an aggregate, one line for each transfer and then
-//! "OKA <n> <verify_ms>":
+//! number of transfers (DIR, default <this binary>.pins/), and prints for monerod, as pq-verify does for an
+//! aggregate, one line for each transfer and then "OKA <n> <verify_ms>":
 //!   "OKT <pq_root> <fee> <notes_hash> <n_in> <key_image>... <n_out> (<owner> <amount>)... <verify_ms>"
-//! or "FAIL <reason>" and exit status 1.
+//! or "FAIL <reason>" and exit status 1. A missing pin is a FAIL: pins are made ahead of time with
+//! pq-block-verify --make-pin <n> [--pins DIR], never while checking a block.
 use pq_p3_block::*;
 
 fn fail(why: impl std::fmt::Display) -> ! {
@@ -11,30 +11,42 @@ fn fail(why: impl std::fmt::Display) -> ! {
     std::process::exit(1)
 }
 
+fn default_pins() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|e| fail(e));
+    std::path::PathBuf::from(format!("{}.pins", exe.display()))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--make-pin") {
+        let n: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or_else(|| fail("--make-pin <n>"));
+        let pins = match args.get(3).map(String::as_str) {
+            Some("--pins") => std::path::PathBuf::from(args.get(4).unwrap_or_else(|| fail("--pins DIR"))),
+            _ => default_pins(),
+        };
+        make_pin(&pins, n).unwrap_or_else(|e| fail(e));
+        println!("OK pin for {n} transfers in {}", pins.display());
+        return;
+    }
     let pins = match (args.len(), args.get(2).map(String::as_str)) {
-        (2, _) => {
-            let exe = std::env::current_exe().unwrap_or_else(|e| fail(e));
-            std::path::PathBuf::from(format!("{}.pins", exe.display()))
-        }
+        (2, _) => default_pins(),
         (4, Some("--pins")) => std::path::PathBuf::from(&args[3]),
         _ => {
-            eprintln!("usage: pq-block-verify <block proof file> [--pins DIR]");
+            eprintln!("usage: pq-block-verify <block proof file> [--pins DIR] | --make-pin <n> [--pins DIR]");
             std::process::exit(2)
         }
     };
+    let len = std::fs::metadata(&args[1]).map(|m| m.len()).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
+    if len > MAX_BLOCK_FILE as u64 {
+        fail("block proof file too large");
+    }
     let file = std::fs::read(&args[1]).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
     let (publics, proof) = parse_block_file(&file).unwrap_or_else(|e| fail(e));
-    let shapes: Vec<_> = publics
-        .iter()
-        .map(|p| pq_p3_transfer::Shape { inputs: p.key_images.len(), outputs: p.outputs.len() })
-        .collect();
     let statements: Vec<Vec<pq_p3_transfer::F>> = publics
         .iter()
         .map(|p| pq_p3_transfer::public_values(p).unwrap_or_else(|| fail("a statement of an unknown shape")))
         .collect();
-    let pin = pinned_verifier(&pins, &shapes).unwrap_or_else(|e| fail(e));
+    let pin = pinned_verifier(&pins, publics.len()).unwrap_or_else(|e| fail(e));
     let start = std::time::Instant::now();
     check(&pin, proof, &block_statement(statements.iter().map(|s| &s[..]))).unwrap_or_else(|e| fail(e));
     let ms = start.elapsed().as_millis();

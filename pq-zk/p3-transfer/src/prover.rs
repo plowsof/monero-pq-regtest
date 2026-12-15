@@ -34,10 +34,10 @@ pub type Config =
     StarkConfig<HidingFriPcs<F, Dft, HidingMmcs, ExtensionMmcs<F, Challenge, HidingMmcs>, StdRng>, Challenge, Challenger>;
 
 pub const MAGIC: &[u8; 4] = b"PQP3";
-/// Settings: blowup 16, 56 queries, 16 bits of grinding. Proven (Johnson bound): each query is worth half of log2
-/// of the blowup, so 2 x 56 + 16 = 128 bits, Monero's classical security today (about 64 against a quantum attacker,
-/// like AES-128). The conjectured "up to capacity" bound would count 4 bits a query, but
-/// it was refuted in 2025-2026 (ePrint 2025/2046, 2026/782), so it is not used.
+/// Settings: blowup 16, 56 queries, 16 bits of grinding. Counted the usual way (each query worth half of log2 of the
+/// blowup, the Johnson-bound limit): 2 x 56 + 16 = 128 bits. Strictly proven (BCIKS20), the commit phase adds a term
+/// for the field size, and KoalaBear^4 (about 2^124) is too small: 83 bits (bench/soundness.py). The conjectured "up
+/// to capacity" bound would count 4 bits a query, but it was refuted in 2025-2026 (ePrint 2025/2046, 2026/782).
 pub const LOG_BLOWUP: usize = 4;
 pub const QUERIES: usize = 56;
 pub const POW_BITS: usize = 16;
@@ -105,7 +105,7 @@ pub fn is_proof(bytes: &[u8]) -> bool {
 /// Proves a transfer; Err if its shape is out of range or a commitment is not canonical. An invalid transfer (that
 /// does not balance, or is not in the tree) gives a proof that `verify` refuses.
 pub fn prove(t: &Transfer) -> Result<Vec<u8>, String> {
-    let shape = t.shape().ok_or("1 to 16 inputs and outputs")?;
+    let shape = t.shape().ok_or("1 to 4 inputs and 1 to 16 outputs")?;
     let public = t.public();
     let pv = public_values(&public).ok_or("a root, key image or commitment that is not a canonical digest")?;
     let config = config();
@@ -135,19 +135,16 @@ pub fn compute_key(shape: Shape) -> Result<PreprocessedVerifierKey<Config>, Stri
     Ok(vk)
 }
 
-/// Every shape's key, as SCHEDULE_KEYS holds them.
+/// The key of the one canonical shape every transfer is proved in, as SCHEDULE_KEYS holds it.
 pub fn all_keys_bytes() -> Result<Vec<u8>, String> {
-    let mut keys: Vec<KeyEntry> = Vec::new();
-    for i in 1..=crate::MAX_INPUTS {
-        for o in 1..=crate::MAX_OUTPUTS {
-            let vk = compute_key(Shape::new(i, o).unwrap())?;
-            keys.push((i as u8, o as u8, vk.width as u64, vk.degree_bits as u64, vk.commitment));
-        }
-    }
+    let c = crate::CANONICAL;
+    let vk = compute_key(c)?;
+    let keys: Vec<KeyEntry> = vec![(c.inputs as u8, c.outputs as u8, vk.width as u64, vk.degree_bits as u64, vk.commitment)];
     bincode::serde::encode_to_vec(&keys, bincode::config::standard()).map_err(|e| e.to_string())
 }
 
-fn stored_key(shape: Shape) -> Result<PreprocessedVerifierKey<Config>, String> {
+fn stored_key(_shape: Shape) -> Result<PreprocessedVerifierKey<Config>, String> {
+    let shape = crate::CANONICAL;
     let (keys, _): (Vec<KeyEntry>, usize) =
         bincode::serde::decode_from_slice(SCHEDULE_KEYS, bincode::config::standard()).map_err(|e| e.to_string())?;
     let (_, _, width, degree_bits, commitment) = keys
@@ -166,7 +163,7 @@ pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
     let n = u32::from_le_bytes(bytes[5..9].try_into().unwrap()) as usize;
     let statement = bytes.get(9..9 + n).ok_or("truncated statement")?;
     let public = TransferPublic::from_bytes(statement).ok_or("cannot read the statement")?;
-    let shape = Shape::new(public.key_images.len(), public.outputs.len()).ok_or("1 to 16 inputs and outputs")?;
+    let shape = Shape::new(public.key_images.len(), public.outputs.len()).ok_or("1 to 4 inputs and 1 to 16 outputs")?;
     let pv = public_values(&public).ok_or("a root, key image or commitment that is not a canonical digest")?;
     let air = TransferAir::new(shape, None);
     if air.log_rows != log_rows {

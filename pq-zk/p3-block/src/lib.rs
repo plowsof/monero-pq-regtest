@@ -39,7 +39,8 @@ pub fn inner_config() -> Inner {
     koala_bear_d4_poseidon2_salted(&d, &VerifierLimits::default(), r(), r(), r()).expect("inner descriptor")
 }
 
-/// log blowup and queries; with 16 bits of grinding each setting is 128 bits proven (Johnson bound).
+/// log blowup and queries; with 16 bits of grinding each setting is 128 bits by the usual query count, less when
+/// strictly proven (bench/soundness.py: 74 bits for a folding layer, 67 for the root).
 pub fn outer_config(log_blowup: u32, queries: u32) -> Outer {
     let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
     koala_bear_d4_poseidon2_binary(&d, &VerifierLimits::default()).expect("outer descriptor")
@@ -284,10 +285,7 @@ fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
 fn shrink(a: &Node) -> Result<Node, E> {
     let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, 4>::new(
         a.source(),
-        {
-            let env = |k: &str, v: u32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
-            outer_config(env("ROOT_LB", ROOT.0), env("ROOT_Q", ROOT.1))
-        },
+        outer_config(ROOT.0, ROOT.1),
         backend(),
         ProveNextLayerParams::default(),
     )
@@ -496,20 +494,37 @@ pub fn parse_block_file(b: &[u8]) -> Result<(Vec<pq_relation::transfer::Transfer
 
 /// The pinned verifier for blocks of these shapes, in order: read from `dir`, or made from sample transfers of the
 /// same shapes (minutes) and kept there. The verifier depends only on the shapes, so it never comes from the prover.
-pub fn pinned_verifier(dir: &std::path::Path, shapes: &[pq_p3_transfer::Shape]) -> Result<Vec<u8>, E> {
-    let name: Vec<String> = shapes.iter().map(|s| format!("{}x{}", s.inputs, s.outputs)).collect();
-    let path = dir.join(format!("{}.verifier", name.join("-")));
-    if let Ok(b) = std::fs::read(&path) {
-        return Ok(b);
+/// The most transfers one block proof may hold.
+pub const MAX_BLOCK_TRANSFERS: usize = 256;
+/// The largest block proof file a verifier reads: the proof (about 350 KB) and the statements.
+pub const MAX_BLOCK_FILE: usize = 2 << 20;
+
+fn pin_path(dir: &std::path::Path, n: usize) -> std::path::PathBuf {
+    dir.join(format!("{n}.verifier"))
+}
+
+/// The verifier for a block proof of `n` transfers, from the pins folder. Every transfer is proved in one shape, so
+/// a block's verifier depends only on its number of transfers. Pins are made ahead of time (`make_pin`), never while
+/// checking a block: making one costs as much as proving a block.
+pub fn pinned_verifier(dir: &std::path::Path, n: usize) -> Result<Vec<u8>, E> {
+    if n == 0 || n > MAX_BLOCK_TRANSFERS {
+        return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
     }
-    let leaves: Vec<Leaf> = shapes
-        .iter()
-        .enumerate()
-        .map(|(i, s)| Leaf::prove(&pq_p3_transfer::sample::transfer(s.inputs, s.outputs, 1000 + i as u64)))
+    std::fs::read(pin_path(dir, n)).map_err(|_| format!("no verifier for {n} transfers: make it with --make-pin {n}"))
+}
+
+/// Makes and stores the verifier for block proofs of `n` transfers, from sample transfers.
+pub fn make_pin(dir: &std::path::Path, n: usize) -> Result<Vec<u8>, E> {
+    if n == 0 || n > MAX_BLOCK_TRANSFERS {
+        return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
+    }
+    let leaves: Vec<Leaf> = (0..n)
+        .map(|i| Leaf::prove(&pq_p3_transfer::sample::transfer(1, 2, 1000 + i as u64)))
         .collect::<Result<_, _>>()?;
     let v = prove_block(&leaves, &mut |_| {})?.verifier_bytes()?;
     std::fs::create_dir_all(dir).map_err(err)?;
-    let tmp = path.with_extension("tmp");
+    let path = pin_path(dir, n);
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     std::fs::write(&tmp, &v).map_err(err)?;
     std::fs::rename(&tmp, &path).map_err(err)?;
     Ok(v)

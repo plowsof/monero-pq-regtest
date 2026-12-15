@@ -19,7 +19,14 @@
 //! | then 3 rows | balance check, one 16-bit limb carry a row | | | |
 //!
 //! Public values: root, fee (4 limbs), notes hash (16 x 16 bits), the key images, then each output's amount and
-//! owner commitments. The owner commitments and the notes hash are only bound by the transcript.
+//! owner commitments, then one enable bit per input slot and per output slot. The owner commitments and the notes
+//! hash are only bound by the transcript.
+//!
+//! Every transfer is proved in one canonical shape, `CANONICAL` (4 input slots, 16 output slots, 227 of the 256 rows
+//! every proof uses anyway), so every transfer proof has the same verifier and so does every block proof of the same
+//! number of transfers. A transfer with fewer inputs or outputs leaves slots disabled: a disabled slot's root, key
+//! image and commitment are not checked, its amount must be zero, its public values are zero, and enabled slots come
+//! first.
 
 use core::borrow::Borrow;
 
@@ -51,8 +58,10 @@ type P2Cols<T> = Poseidon2Cols<T, W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PAR
 const P2W: usize = num_cols::<W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL>();
 
 pub const DEPTH: usize = 32;
-pub const MAX_INPUTS: usize = 16;
+pub const MAX_INPUTS: usize = 4;
 pub const MAX_OUTPUTS: usize = 16;
+/// The one shape every transfer is proved in.
+pub const CANONICAL: Shape = Shape { inputs: MAX_INPUTS, outputs: MAX_OUTPUTS };
 const ROWS_PER_INPUT: usize = 8 + DEPTH;
 
 // rows within an input's block
@@ -155,7 +164,15 @@ impl Shape {
     }
 
     pub fn num_public(&self) -> usize {
-        PV_KEY_IMAGES + 8 * self.inputs + 16 * self.outputs
+        PV_KEY_IMAGES + 8 * self.inputs + 16 * self.outputs + self.inputs + self.outputs
+    }
+
+    fn pv_enable_in(&self, i: usize) -> usize {
+        PV_KEY_IMAGES + 8 * self.inputs + 16 * self.outputs + i
+    }
+
+    fn pv_enable_out(&self, j: usize) -> usize {
+        self.pv_enable_in(self.inputs) + j
     }
 
     fn pv_amount_commitment(&self, j: usize) -> usize {
@@ -166,7 +183,8 @@ impl Shape {
 /// The public values of a statement; None if its shape is out of range or a commitment, key image or root is not a
 /// canonical digest (each u32 below p).
 pub fn public_values(p: &TransferPublic) -> Option<Vec<F>> {
-    let shape = Shape::new(p.key_images.len(), p.outputs.len())?;
+    Shape::new(p.key_images.len(), p.outputs.len())?;
+    let shape = CANONICAL;
     let d = |b: &[u8; 32]| p2::from_bytes(b).map(|d| d.map(F::from_u32));
     let mut pv = Vec::with_capacity(shape.num_public());
     pv.extend(d(&p.pq_root)?);
@@ -177,9 +195,17 @@ pub fn public_values(p: &TransferPublic) -> Option<Vec<F>> {
     for ki in &p.key_images {
         pv.extend(d(ki)?);
     }
+    pv.extend(core::iter::repeat_n(F::ZERO, 8 * (shape.inputs - p.key_images.len())));
     for (owner, amount) in &p.outputs {
         pv.extend(d(amount)?);
         pv.extend(d(owner)?);
+    }
+    pv.extend(core::iter::repeat_n(F::ZERO, 16 * (shape.outputs - p.outputs.len())));
+    for i in 0..shape.inputs {
+        pv.push(F::from_bool(i < p.key_images.len()));
+    }
+    for j in 0..shape.outputs {
+        pv.push(F::from_bool(j < p.outputs.len()));
     }
     Some(pv)
 }
@@ -239,15 +265,27 @@ impl Transfer {
     }
 
     /// The main trace. The relation is not checked here: an invalid transfer gives a trace the proof refuses.
+    /// The witness with disabled slots filled in (zero keys and paths, zero amounts), in the canonical shape.
+    fn padded(&self) -> Transfer {
+        let mut t = self.clone();
+        let dummy_in = Input { spend_key: [0; 32], rho: [0; 32], amount: 0, randomness: [0; 32], leaf_index: 0, path: Vec::new() };
+        t.inputs.resize(MAX_INPUTS, dummy_in);
+        t.outputs.resize(MAX_OUTPUTS, Output { owner_commitment: [0; 32], amount: 0, randomness: [0; 32] });
+        t
+    }
+
     pub fn trace(&self, rows: usize) -> RowMajorMatrix<F> {
-        let shape = self.shape().expect("1 to 16 inputs and outputs");
+        self.shape().expect("1 to 4 inputs, 1 to 16 outputs");
+        let full = self.padded();
+        let shape = CANONICAL;
+        let this = &full;
         assert!(rows >= shape.used_rows() && rows.is_power_of_two());
         const Z: p2::Digest = [0; 8];
         const Z7: [u32; 7] = [0; 7];
 
         let mut inputs: Vec<[F; W]> = Vec::with_capacity(rows);
         let mut owners = Vec::new();
-        for i in &self.inputs {
+        for i in &this.inputs {
             let k = r(&i.spend_key);
             let apk = p2::apk(&k);
             let owner = p2::owner_commitment(&apk, &r(&i.rho));
@@ -272,7 +310,7 @@ impl Transfer {
             }
             owners.push(owner);
         }
-        for o in &self.outputs {
+        for o in &this.outputs {
             inputs.push(state(p2::TAG_AMOUNT, &r(&o.randomness), &Z, &p2::limbs(o.amount)));
             for _ in 0..3 {
                 inputs.push([F::ZERO; W]);
@@ -301,13 +339,13 @@ impl Transfer {
             let in_block = row < ROWS_PER_INPUT * shape.inputs;
             let (input, at) = (row / ROWS_PER_INPUT, row % ROWS_PER_INPUT);
             if in_block && at == B_APK {
-                k = r(&self.inputs[input].spend_key);
+                k = r(&this.inputs[input].spend_key);
                 idx_lo = 0;
                 idx_hi = 0;
             }
             if in_block && (B_NODE..B_NODE + DEPTH).contains(&at) {
                 let level = at - B_NODE;
-                let bit = (self.inputs[input].leaf_index >> level) & 1;
+                let bit = (this.inputs[input].leaf_index >> level) & 1;
                 v[C_BIT] = F::from_u32(bit);
                 if level < 16 {
                     idx_lo += bit << level;
@@ -326,9 +364,9 @@ impl Transfer {
             }
             let out = row >= shape.out_row(0) && row < bal;
             let amount = if in_block && at == B_AMOUNT {
-                Some((self.inputs[input].amount, 1))
+                Some((this.inputs[input].amount, 1))
             } else if out && (row - shape.out_row(0)) % 4 == 0 {
-                Some((self.outputs[(row - shape.out_row(0)) / 4].amount, -1))
+                Some((this.outputs[(row - shape.out_row(0)) / 4].amount, -1))
             } else {
                 None
             };
@@ -348,7 +386,7 @@ impl Transfer {
                 // carries of (inputs - outputs - fee) by 16-bit limbs, one a row, each stored as carry + 32
                 let mut carry = 0i64;
                 for j in 0..3 {
-                    let d = acc[j] - ((self.fee >> (16 * j)) & 0xffff) as i64 + carry;
+                    let d = acc[j] - ((this.fee >> (16 * j)) & 0xffff) as i64 + carry;
                     carry = d.div_euclid(1 << 16);
                     carries[j] = carry;
                 }
@@ -384,9 +422,10 @@ pub struct TransferAir {
 }
 
 impl TransferAir {
-    /// The AIR of one shape, on 2^log_rows rows; None: the fewest a zero-knowledge proof at 128 bits can use (at
-    /// least 256: the hiding salt must stay below what 56 queries open).
-    pub fn new(shape: Shape, log_rows: Option<usize>) -> Self {
+    /// The AIR, on 2^log_rows rows; None: the fewest a zero-knowledge proof at 128 bits can use (at least 256: the
+    /// hiding salt must stay below what 56 queries open). Every transfer uses the canonical shape, whatever `_shape`.
+    pub fn new(_shape: Shape, log_rows: Option<usize>) -> Self {
+        let shape = CANONICAL;
         let need = shape.used_rows().next_power_of_two().trailing_zeros() as usize;
         let log_rows = log_rows.unwrap_or(need.max(8)).max(need);
         Self { p2: P2Air::new(constants()), shape, log_rows }
@@ -396,8 +435,13 @@ impl TransferAir {
         1 << self.log_rows
     }
 
+    // then one column per input slot, 1 on all of its rows
+    fn s_slot(&self, i: usize) -> usize {
+        S_TARGETS + self.shape.inputs + self.shape.outputs + i
+    }
+
     fn pre_width(&self) -> usize {
-        S_TARGETS + self.shape.inputs + self.shape.outputs
+        S_TARGETS + 2 * self.shape.inputs + self.shape.outputs
     }
 }
 
@@ -441,6 +485,9 @@ impl BaseAir<F> for TransferAir {
             }
             set(base + B_LIMB, S_SHIFT, F::ONE);
             set(base + B_LIMB + 1, S_SHIFT, F::ONE);
+            for at in 0..ROWS_PER_INPUT {
+                set(base + at, self.s_slot(i), F::ONE);
+            }
         }
         for j in 0..shape.outputs {
             let row = shape.out_row(j);
@@ -558,16 +605,56 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
             builder.when(sel(S_KEY_IMAGE)).assert_zero(inp[i].clone());
         }
 
-        // public values: every input's root; each key image and amount commitment out on its row
-        for t in 0..8 {
-            builder.when(sel(S_ROOT)).assert_eq(out[t].clone(), pv[PV_ROOT + t].clone());
+        // enable bits: booleans, enabled slots first, at least one input and one output (public values only)
+        let one = AB::Expr::ONE;
+        let en_in = |i: usize| pv[shape.pv_enable_in(i)].clone();
+        let en_out = |j: usize| pv[shape.pv_enable_out(j)].clone();
+        {
+            let mut f = builder.when_first_row();
             for i in 0..shape.inputs {
-                builder.when(sel(S_TARGETS + i)).assert_eq(out[t].clone(), pv[PV_KEY_IMAGES + 8 * i + t].clone());
+                f.assert_bool(en_in(i));
+                if i > 0 {
+                    f.assert_zero(en_in(i) * (one.clone() - en_in(i - 1)));
+                }
+                // a disabled input's key image is zero
+                for t in 0..8 {
+                    f.assert_zero((one.clone() - en_in(i)) * pv[PV_KEY_IMAGES + 8 * i + t].clone());
+                }
+            }
+            for j in 0..shape.outputs {
+                f.assert_bool(en_out(j));
+                if j > 0 {
+                    f.assert_zero(en_out(j) * (one.clone() - en_out(j - 1)));
+                }
+                // a disabled output's amount and owner commitments are zero
+                for t in 0..16 {
+                    f.assert_zero((one.clone() - en_out(j)) * pv[shape.pv_amount_commitment(j) + t].clone());
+                }
+            }
+            f.assert_one(en_in(0));
+            f.assert_one(en_out(0));
+        }
+
+        // public values: every enabled input's root; each enabled key image and amount commitment out on its row
+        for t in 0..8 {
+            for i in 0..shape.inputs {
+                builder
+                    .assert_zero(sel(S_ROOT) * sel(self.s_slot(i)) * en_in(i) * (out[t].clone() - pv[PV_ROOT + t].clone()));
+                builder.when(sel(S_TARGETS + i)).assert_zero(en_in(i) * (out[t].clone() - pv[PV_KEY_IMAGES + 8 * i + t].clone()));
             }
             for j in 0..shape.outputs {
                 builder
                     .when(sel(S_TARGETS + shape.inputs + j))
-                    .assert_eq(out[t].clone(), pv[shape.pv_amount_commitment(j) + t].clone());
+                    .assert_zero(en_out(j) * (out[t].clone() - pv[shape.pv_amount_commitment(j) + t].clone()));
+            }
+        }
+        // a disabled slot moves no amount: its amount limbs are zero
+        for l in 0..4 {
+            for i in 0..shape.inputs {
+                builder.assert_zero(sel(S_AMOUNT) * sel(self.s_slot(i)) * (one.clone() - en_in(i)) * inp[16 + l].clone());
+            }
+            for j in 0..shape.outputs {
+                builder.when(sel(S_TARGETS + shape.inputs + j)).assert_zero((one.clone() - en_out(j)) * inp[16 + l].clone());
             }
         }
 
