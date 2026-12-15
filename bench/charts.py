@@ -122,14 +122,17 @@ def panels(name, title, subtitle, blocks, note):
 def chain_growth():
     years = [y / 4 for y in range(0, 21)]
     lines = [(N_EVERY, YEAR_EVERY, EVERY, "-", 0), (N_BLOCK, YEAR_BLOCK, BLOCK, "-", 0),
-             ("PQ, per block + one proof a day", YEAR_RANGE, BLOCK, (0, (5, 3)), 9),
+             ("PQ, per block + one proof a day", YEAR_RANGE, BLOCK, (0, (4, 2.5)), 9),
              (N_TODAY, YEAR_TODAY, TODAY, "-", -9)]
     fig, ax = plt.subplots(figsize=(9.6, 5.2), dpi=150)
     for name, gy, colour, ls, dy in lines:
         sizes = [NODE_NOW + gy * y for y in years]
-        ax.plot(years, sizes, color=colour, lw=2, ls=ls)
+        ax.plot(years, sizes, color=colour, lw=1.1, ls=ls, zorder=3 if ls != "-" else 2)
         ax.annotate(f"{name}: {human_bytes(sizes[-1])}", (years[-1], sizes[-1]), xytext=(8, dy),
                     textcoords="offset points", va="center", fontsize=10.5, color=INK)
+    ax.annotate("the dashed line lies on today's: 3 GB apart after 5 years", (4.2, NODE_NOW + YEAR_TODAY * 4.2),
+                xytext=(3.55, 272e9), fontsize=9, color=TEXT2, ha="center",
+                arrowprops=dict(arrowstyle="-", color=TEXT2, lw=0.8))
     ax.set_yscale("log")
     ax.set_ylim(250e9, 12e12)
     ax.set_yticks([300e9, 1e12, 3e12, 10e12])
