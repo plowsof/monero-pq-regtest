@@ -29,9 +29,9 @@ fn checked_against_the_chain_of_the_transfers() {
     check(&pin, &proof, &expected).expect("the block proof under the pin");
 
     let s: Vec<&[F]> = real.iter().map(|l| &l.statement[..]).collect();
-    // a changed key image in the second transfer
+    // a changed key image in the second transfer (the key images start at element 40)
     let mut changed: Vec<Vec<F>> = s.iter().map(|x| x.to_vec()).collect();
-    changed[1][28] += F::new(1);
+    changed[1][40] += F::new(1);
     assert!(check(&pin, &proof, &block_statement(changed.iter().map(|x| &x[..]))).is_err(), "a changed statement accepted");
     // another order, one left out, one twice in place of another, one extra
     assert!(check(&pin, &proof, &block_statement([s[1], s[0], s[2]])).is_err(), "another order accepted");
