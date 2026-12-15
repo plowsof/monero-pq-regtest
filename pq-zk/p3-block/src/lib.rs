@@ -12,7 +12,7 @@ use p3_challenger::{CanObserve, CanSample, DuplexChallenger};
 use p3_circuit::{CircuitBuilder, StateTransitionLayout};
 use p3_field::extension::BinomialExtensionField;
 use p3_field::PrimeCharacteristicRing;
-use p3_koala_bear::{default_koalabear_poseidon2_16, Poseidon2KoalaBear};
+use p3_koala_bear::Poseidon2KoalaBear;
 use p3_recursion::{
     CircuitChallenger, RecursiveChallenger, Target,
     BatchOnly, FriRecursionBackend, Poseidon2Config, ProveNextLayerParams,
@@ -34,12 +34,12 @@ pub const EXT: usize = 8;
 #[cfg(not(feature = "d8"))]
 pub type Inner = KoalaBearD4Poseidon2SaltedConfig<StdRng>;
 #[cfg(feature = "d8")]
-pub type Inner = KoalaBearD8Poseidon2SaltedConfig<StdRng>;
+pub type Inner = KoalaBearD8Poseidon2W24SaltedConfig<StdRng>;
 /// Every layer above the transfers.
 #[cfg(not(feature = "d8"))]
 pub type Outer = KoalaBearD4Poseidon2BinaryConfig;
 #[cfg(feature = "d8")]
-pub type Outer = KoalaBearD8Poseidon2BinaryConfig;
+pub type Outer = KoalaBearD8Poseidon2W24BinaryConfig;
 type Commit = <<Inner as StarkGenericConfig>::Pcs as p3_commit::Pcs<
     <Inner as StarkGenericConfig>::Challenge,
     <Inner as StarkGenericConfig>::Challenger,
@@ -57,8 +57,8 @@ pub fn inner_config() -> Inner {
     };
     #[cfg(feature = "d8")]
     let c = {
-        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2SaltedFri, 4, 4, 2, q, 0, 16, 0, 0, 8, 4);
-        koala_bear_d8_poseidon2_salted(&d, &VerifierLimits::default(), r(), r(), r())
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2W24SaltedFri, 4, 4, 2, q, 0, 16, 0, 0, 8, 4);
+        koala_bear_d8_poseidon2_w24_salted(&d, &VerifierLimits::default(), r(), r(), r())
     };
     c.expect("inner descriptor")
 }
@@ -75,8 +75,8 @@ pub fn outer_config(log_blowup: u32, queries: u32) -> Outer {
     };
     #[cfg(feature = "d8")]
     let c = {
-        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
-        koala_bear_d8_poseidon2_binary(&d, &VerifierLimits::default())
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2W24BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
+        koala_bear_d8_poseidon2_w24_binary(&d, &VerifierLimits::default())
     };
     c.expect("outer descriptor")
 }
@@ -96,33 +96,49 @@ pub const ROOT: (u32, u32) = (4, 58);
 fn backend() -> p3_recursion::FriRecursionBackendForExt<4> {
     FriRecursionBackend::<16, 8>::new(Poseidon2Config::KOALA_BEAR_D4_W16).for_extension_degree::<4>()
 }
-/// Degree 8 hashes with the base-field Poseidon2 table, challenger included (as the library's degree 5 does).
+/// Degree 8 hashes with the base-field width-24 Poseidon2 table, challenger included (as the library's degree 5
+/// does with width 16).
 #[cfg(feature = "d8")]
-fn backend() -> p3_recursion::FriRecursionBackendD8 {
-    FriRecursionBackend::<16, 8>::new_d8(Poseidon2Config::KOALA_BEAR_D1_W16)
+fn backend() -> p3_recursion::FriRecursionBackendD8<WIDTH, RATE> {
+    FriRecursionBackend::<WIDTH, RATE>::new_d8(Poseidon2Config::KOALA_BEAR_D1_W24)
 }
 
 type Challenge = BinomialExtensionField<F, EXT>;
 
 #[cfg(not(feature = "d8"))]
-fn circuit_challenger() -> CircuitChallenger<16, 8, Poseidon2Config> {
+fn circuit_challenger() -> CircuitChallenger<WIDTH, RATE, Poseidon2Config> {
     CircuitChallenger::new_koalabear()
 }
 #[cfg(feature = "d8")]
-fn circuit_challenger() -> CircuitChallenger<16, 8, Poseidon2Config> {
-    CircuitChallenger::new_koalabear_base()
+fn circuit_challenger() -> CircuitChallenger<WIDTH, RATE, Poseidon2Config> {
+    CircuitChallenger::new(Poseidon2Config::KOALA_BEAR_D1_W24)
 }
 
-/// Width of a chain value: 8 field elements, about 248 bits.
-pub const CHAIN: usize = 8;
+/// The Poseidon2 sponge of the transcripts and the chain: width and rate, as in pq_p3_transfer::prover (16 and 8,
+/// or 24 and 12 at degree 8).
+pub const WIDTH: usize = prover::WIDTH;
+pub const RATE: usize = prover::RATE;
+
+/// Width of a chain value: one rate of the sponge. 8 field elements (about 248 bits), or 12 at degree 8 (about 372
+/// bits, 186 against collisions).
+pub const CHAIN: usize = RATE;
 /// Chain state, chain state, count; counts up to 2^16 - 1 transfers.
 pub fn chain_layout() -> StateTransitionLayout {
     StateTransitionLayout::base(CHAIN, 16).expect("chain layout")
 }
 
+#[cfg(not(feature = "d8"))]
+fn perm() -> Poseidon2KoalaBear<WIDTH> {
+    p3_koala_bear::default_koalabear_poseidon2_16()
+}
+#[cfg(feature = "d8")]
+fn perm() -> Poseidon2KoalaBear<WIDTH> {
+    p3_koala_bear::default_koalabear_poseidon2_24()
+}
+
 /// The next chain value after a transfer with this statement.
 pub fn link(prev: &[F; CHAIN], statement: &[F]) -> [F; CHAIN] {
-    let mut c = DuplexChallenger::<F, Poseidon2KoalaBear<16>, 16, 8>::new(default_koalabear_poseidon2_16());
+    let mut c = DuplexChallenger::<F, Poseidon2KoalaBear<WIDTH>, WIDTH, RATE>::new(perm());
     c.observe_slice(prev);
     c.observe(F::from_usize(statement.len()));
     c.observe_slice(statement);
@@ -659,4 +675,28 @@ pub fn make_pin(dir: &std::path::Path, n: usize) -> Result<Vec<u8>, E> {
     std::fs::write(&tmp, &v).map_err(err)?;
     std::fs::rename(&tmp, &path).map_err(err)?;
     Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two transfers checked, chained and folded, without the root layer (which needs the most memory): the fold
+    /// is checked natively against its statement, and refused for a changed one.
+    #[test]
+    fn two_transfers_chained_and_folded() {
+        let leaves: Vec<Leaf> =
+            [(1, 2), (2, 1)].iter().enumerate().map(|(i, &(a, b))| Leaf::prove(&pq_p3_transfer::sample::transfer(a, b, 7 + i as u64)).unwrap()).collect();
+        let start = [F::ZERO; CHAIN];
+        let a = chain_leaf(&leaves[0], &start).unwrap();
+        let b = chain_leaf(&leaves[1], &chain_end(&a.statement)).unwrap();
+        let folded = fold_nodes(&a, &b).unwrap();
+        let expected = block_statement(leaves.iter().map(|l| &l.statement[..]));
+        assert_eq!(folded.statement, expected);
+        assert_eq!(expected.len(), 2 * CHAIN + 1);
+        verify(&folded, &expected).unwrap();
+        let mut wrong = expected.clone();
+        wrong[CHAIN] += F::ONE;
+        assert!(verify(&folded, &wrong).is_err());
+    }
 }

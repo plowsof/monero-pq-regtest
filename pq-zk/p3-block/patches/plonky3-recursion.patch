@@ -1,7 +1,7 @@
 From 4abc38eb1ef53550546224886c1fced48a6890af Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Mon, 14 Dec 2026 21:21:43 +0000
-Subject: [PATCH 1/3] Layers whose statement is derived from the child's
+Subject: [PATCH 1/4] Layers whose statement is derived from the child's
  verified statement
 
 ---
@@ -197,7 +197,7 @@ index fd61d101..812cc101 100644
 From d203568dd14b60697121b0de49e07d9c8ef178c8 Mon Sep 17 00:00:00 2001
 From: pq <pq@localhost>
 Date: Tue, 15 Dec 2026 04:53:39 +0000
-Subject: [PATCH 2/3] KoalaBear degree-8 recursion: base-field Poseidon2
+Subject: [PATCH 2/4] KoalaBear degree-8 recursion: base-field Poseidon2
  tables, backend and suites
 
 ---
@@ -1906,7 +1906,7 @@ index 1c858c87..9dc525f7 100644
 From 23881b7434ce513cd5eb77c14cd5156be5133864 Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Tue, 15 Dec 2026 06:42:21 +0000
-Subject: [PATCH 3/3] Hiding MMCS with a D=1 permutation over a wider
+Subject: [PATCH 3/4] Hiding MMCS with a D=1 permutation over a wider
  extension: claim salts, embed siblings
 
 Salt limbs get an ALU row so the WitnessChecks bus has a creator for them, and Merkle siblings are embedded one base value per slot even when the digest width divides the extension degree (degree 8).
@@ -2024,6 +2024,1247 @@ index 3c9b2ca9..e9913487 100644
      let sibling_limb_len = siblings.first().map(Vec::len).unwrap_or(0);
      let mut sibling_idx = 0usize;
      while sibling_idx < siblings.len() {
+-- 
+2.34.1
+
+
+From c508a6360109d7f46ecb100c22d7760726b5a573 Mon Sep 17 00:00:00 2001
+From: plowsof <plowsof@protonmail.com>
+Date: Tue, 15 Dec 2026 22:57:34 +0000
+Subject: [PATCH 4/4] KoalaBear degree 8 with width-24 Poseidon2 and 12-element
+ digests
+
+---
+ circuit-prover/src/batch_stark_prover.rs      |   1 +
+ .../src/batch_stark_prover/poseidon2.rs       | 167 ++++++++++++++-
+ circuit/src/builder/circuit_builder.rs        |  65 ++++++
+ circuit/src/ops/poseidon2_perm/config.rs      |  17 ++
+ poseidon-circuit-cols/src/preprocessed.rs     |   5 +-
+ poseidon2-circuit-air/src/air.rs              |   6 +-
+ poseidon2-circuit-air/src/public_types.rs     |  80 ++++++++
+ recursion/src/artifact/assembly.rs            |  80 ++++++++
+ recursion/src/artifact/descriptor.rs          |   6 +-
+ recursion/src/builtin_config/fri.rs           |  85 +++++++-
+ recursion/src/builtin_config/fri/recursion.rs | 191 +++++++++++++++++-
+ recursion/src/builtin_config/registry.rs      |  25 ++-
+ recursion/src/challenger/circuit.rs           |  17 +-
+ 13 files changed, 732 insertions(+), 13 deletions(-)
+
+diff --git a/circuit-prover/src/batch_stark_prover.rs b/circuit-prover/src/batch_stark_prover.rs
+index b5ab1be7..00eeacc1 100644
+--- a/circuit-prover/src/batch_stark_prover.rs
++++ b/circuit-prover/src/batch_stark_prover.rs
+@@ -1153,6 +1153,7 @@ fn supported_poseidon2(config: Poseidon2Config) -> bool {
+         Poseidon2Config::BABY_BEAR_D4_W24,
+         Poseidon2Config::BABY_BEAR_D4_W32,
+         Poseidon2Config::KOALA_BEAR_D1_W16,
++        Poseidon2Config::KOALA_BEAR_D1_W24,
+         Poseidon2Config::KOALA_BEAR_D4_W16,
+         Poseidon2Config::KOALA_BEAR_D4_W24,
+         Poseidon2Config::KOALA_BEAR_D1_W32,
+diff --git a/circuit-prover/src/batch_stark_prover/poseidon2.rs b/circuit-prover/src/batch_stark_prover/poseidon2.rs
+index cb989ce8..e8f0ec20 100644
+--- a/circuit-prover/src/batch_stark_prover/poseidon2.rs
++++ b/circuit-prover/src/batch_stark_prover/poseidon2.rs
+@@ -57,6 +57,8 @@ pub enum Poseidon2AirWrapperInner {
+     KoalaBearD1Width16Bus1(Box<Poseidon2CircuitAirKoalaBearD1Width16>),
+     KoalaBearD1Width16Bus5(Box<Poseidon2CircuitAirKoalaBearD1Width16WitnessBus5>),
+     KoalaBearD1Width16Bus8(Box<Poseidon2CircuitAirKoalaBearD1Width16WitnessBus8>),
++    KoalaBearD1Width24Bus1(Box<Poseidon2CircuitAirKoalaBearD1Width24>),
++    KoalaBearD1Width24Bus8(Box<Poseidon2CircuitAirKoalaBearD1Width24WitnessBus8>),
+     KoalaBearD4Width16(Box<Poseidon2CircuitAirKoalaBearD4Width16>),
+     KoalaBearD4Width24(Box<Poseidon2CircuitAirKoalaBearD4Width24>),
+     KoalaBearD1Width32Bus1(Box<Poseidon2CircuitAirKoalaBearD1Width32>),
+@@ -79,6 +81,7 @@ mod width_tests {
+             Poseidon2Config::BABY_BEAR_D4_W24,
+             Poseidon2Config::BABY_BEAR_D4_W32,
+             Poseidon2Config::KOALA_BEAR_D1_W16,
++            Poseidon2Config::KOALA_BEAR_D1_W24,
+             Poseidon2Config::KOALA_BEAR_D4_W16,
+             Poseidon2Config::KOALA_BEAR_D4_W24,
+             Poseidon2Config::KOALA_BEAR_D1_W32,
+@@ -358,6 +361,12 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus8(air) => {
+                 generate!(air, KoalaBear, KoalaBearD1Width16::round_constants())
+             }
++            Self::KoalaBearD1Width24Bus1(air) => {
++                generate!(air, KoalaBear, KoalaBearD1Width24::round_constants())
++            }
++            Self::KoalaBearD1Width24Bus8(air) => {
++                generate!(air, KoalaBear, KoalaBearD1Width24::round_constants())
++            }
+             Self::KoalaBearD4Width16(air) => {
+                 generate!(air, KoalaBear, KoalaBearD4Width16::round_constants())
+             }
+@@ -414,6 +423,12 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus8(air) => {
+                 Self::KoalaBearD1Width16Bus8(Box::new((*air).with_challenger_role(challenger)))
+             }
++            Self::KoalaBearD1Width24Bus1(air) => {
++                Self::KoalaBearD1Width24Bus1(Box::new((*air).with_challenger_role(challenger)))
++            }
++            Self::KoalaBearD1Width24Bus8(air) => {
++                Self::KoalaBearD1Width24Bus8(Box::new((*air).with_challenger_role(challenger)))
++            }
+             Self::KoalaBearD4Width16(air) => {
+                 Self::KoalaBearD4Width16(Box::new((*air).with_challenger_role(challenger)))
+             }
+@@ -467,6 +482,12 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus8(air) => {
+                 Self::KoalaBearD1Width16Bus8(Box::new(air.with_shared_role(shared)))
+             }
++            Self::KoalaBearD1Width24Bus1(air) => {
++                Self::KoalaBearD1Width24Bus1(Box::new(air.with_shared_role(shared)))
++            }
++            Self::KoalaBearD1Width24Bus8(air) => {
++                Self::KoalaBearD1Width24Bus8(Box::new(air.with_shared_role(shared)))
++            }
+             Self::KoalaBearD4Width16(air) => {
+                 Self::KoalaBearD4Width16(Box::new(air.with_shared_role(shared)))
+             }
+@@ -504,6 +525,8 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus1(air) => air.width(),
+             Self::KoalaBearD1Width16Bus5(air) => air.width(),
+             Self::KoalaBearD1Width16Bus8(air) => air.width(),
++            Self::KoalaBearD1Width24Bus1(air) => air.width(),
++            Self::KoalaBearD1Width24Bus8(air) => air.width(),
+             Self::KoalaBearD4Width16(air) => air.width(),
+             Self::KoalaBearD4Width24(air) => air.width(),
+             Self::KoalaBearD1Width32Bus1(air) => air.width(),
+@@ -535,6 +558,12 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus8(air) => {
+                 BaseAir::<KoalaBear>::preprocessed_width(air.as_ref())
+             }
++            Self::KoalaBearD1Width24Bus1(air) => {
++                BaseAir::<KoalaBear>::preprocessed_width(air.as_ref())
++            }
++            Self::KoalaBearD1Width24Bus8(air) => {
++                BaseAir::<KoalaBear>::preprocessed_width(air.as_ref())
++            }
+             Self::KoalaBearD4Width16(air) => BaseAir::<KoalaBear>::preprocessed_width(air.as_ref()),
+             Self::KoalaBearD4Width24(air) => BaseAir::<KoalaBear>::preprocessed_width(air.as_ref()),
+             Self::KoalaBearD1Width32Bus1(air) => {
+@@ -568,6 +597,8 @@ impl Clone for Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus1(air) => Self::KoalaBearD1Width16Bus1(air.clone()),
+             Self::KoalaBearD1Width16Bus5(air) => Self::KoalaBearD1Width16Bus5(air.clone()),
+             Self::KoalaBearD1Width16Bus8(air) => Self::KoalaBearD1Width16Bus8(air.clone()),
++            Self::KoalaBearD1Width24Bus1(air) => Self::KoalaBearD1Width24Bus1(air.clone()),
++            Self::KoalaBearD1Width24Bus8(air) => Self::KoalaBearD1Width24Bus8(air.clone()),
+             Self::KoalaBearD4Width16(air) => Self::KoalaBearD4Width16(air.clone()),
+             Self::KoalaBearD4Width24(air) => Self::KoalaBearD4Width24(air.clone()),
+             Self::KoalaBearD1Width32Bus1(air) => Self::KoalaBearD1Width32Bus1(air.clone()),
+@@ -704,6 +735,24 @@ macro_rules! eval_folder_inner {
+                     GenericPoseidon2LinearLayersKoalaBear, $kb_ty, 8;
+                     air.as_ref(), b, l, n, p);
+             },
++            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus1(air) => unsafe {
++                let b: &mut $kb_ty = transmute::<_, &mut $kb_ty>($builder);
++                let l: &[<$kb_ty as AirBuilder>::Var] = transmute($local);
++                let n: &[<$kb_ty as AirBuilder>::Var] = transmute($next);
++                let p: &[<$kb_ty as AirBuilder>::Var] = transmute($prep);
++                call_eval_variant!(KoalaBearD1Width24, KoalaBearConfig, KoalaBear,
++                    GenericPoseidon2LinearLayersKoalaBear, $kb_ty, 1;
++                    air.as_ref(), b, l, n, p);
++            },
++            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus8(air) => unsafe {
++                let b: &mut $kb_ty = transmute::<_, &mut $kb_ty>($builder);
++                let l: &[<$kb_ty as AirBuilder>::Var] = transmute($local);
++                let n: &[<$kb_ty as AirBuilder>::Var] = transmute($next);
++                let p: &[<$kb_ty as AirBuilder>::Var] = transmute($prep);
++                call_eval_variant!(KoalaBearD1Width24, KoalaBearConfig, KoalaBear,
++                    GenericPoseidon2LinearLayersKoalaBear, $kb_ty, 8;
++                    air.as_ref(), b, l, n, p);
++            },
+             Poseidon2AirWrapperInner::KoalaBearD4Width16(air) => unsafe {
+                 let b: &mut $kb_ty = transmute::<_, &mut $kb_ty>($builder);
+                 let l: &[<$kb_ty as AirBuilder>::Var] = transmute($local);
+@@ -852,6 +901,22 @@ macro_rules! eval_symbolic_inner {
+                     Air::eval(air.as_ref(), b);
+                 }
+             }
++            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus1(air) => {
++                assert_eq!(<$F>::from_u64(KOALA_BEAR_MODULUS), <$F>::ZERO);
++                unsafe {
++                    let b: &mut InteractionSymbolicBuilder<KoalaBear> =
++                        core::mem::transmute($builder);
++                    Air::eval(air.as_ref(), b);
++                }
++            }
++            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus8(air) => {
++                assert_eq!(<$F>::from_u64(KOALA_BEAR_MODULUS), <$F>::ZERO);
++                unsafe {
++                    let b: &mut InteractionSymbolicBuilder<KoalaBear> =
++                        core::mem::transmute($builder);
++                    Air::eval(air.as_ref(), b);
++                }
++            }
+             Poseidon2AirWrapperInner::KoalaBearD4Width16(air) => {
+                 assert_eq!(<$F>::from_u64(KOALA_BEAR_MODULUS), <$F>::ZERO);
+                 unsafe {
+@@ -964,6 +1029,16 @@ macro_rules! eval_verifier_inner {
+                     GenericPoseidon2LinearLayersKoalaBear, $ab, 8;
+                     air.as_ref(), $builder, $local, $next, $prep);
+             },
++            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus1(air) => unsafe {
++                call_eval_variant!(KoalaBearD1Width24, KoalaBearConfig, KoalaBear,
++                    GenericPoseidon2LinearLayersKoalaBear, $ab, 1;
++                    air.as_ref(), $builder, $local, $next, $prep);
++            },
++            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus8(air) => unsafe {
++                call_eval_variant!(KoalaBearD1Width24, KoalaBearConfig, KoalaBear,
++                    GenericPoseidon2LinearLayersKoalaBear, $ab, 8;
++                    air.as_ref(), $builder, $local, $next, $prep);
++            },
+             Poseidon2AirWrapperInner::KoalaBearD4Width16(air) => unsafe {
+                 call_eval_variant!(KoalaBearD4Width16, KoalaBearConfig, KoalaBear,
+                     GenericPoseidon2LinearLayersKoalaBear, $ab,
+@@ -1056,6 +1131,16 @@ macro_rules! preprocessed_trace_inner {
+                 let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
+                 Some(unsafe { transmute::<RowMajorMatrix<KoalaBear>, RowMajorMatrix<Val<$SC>>>(p) })
+             }
++            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus1(air) => {
++                assert_eq!(Val::<$SC>::from_u64(KOALA_BEAR_MODULUS), Val::<$SC>::ZERO);
++                let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
++                Some(unsafe { transmute::<RowMajorMatrix<KoalaBear>, RowMajorMatrix<Val<$SC>>>(p) })
++            }
++            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus8(air) => {
++                assert_eq!(Val::<$SC>::from_u64(KOALA_BEAR_MODULUS), Val::<$SC>::ZERO);
++                let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
++                Some(unsafe { transmute::<RowMajorMatrix<KoalaBear>, RowMajorMatrix<Val<$SC>>>(p) })
++            }
+             Poseidon2AirWrapperInner::KoalaBearD4Width16(air) => {
+                 assert_eq!(Val::<$SC>::from_u64(KOALA_BEAR_MODULUS), Val::<$SC>::ZERO);
+                 let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
+@@ -1373,6 +1458,9 @@ impl Poseidon2Prover {
+             Poseidon2Config::KOALA_BEAR_D1_W16 => Poseidon2AirWrapperInner::KoalaBearD1Width16Bus1(
+                 Box::new(KoalaBearD1Width16::default_air()),
+             ),
++            Poseidon2Config::KOALA_BEAR_D1_W24 => Poseidon2AirWrapperInner::KoalaBearD1Width24Bus1(
++                Box::new(KoalaBearD1Width24::default_air()),
++            ),
+             Poseidon2Config::KOALA_BEAR_D4_W16 => Poseidon2AirWrapperInner::KoalaBearD4Width16(
+                 Box::new(KoalaBearD4Width16::default_air()),
+             ),
+@@ -1469,6 +1557,21 @@ impl Poseidon2Prover {
+                     _ => unreachable!(),
+                 }
+             }
++            Poseidon2Config::KOALA_BEAR_D1_W24 => {
++                assert!(F::from_u64(KOALA_BEAR_MODULUS) == F::ZERO);
++                let prep = unsafe { transmute::<Vec<F>, Vec<KoalaBear>>(preprocessed) };
++                match poseidon_d1_witness_bus_dim(circuit_extension_degree)? {
++                    1 => Poseidon2AirWrapperInner::KoalaBearD1Width24Bus1(Box::new(
++                        KoalaBearD1Width24::default_air_with_preprocessed(prep, min_height),
++                    )),
++                    8 => Poseidon2AirWrapperInner::KoalaBearD1Width24Bus8(Box::new(
++                        KoalaBearD1Width24::default_air_with_preprocessed_witness_bus8(
++                            prep, min_height,
++                        ),
++                    )),
++                    _ => return None,
++                }
++            }
+             Poseidon2Config::KOALA_BEAR_D4_W16 => {
+                 assert!(F::from_u64(KOALA_BEAR_MODULUS) == F::ZERO);
+                 Poseidon2AirWrapperInner::KoalaBearD4Width16(Box::new(
+@@ -1578,6 +1681,9 @@ impl Poseidon2Prover {
+             Poseidon2Config::KOALA_BEAR_D1_W16 => {
+                 Poseidon2CircuitAirKoalaBearD1Width16::preprocessed_width()
+             }
++            Poseidon2Config::KOALA_BEAR_D1_W24 => {
++                Poseidon2CircuitAirKoalaBearD1Width24::preprocessed_width()
++            }
+             Poseidon2Config::KOALA_BEAR_D4_W16 => {
+                 Poseidon2CircuitAirKoalaBearD4Width16::preprocessed_width()
+             }
+@@ -1609,6 +1715,9 @@ impl Poseidon2Prover {
+             Poseidon2Config::KOALA_BEAR_D1_W16 => {
+                 Poseidon2CircuitAirKoalaBearD1Width16::main_width()
+             }
++            Poseidon2Config::KOALA_BEAR_D1_W24 => {
++                Poseidon2CircuitAirKoalaBearD1Width24::main_width()
++            }
+             Poseidon2Config::KOALA_BEAR_D4_W16 => {
+                 Poseidon2CircuitAirKoalaBearD4Width16::main_width()
+             }
+@@ -1970,6 +2079,55 @@ impl Poseidon2Prover {
+                     matrix,
+                 )
+             }
++            Poseidon2Config::KOALA_BEAR_D1_W24 => {
++                let constants = KoalaBearD1Width24::round_constants();
++                let wbus = poseidon_d1_witness_bus_dim(witness_ctl_scale)?;
++                let preprocessed =
++                    extract_preprocessed_from_operations_with_role::<24, 12, KoalaBear, Val<SC>>(
++                        &padded_ops[..rows],
++                        witness_ctl_scale,
++                        1,
++                        cfg.is_challenger(),
++                        cfg.is_shared(),
++                    );
++                let (inner, matrix_f) = match wbus {
++                    1 => {
++                        let air = KoalaBearD1Width24::default_air_with_preprocessed(
++                            preprocessed,
++                            min_height,
++                        );
++                        let ops: Vec<Poseidon2CircuitRow<KoalaBear>> =
++                            unsafe { transmute(padded_ops) };
++                        let matrix_f = air.generate_trace_rows(&ops, &constants, 0);
++                        (
++                            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus1(Box::new(air)),
++                            matrix_f,
++                        )
++                    }
++                    8 => {
++                        let air = KoalaBearD1Width24::default_air_with_preprocessed_witness_bus8(
++                            preprocessed,
++                            min_height,
++                        );
++                        let ops: Vec<Poseidon2CircuitRow<KoalaBear>> =
++                            unsafe { transmute(padded_ops) };
++                        let matrix_f = air.generate_trace_rows(&ops, &constants, 0);
++                        (
++                            Poseidon2AirWrapperInner::KoalaBearD1Width24Bus8(Box::new(air)),
++                            matrix_f,
++                        )
++                    }
++                    _ => return None,
++                };
++                let matrix: RowMajorMatrix<Val<SC>> = unsafe { transmute(matrix_f) };
++                (
++                    Poseidon2AirWrapper {
++                        inner,
++                        _phantom: core::marker::PhantomData::<SC>,
++                    },
++                    matrix,
++                )
++            }
+             Poseidon2Config::KOALA_BEAR_D4_W16 => {
+                 let constants = KoalaBearD4Width16::round_constants();
+                 let preprocessed =
+@@ -2708,7 +2866,9 @@ pub(crate) fn poseidon2_config_for_air_builder<const D: usize>(
+         },
+         // KoalaBear degree 8: base-field permutation, witness bus padded to 8 slots.
+         8 => match shape {
+-            Poseidon2Config::KOALA_BEAR_D1_W16 | Poseidon2Config::KOALA_BEAR_D1_W32 => Some(config),
++            Poseidon2Config::KOALA_BEAR_D1_W16
++            | Poseidon2Config::KOALA_BEAR_D1_W24
++            | Poseidon2Config::KOALA_BEAR_D1_W32 => Some(config),
+             _ => None,
+         },
+         _ => None,
+@@ -2861,6 +3021,7 @@ where
+         // (the degree-8 challenger uses D=1 configs).
+         let config = match config.without_challenger_role() {
+             Poseidon2Config::KOALA_BEAR_D1_W16
++            | Poseidon2Config::KOALA_BEAR_D1_W24
+             | Poseidon2Config::KOALA_BEAR_D1_W32 => config,
+             _ => return None,
+         };
+@@ -3016,6 +3177,7 @@ where
+         // (the degree-8 challenger uses D=1 configs).
+         let config = match self.config.without_challenger_role() {
+             Poseidon2Config::KOALA_BEAR_D1_W16
++            | Poseidon2Config::KOALA_BEAR_D1_W24
+             | Poseidon2Config::KOALA_BEAR_D1_W32 => self.config,
+             _ => return None,
+         };
+@@ -3324,6 +3486,9 @@ mod committed_materialization_tests {
+         ] {
+             check_shape::<KoalaBearConfig>(config, 4);
+         }
++        for degree in [1, 8] {
++            check_shape::<KoalaBearConfig>(Poseidon2Config::KOALA_BEAR_D1_W24, degree);
++        }
+         for degree in [1, 5] {
+             check_shape::<BabyBearConfig>(Poseidon2Config::BABY_BEAR_D1_W16, degree);
+             check_shape::<KoalaBearConfig>(Poseidon2Config::KOALA_BEAR_D1_W16, degree);
+diff --git a/circuit/src/builder/circuit_builder.rs b/circuit/src/builder/circuit_builder.rs
+index 022e2288..2e237760 100644
+--- a/circuit/src/builder/circuit_builder.rs
++++ b/circuit/src/builder/circuit_builder.rs
+@@ -621,6 +621,34 @@ where
+         self.register_npo(plugin);
+     }
+ 
++    /// Enables the Poseidon2 permutation operation for base field challenges (D=1) on the
++    /// width-24 shape (rate 12, capacity 12).
++    ///
++    /// Same as [`Self::enable_poseidon2_perm_base`] with 24 lanes. Rows are added with
++    /// [`Self::add_poseidon2_perm`] (and [`Self::add_poseidon2_perm_for_challenger_base_wide`]
++    /// for the challenger), which take one input per lane.
++    pub fn enable_poseidon2_perm_base_width_24<Config, P>(
++        &mut self,
++        trace_generator: TraceGeneratorFn<F>,
++        perm: P,
++    ) where
++        Config: Poseidon2Params,
++        F: Field,
++        P: Permutation<[F; 24]> + Clone + Send + Sync + 'static,
++    {
++        assert!(
++            Config::D == 1,
++            "enable_poseidon2_perm_base_width_24 only supports extension degree D=1"
++        );
++        assert!(
++            Config::WIDTH == 24,
++            "enable_poseidon2_perm_base_width_24 requires WIDTH=24"
++        );
++        let exec = base_perm_exec::<F, P, 24>(perm);
++        let plugin = Poseidon2CircuitPlugin::new(Config::CONFIG, exec, trace_generator);
++        self.register_npo(plugin);
++    }
++
+     /// Enables the Poseidon2 permutation operation for base field challenges (D=1) on the
+     /// width-32 arity-4 compression shape.
+     ///
+@@ -2462,6 +2490,43 @@ where
+         Ok(output_exprs)
+     }
+ 
++    /// Challenger permutation for a D=1 config of any width (e.g. width 24).
++    ///
++    /// Like [`Self::add_poseidon2_perm_for_challenger_base`], but takes one slot per lane as a
++    /// slice of `config.width()` entries and returns all `config.width()` outputs. Rate outputs
++    /// are CTL-verified; capacity outputs are chained.
++    pub fn add_poseidon2_perm_for_challenger_base_wide(
++        &mut self,
++        config: crate::ops::Poseidon2Config,
++        new_start: bool,
++        inputs: &[Option<ExprId>],
++        absorb_len: usize,
++    ) -> Result<Vec<ExprId>, CircuitBuilderError> {
++        if config.d() != 1 || inputs.len() != config.width() {
++            return Err(CircuitBuilderError::Poseidon2ConfigMismatch {
++                expected: format!("D=1 configuration with {} inputs", config.width()),
++                got: format!("D={} configuration with {} inputs", config.d(), inputs.len()),
++            });
++        }
++        self.push_scope("poseidon2_perm_for_challenger_base");
++        let (_op_id, outputs) = self.add_poseidon2_perm(&Poseidon2PermCall {
++            config,
++            new_start,
++            merkle_path: false,
++            mmcs_bit: None,
++            mmcs_bit2: None,
++            inputs: inputs.to_vec(),
++            out_ctl: vec![true; config.rate_ext()],
++            return_all_outputs: true,
++            absorb_len,
++        })?;
++        let output_exprs: Vec<ExprId> = (0..config.width())
++            .map(|i| outputs[i].ok_or(CircuitBuilderError::MissingOutput))
++            .collect::<Result<Vec<_>, _>>()?;
++        self.pop_scope();
++        Ok(output_exprs)
++    }
++
+     /// Poseidon1 challenger permutation (extension field, D>=2).
+     ///
+     /// Mirrors [`Self::add_poseidon2_perm_for_challenger`]: the row is keyed to `config`'s
+diff --git a/circuit/src/ops/poseidon2_perm/config.rs b/circuit/src/ops/poseidon2_perm/config.rs
+index 7110659b..410d0600 100644
+--- a/circuit/src/ops/poseidon2_perm/config.rs
++++ b/circuit/src/ops/poseidon2_perm/config.rs
+@@ -131,6 +131,20 @@ impl Poseidon2Config {
+         partial_rounds: 20,
+     };
+ 
++    /// KoalaBear with base-field (`D=1`) challenges, width 24: rate 12, capacity 12, so a
++    /// 2-to-1 compression digest is 12 elements.
++    pub const KOALA_BEAR_D1_W24: Self = Self {
++        field_id: Poseidon2FieldId::KoalaBear,
++        d: 1,
++        width: 24,
++        sbox_degree: 3,
++        sbox_registers: 0,
++        half_full_rounds: 4,
++        challenger: false,
++        shared: false,
++        partial_rounds: 23,
++    };
++
+     /// KoalaBear with quartic extension (D=4), width 16.
+     pub const KOALA_BEAR_D4_W16: Self = Self {
+         field_id: Poseidon2FieldId::KoalaBear,
+@@ -577,6 +591,7 @@ impl Poseidon2Config {
+             },
+             Poseidon2FieldId::KoalaBear => match (self.d, self.width) {
+                 (1, 16) => "koala_bear_d1_w16",
++                (1, 24) => "koala_bear_d1_w24",
+                 (4, 16) => "koala_bear_d4_w16",
+                 (4, 24) => "koala_bear_d4_w24",
+                 (1, 32) => "koala_bear_d1_w32",
+@@ -599,6 +614,7 @@ impl Poseidon2Config {
+             "baby_bear_d4_w24" => Some(Self::BABY_BEAR_D4_W24),
+             "baby_bear_d4_w32" => Some(Self::BABY_BEAR_D4_W32),
+             "koala_bear_d1_w16" => Some(Self::KOALA_BEAR_D1_W16),
++            "koala_bear_d1_w24" => Some(Self::KOALA_BEAR_D1_W24),
+             "koala_bear_d4_w16" => Some(Self::KOALA_BEAR_D4_W16),
+             "koala_bear_d4_w24" => Some(Self::KOALA_BEAR_D4_W24),
+             "koala_bear_d1_w32" => Some(Self::KOALA_BEAR_D1_W32),
+@@ -889,6 +905,7 @@ mod tests {
+             Poseidon2Config::BABY_BEAR_D4_W24,
+             Poseidon2Config::BABY_BEAR_D4_W32,
+             Poseidon2Config::KOALA_BEAR_D1_W16,
++            Poseidon2Config::KOALA_BEAR_D1_W24,
+             Poseidon2Config::KOALA_BEAR_D4_W16,
+             Poseidon2Config::KOALA_BEAR_D4_W24,
+             Poseidon2Config::KOALA_BEAR_D1_W32,
+diff --git a/poseidon-circuit-cols/src/preprocessed.rs b/poseidon-circuit-cols/src/preprocessed.rs
+index 030108d0..0ae11513 100644
+--- a/poseidon-circuit-cols/src/preprocessed.rs
++++ b/poseidon-circuit-cols/src/preprocessed.rs
+@@ -116,14 +116,15 @@ pub const fn poseidon_preprocessed_row_width(input_limbs: usize, output_limbs: u
+ 
+ /// `true` when the Poseidon AIR uses the compact D=1 preprocessed layout.
+ ///
+-/// Compact D=1 layout applies to the width-16 / rate-8 base-field instance.
++/// Compact D=1 layout applies to the base-field instances with rate = capacity: width 16 /
++/// rate 8 and width 24 / rate 12.
+ #[inline]
+ pub const fn poseidon_uses_compact_d1_preprocessed(
+     poseidon_d: usize,
+     width_ext: usize,
+     rate_ext: usize,
+ ) -> bool {
+-    poseidon_d == 1 && width_ext == 16 && rate_ext == 8
++    poseidon_d == 1 && ((width_ext == 16 && rate_ext == 8) || (width_ext == 24 && rate_ext == 12))
+ }
+ 
+ /// Scalar columns before input indices in the compact D=1 layout: `rate_ext` per-limb `in_ctl`,
+diff --git a/poseidon2-circuit-air/src/air.rs b/poseidon2-circuit-air/src/air.rs
+index 390421c7..70d07280 100644
+--- a/poseidon2-circuit-air/src/air.rs
++++ b/poseidon2-circuit-air/src/air.rs
+@@ -2029,7 +2029,7 @@ mod test {
+     use crate::columns::{POSEIDON2_LIMBS, POSEIDON2_PUBLIC_OUTPUT_LIMBS};
+     use crate::{
+         BabyBearD4Width16, BabyBearD4Width24, BabyBearD4Width32, GoldilocksD2Width16,
+-        KoalaBearD1Width16, KoalaBearD1Width32, KoalaBearD4Width16, KoalaBearD4Width24,
++        KoalaBearD1Width16, KoalaBearD1Width24, KoalaBearD1Width32, KoalaBearD4Width16, KoalaBearD4Width24,
+         KoalaBearD4Width32, Poseidon2CircuitAirBabyBearD4Width16,
+         Poseidon2CircuitAirBabyBearD4Width24, Poseidon2CircuitAirBabyBearD4Width32,
+         Poseidon2CircuitAirGoldilocksD2Width8, Poseidon2CircuitAirKoalaBearD1Width32,
+@@ -2863,6 +2863,10 @@ mod test {
+         let max_degree =
+             assert_arity4_constraint_degree::<KoalaBear, KbEF, _>(&air, "KoalaBearD1Width16");
+         assert_eq!(max_degree, p3_test_utils::MAX_TEST_CONSTRAINT_DEGREE);
++        let air = KoalaBearD1Width24::default_air();
++        let max_degree =
++            assert_arity4_constraint_degree::<KoalaBear, KbEF, _>(&air, "KoalaBearD1Width24");
++        assert_eq!(max_degree, p3_test_utils::MAX_TEST_CONSTRAINT_DEGREE);
+     }
+ 
+     #[test]
+diff --git a/poseidon2-circuit-air/src/public_types.rs b/poseidon2-circuit-air/src/public_types.rs
+index a0d5e1ac..0069af0e 100644
+--- a/poseidon2-circuit-air/src/public_types.rs
++++ b/poseidon2-circuit-air/src/public_types.rs
+@@ -10,6 +10,7 @@
+ //!     BabyBear    4                  24            21
+ //!     KoalaBear   1                  16            20
+ //!     KoalaBear   4                  16            20
++//!     KoalaBear   1                  24            23
+ //!     KoalaBear   4                  24            23
+ //!     KoalaBear   1                  32            31
+ //!     KoalaBear   4                  32            31
+@@ -262,6 +263,53 @@ impl KoalaBearD1Width16 {
+     }
+ }
+ 
++/// Configuration for KoalaBear with base-field (`D=1`) challenges and a
++/// 24-element Poseidon2 state (rate 12, capacity 12: 12-element digests).
++///
++/// Uses the compact D=1 preprocessed layout, like [`KoalaBearD1Width16`].
++pub struct KoalaBearD1Width24;
++
++impl Poseidon2Params for KoalaBearD1Width24 {
++    type BaseField = KoalaBear;
++    const CONFIG: Poseidon2Config = Poseidon2Config::KOALA_BEAR_D1_W24;
++}
++
++impl KoalaBearD1Width24 {
++    pub const fn round_constants() -> RoundConstants<KoalaBear, 24, 4, 23> {
++        RoundConstants::new(
++            p3_koala_bear::KOALABEAR_POSEIDON2_RC_24_EXTERNAL_INITIAL,
++            p3_koala_bear::KOALABEAR_POSEIDON2_RC_24_INTERNAL,
++            p3_koala_bear::KOALABEAR_POSEIDON2_RC_24_EXTERNAL_FINAL,
++        )
++    }
++
++    pub const fn default_air() -> Poseidon2CircuitAirKoalaBearD1Width24 {
++        Poseidon2CircuitAirKoalaBearD1Width24::new(Self::round_constants())
++    }
++
++    pub fn default_air_with_preprocessed(
++        preprocessed: Vec<KoalaBear>,
++        min_height: usize,
++    ) -> Poseidon2CircuitAirKoalaBearD1Width24 {
++        Poseidon2CircuitAirKoalaBearD1Width24::new_with_preprocessed(
++            Self::round_constants(),
++            preprocessed,
++        )
++        .with_min_height(min_height)
++    }
++
++    pub fn default_air_with_preprocessed_witness_bus8(
++        preprocessed: Vec<KoalaBear>,
++        min_height: usize,
++    ) -> Poseidon2CircuitAirKoalaBearD1Width24WitnessBus8 {
++        Poseidon2CircuitAirKoalaBearD1Width24WitnessBus8::new_with_preprocessed(
++            Self::round_constants(),
++            preprocessed,
++        )
++        .with_min_height(min_height)
++    }
++}
++
+ /// Configuration for KoalaBear with a quartic extension and a 16-element
+ /// Poseidon2 state.
+ ///
+@@ -582,6 +630,38 @@ pub type Poseidon2CircuitAirKoalaBearD1Width16WitnessBus8 = Poseidon2CircuitAir<
+     8,
+ >;
+ 
++/// KoalaBear Poseidon2 circuit AIR with `D=1` and 24-element state (base-field CTL slots).
++pub type Poseidon2CircuitAirKoalaBearD1Width24 = Poseidon2CircuitAir<
++    KoalaBear,
++    GenericPoseidon2LinearLayersKoalaBear,
++    { KoalaBearD1Width24::D },
++    { KoalaBearD1Width24::WIDTH },
++    { KoalaBearD1Width24::WIDTH_EXT },
++    { KoalaBearD1Width24::RATE_EXT },
++    { KoalaBearD1Width24::CAPACITY_EXT },
++    { KoalaBearD1Width24::SBOX_DEGREE },
++    { KoalaBearD1Width24::SBOX_REGISTERS },
++    { KoalaBearD1Width24::HALF_FULL_ROUNDS },
++    { KoalaBearD1Width24::PARTIAL_ROUNDS },
++    { KoalaBearD1Width24::D },
++>;
++
++/// [`KoalaBearD1Width24`] with witness-bus keys padded to degree-8 width (for EF8 + base Poseidon).
++pub type Poseidon2CircuitAirKoalaBearD1Width24WitnessBus8 = Poseidon2CircuitAir<
++    KoalaBear,
++    GenericPoseidon2LinearLayersKoalaBear,
++    { KoalaBearD1Width24::D },
++    { KoalaBearD1Width24::WIDTH },
++    { KoalaBearD1Width24::WIDTH_EXT },
++    { KoalaBearD1Width24::RATE_EXT },
++    { KoalaBearD1Width24::CAPACITY_EXT },
++    { KoalaBearD1Width24::SBOX_DEGREE },
++    { KoalaBearD1Width24::SBOX_REGISTERS },
++    { KoalaBearD1Width24::HALF_FULL_ROUNDS },
++    { KoalaBearD1Width24::PARTIAL_ROUNDS },
++    8,
++>;
++
+ /// KoalaBear Poseidon2 circuit AIR with quartic extension and 16-element state.
+ pub type Poseidon2CircuitAirKoalaBearD4Width16 = Poseidon2CircuitAir<
+     KoalaBear,
+diff --git a/recursion/src/artifact/assembly.rs b/recursion/src/artifact/assembly.rs
+index 58f78b81..52fb98d5 100644
+--- a/recursion/src/artifact/assembly.rs
++++ b/recursion/src/artifact/assembly.rs
+@@ -157,6 +157,14 @@ ordinary_impl!(
+     FieldEncoding::u32(),
+     koala_bear_d8_poseidon2_binary
+ );
++ordinary_impl!(
++    KoalaBearD8Poseidon2W24BinaryConfig,
++    KoalaBear,
++    BinomialExtensionField<KoalaBear, 8>,
++    12,
++    FieldEncoding::u32(),
++    koala_bear_d8_poseidon2_w24_binary
++);
+ ordinary_impl!(BabyBearD4Poseidon2QuaternaryConfig, BabyBear, BinomialExtensionField<BabyBear, 4>, 8, FieldEncoding::u32(), baby_bear_d4_poseidon2_quaternary);
+ ordinary_impl!(KoalaBearD4Poseidon2QuaternaryConfig, KoalaBear, BinomialExtensionField<KoalaBear, 4>, 8, FieldEncoding::u32(), koala_bear_d4_poseidon2_quaternary);
+ ordinary_impl!(GoldilocksD2Poseidon2QuaternaryConfig, Goldilocks, BinomialExtensionField<Goldilocks, 2>, 4, FieldEncoding::u64(), goldilocks_d2_poseidon2_quaternary);
+@@ -375,6 +383,72 @@ where
+     }
+ }
+ 
++impl<R> private::Sealed for KoalaBearD8Poseidon2W24SaltedConfig<R> where
++    R: CryptoRng + SeedableRng + Send + Sync + 'static
++{
++}
++impl<R> BuiltinArtifactConfig for KoalaBearD8Poseidon2W24SaltedConfig<R>
++where
++    R: CryptoRng + SeedableRng + Send + Sync + 'static,
++{
++    fn artifact_descriptor(&self) -> BuiltinConfigDescriptorV1 {
++        BuiltinConfigDescriptorV1::Fri(*self.descriptor())
++    }
++    fn field_encoding() -> FieldEncoding<p3_batch_stark::Val<Self>> {
++        FieldEncoding::u32()
++    }
++    fn reconstruct(
++        descriptor: &BuiltinConfigDescriptorV1,
++        limits: &ArtifactLimits,
++    ) -> Result<Self, ArtifactError> {
++        let BuiltinConfigDescriptorV1::Fri(descriptor) = descriptor else {
++            return Err(ArtifactError::NonCanonicalMetadata);
++        };
++        Ok(koala_bear_d8_poseidon2_w24_salted(
++            descriptor,
++            &limits.verifier,
++            R::seed_from_u64(1),
++            R::seed_from_u64(2),
++            R::seed_from_u64(3),
++        )?)
++    }
++    fn write_commitment(
++        writer: &mut Writer,
++        commitment: &p3_batch_stark::Commitment<Self>,
++    ) -> Result<(), ArtifactError> {
++        write_merkle_cap::<KoalaBear, 12>(writer, commitment, Self::field_encoding())
++    }
++    fn read_commitment(
++        reader: &mut Reader<'_>,
++    ) -> Result<p3_batch_stark::Commitment<Self>, ArtifactError> {
++        read_merkle_cap::<KoalaBear, 12>(reader, Self::field_encoding())
++    }
++    fn write_opening_proof(
++        writer: &mut Writer,
++        proof: &p3_batch_stark::PcsProof<Self>,
++    ) -> Result<(), ArtifactError> {
++        let codec = SaltedMerkleMmcsCodec::<KoalaBear, 12, 4>::new(Self::field_encoding());
++        write_hiding_fri_proof::<KoalaBear, BinomialExtensionField<KoalaBear, 8>, _, _, _, _>(
++            writer,
++            proof,
++            Self::field_encoding(),
++            &codec,
++            &codec,
++        )
++    }
++    fn read_opening_proof(
++        reader: &mut Reader<'_>,
++    ) -> Result<p3_batch_stark::PcsProof<Self>, ArtifactError> {
++        let codec = SaltedMerkleMmcsCodec::<KoalaBear, 12, 4>::new(Self::field_encoding());
++        read_hiding_fri_proof::<KoalaBear, BinomialExtensionField<KoalaBear, 8>, _, _, _, _>(
++            reader,
++            Self::field_encoding(),
++            &codec,
++            &codec,
++        )
++    }
++}
++
+ macro_rules! whir_impl {
+     ($config:ty, $field:ty, $challenge:ty, $encoding:expr, $factory:path) => {
+         impl private::Sealed for $config {}
+@@ -757,6 +831,9 @@ pub(crate) fn decode_portable_verifier(
+         SuiteIdV1::KoalaBearD5Poseidon2BinaryFri => decode!(KoalaBearD5Poseidon2BinaryConfig),
+         SuiteIdV1::KoalaBearD5Poseidon1BinaryFri => decode!(KoalaBearD5Poseidon1BinaryConfig),
+         SuiteIdV1::KoalaBearD8Poseidon2BinaryFri => decode!(KoalaBearD8Poseidon2BinaryConfig),
++        SuiteIdV1::KoalaBearD8Poseidon2W24BinaryFri => {
++            decode!(KoalaBearD8Poseidon2W24BinaryConfig)
++        }
+         SuiteIdV1::BabyBearD4Poseidon2QuaternaryFri => decode!(BabyBearD4Poseidon2QuaternaryConfig),
+         SuiteIdV1::KoalaBearD4Poseidon2QuaternaryFri => {
+             decode!(KoalaBearD4Poseidon2QuaternaryConfig)
+@@ -791,6 +868,9 @@ pub(crate) fn decode_portable_verifier(
+         SuiteIdV1::KoalaBearD8Poseidon2SaltedFri => {
+             decode!(KoalaBearD8Poseidon2SaltedConfig<StdRng>)
+         }
++        SuiteIdV1::KoalaBearD8Poseidon2W24SaltedFri => {
++            decode!(KoalaBearD8Poseidon2W24SaltedConfig<StdRng>)
++        }
+         SuiteIdV1::BabyBearD4Poseidon2Whir => decode!(BabyBearD4Poseidon2WhirConfig),
+         SuiteIdV1::KoalaBearD4Poseidon2Whir => decode!(KoalaBearD4Poseidon2WhirConfig),
+     }
+diff --git a/recursion/src/artifact/descriptor.rs b/recursion/src/artifact/descriptor.rs
+index 4c78203c..785204c8 100644
+--- a/recursion/src/artifact/descriptor.rs
++++ b/recursion/src/artifact/descriptor.rs
+@@ -45,7 +45,7 @@ const POSEIDON1_CONFIGS: [Poseidon1Config; 12] = [
+     Poseidon1Config::GOLDILOCKS_D2_W8.for_challenger(),
+ ];
+ 
+-const POSEIDON2_CONFIGS: [Poseidon2Config; 21] = [
++const POSEIDON2_CONFIGS: [Poseidon2Config; 22] = [
+     Poseidon2Config::BABY_BEAR_D1_W16,
+     Poseidon2Config::BABY_BEAR_D4_W16,
+     Poseidon2Config::BABY_BEAR_D4_W24,
+@@ -67,6 +67,8 @@ const POSEIDON2_CONFIGS: [Poseidon2Config; 21] = [
+     Poseidon2Config::KOALA_BEAR_D4_W16.for_shared_challenger_table(),
+     Poseidon2Config::KOALA_BEAR_D4_W24.for_shared_challenger_table(),
+     Poseidon2Config::GOLDILOCKS_D2_W8.for_shared_challenger_table(),
++    // Appended: the tag is the index, so earlier tags stay as they were.
++    Poseidon2Config::KOALA_BEAR_D1_W24,
+ ];
+ 
+ impl BuiltinNpoV1 {
+@@ -117,7 +119,7 @@ impl BuiltinNpoV1 {
+             0x0100..=0x010b => Ok(Self::Poseidon1(
+                 POSEIDON1_CONFIGS[usize::from(tag - 0x0100)],
+             )),
+-            0x0200..=0x0214 => Ok(Self::Poseidon2(
++            0x0200..=0x0215 => Ok(Self::Poseidon2(
+                 POSEIDON2_CONFIGS[usize::from(tag - 0x0200)],
+             )),
+             _ => Err(ArtifactError::UnsupportedBuiltinAir(tag)),
+diff --git a/recursion/src/builtin_config/fri.rs b/recursion/src/builtin_config/fri.rs
+index 25d7c7fd..c4cda509 100644
+--- a/recursion/src/builtin_config/fri.rs
++++ b/recursion/src/builtin_config/fri.rs
+@@ -11,7 +11,7 @@ use p3_fri::{FriParameters, HidingFriPcs, TwoAdicFriPcs};
+ use p3_goldilocks::{Goldilocks, Poseidon2Goldilocks};
+ use p3_koala_bear::{
+     KoalaBear, Poseidon1KoalaBear, Poseidon2KoalaBear, default_koalabear_poseidon1_16,
+-    default_koalabear_poseidon2_16, default_koalabear_poseidon2_32,
++    default_koalabear_poseidon2_16, default_koalabear_poseidon2_24, default_koalabear_poseidon2_32,
+ };
+ use p3_merkle_tree::{MerkleTreeHidingMmcs, MerkleTreeMmcs};
+ use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
+@@ -390,6 +390,24 @@ ordinary_factory!(
+     default_koalabear_poseidon2_16(),
+     default_koalabear_poseidon2_16()
+ );
++// Degree 8 with width-24 Poseidon2 everywhere: 12-element digests (372 bits).
++ordinary_factory!(
++    KoalaBearD8Poseidon2W24BinaryConfig,
++    koala_bear_d8_poseidon2_w24_binary,
++    KoalaBear,
++    BinomialExtensionField<KoalaBear, 8>,
++    Poseidon2KoalaBear<24>,
++    Poseidon2KoalaBear<24>,
++    24,
++    12,
++    24,
++    12,
++    12,
++    2,
++    SuiteIdV1::KoalaBearD8Poseidon2W24BinaryFri,
++    default_koalabear_poseidon2_24(),
++    default_koalabear_poseidon2_24()
++);
+ ordinary_factory!(
+     BabyBearD4Poseidon2QuaternaryConfig, baby_bear_d4_poseidon2_quaternary,
+     BabyBear, BinomialExtensionField<BabyBear, 4>, Poseidon2BabyBear<16>, Poseidon2BabyBear<32>,
+@@ -618,3 +636,68 @@ where
+         recursive,
+     ))
+ }
++
++pub type KoalaBearD8Poseidon2W24SaltedConfig<R> = BuiltinFriConfig<
++    StarkConfig<
++        SaltedPcs<
++            KoalaBear,
++            BinomialExtensionField<KoalaBear, 8>,
++            Poseidon2KoalaBear<24>,
++            R,
++            24,
++            12,
++            12,
++        >,
++        BinomialExtensionField<KoalaBear, 8>,
++        DuplexChallenger<KoalaBear, Poseidon2KoalaBear<24>, 24, 12>,
++    >,
++>;
++
++pub fn koala_bear_d8_poseidon2_w24_salted<R>(
++    descriptor: &FriConfigV1,
++    limits: &VerifierLimits,
++    input_rng: R,
++    commit_rng: R,
++    codeword_rng: R,
++) -> Result<KoalaBearD8Poseidon2W24SaltedConfig<R>, BuiltinConfigError>
++where
++    R: CryptoRng + SeedableRng,
++{
++    validate_factory_descriptor(descriptor, limits, SuiteIdV1::KoalaBearD8Poseidon2W24SaltedFri)?;
++    let input_perm = default_koalabear_poseidon2_24();
++    let input_mmcs: SaltedMmcs<KoalaBear, Poseidon2KoalaBear<24>, R, 24, 12, 12> =
++        MerkleTreeHidingMmcs::new(
++            PaddingFreeSponge::new(input_perm.clone()),
++            TruncatedPermutation::new(input_perm),
++            descriptor.input_cap_height() as usize,
++            input_rng,
++        );
++    let commit_perm = default_koalabear_poseidon2_24();
++    let commit_mmcs: SaltedMmcs<KoalaBear, Poseidon2KoalaBear<24>, R, 24, 12, 12> =
++        MerkleTreeHidingMmcs::new(
++            PaddingFreeSponge::new(commit_perm.clone()),
++            TruncatedPermutation::new(commit_perm),
++            descriptor.commit_cap_height() as usize,
++            commit_rng,
++        );
++    let (fri_params, native, recursive) = checked_parameters(
++        descriptor,
++        limits,
++        SuiteIdV1::KoalaBearD8Poseidon2W24SaltedFri,
++        ExtensionMmcs::new(commit_mmcs),
++    )?;
++    let pcs = HidingFriPcs::new(
++        Radix2DitParallel::default(),
++        input_mmcs,
++        fri_params,
++        descriptor.num_random_codewords() as usize,
++        codeword_rng,
++    );
++    let config = StarkConfig::new(pcs, DuplexChallenger::new(default_koalabear_poseidon2_24()));
++    Ok(BuiltinFriConfig::new(
++        config,
++        *descriptor,
++        native,
++        recursive,
++    ))
++}
+diff --git a/recursion/src/builtin_config/fri/recursion.rs b/recursion/src/builtin_config/fri/recursion.rs
+index 65c057d1..095f3f7e 100644
+--- a/recursion/src/builtin_config/fri/recursion.rs
++++ b/recursion/src/builtin_config/fri/recursion.rs
+@@ -16,7 +16,7 @@ use p3_fri::FriParameters;
+ use p3_goldilocks::{Goldilocks, Poseidon2Goldilocks};
+ use p3_koala_bear::{
+     KoalaBear, Poseidon1KoalaBear, Poseidon2KoalaBear, default_koalabear_poseidon1_16,
+-    default_koalabear_poseidon2_16, default_koalabear_poseidon2_32,
++    default_koalabear_poseidon2_16, default_koalabear_poseidon2_24, default_koalabear_poseidon2_32,
+ };
+ use p3_lookup::logup::LogUpGadget;
+ use p3_merkle_tree::{MerkleTreeHidingMmcs, MerkleTreeMmcs};
+@@ -498,6 +498,33 @@ binary_fri!(
+     }
+ );
+ 
++binary_fri!(
++    koala_bear_d8_poseidon2_w24_binary,
++    KoalaBearD8Poseidon2W24BinaryConfig,
++    KoalaBear,
++    BinomialExtensionField<KoalaBear, 8>,
++    Poseidon2KoalaBear<24>,
++    24,
++    12,
++    12,
++    Poseidon2Config::KOALA_BEAR_D1_W24,
++    default_koalabear_poseidon2_24(),
++    |circuit| {
++        circuit.enable_poseidon2_perm_base_width_24::<p3_poseidon2_circuit_air::KoalaBearD1Width24, _>(
++            generate_poseidon2_trace::<
++                BinomialExtensionField<KoalaBear, 8>,
++                p3_poseidon2_circuit_air::KoalaBearD1Width24,
++            >,
++            LiftPermToOctic::new(default_koalabear_poseidon2_24()),
++        );
++        circuit.enable_recompose::<KoalaBear>(
++            generate_recompose_trace::<KoalaBear, BinomialExtensionField<KoalaBear, 8>>,
++        );
++        circuit.set_recompose_coeff_ctl_for_decompose_links(true);
++        Ok(())
++    }
++);
++
+ binary_fri!(
+     koala_bear_d5_poseidon1_binary,
+     KoalaBearD5Poseidon1BinaryConfig,
+@@ -1056,3 +1083,165 @@ mod koala_bear_d8_poseidon2_salted {
+         }
+     }
+ }
++
++mod koala_bear_d8_poseidon2_w24_salted {
++    use super::*;
++
++    type F = KoalaBear;
++    type Challenge = BinomialExtensionField<F, 8>;
++    type Perm = Poseidon2KoalaBear<24>;
++    type Challenger = DuplexChallenger<F, Perm, 24, 12>;
++    type NativeMmcs<R> = SaltedMmcs<F, Perm, R, 24, 12, 12>;
++    type PlainMmcs = OrdinaryMmcs<F, Perm, 24, 12, 12, 2>;
++    type NativePcs<R> = SaltedPcs<F, Challenge, Perm, R, 24, 12, 12>;
++    type CommitMmcs<R> = ExtensionMmcs<F, Challenge, NativeMmcs<R>>;
++    type RecHash = PaddingFreeSponge<Perm, 24, 12, 12>;
++    type RecCompress = TruncatedPermutation<Perm, 2, 12, 24>;
++    type RecMmcs<R> = RecValHidingMmcs<F, 12, 4, RecHash, RecCompress, R>;
++    type InputProof<R> = InputProofTargets<F, Challenge, RecMmcs<R>>;
++    type OpeningProof<R> = HidingFriProofTargets<
++        F,
++        Challenge,
++        RecExtensionValMmcs<F, Challenge, 12, RecMmcs<R>>,
++        InputProof<R>,
++        Witness<F>,
++    >;
++
++    impl<R> FriRecursionConfig for KoalaBearD8Poseidon2W24SaltedConfig<R>
++    where
++        R: CryptoRng + SeedableRng + Send + Sync + 'static,
++        NativePcs<R>: RecursivePcs<
++                Self,
++                InputProof<R>,
++                OpeningProof<R>,
++                MerkleCapTargets<F, 12>,
++                <NativePcs<R> as Pcs<Challenge, Challenger>>::Domain,
++                VerifierParams = crate::pcs::fri::FriVerifierParams,
++            >,
++    {
++        type Commitment = MerkleCapTargets<F, 12>;
++        type InputProof = InputProof<R>;
++        type OpeningProof = OpeningProof<R>;
++        type RawOpeningProof = <NativePcs<R> as Pcs<Challenge, Challenger>>::Proof;
++
++        const DIGEST_ELEMS: usize = 12;
++
++        fn native_fri_validation_params(&self) -> Option<crate::pcs::fri::NativeFriParams> {
++            Some(self.native_fri_params)
++        }
++
++        fn with_fri_opening_proof<'a, A, T>(
++            prev: &RecursionInput<'a, Self, A>,
++            f: impl FnOnce(&Self::RawOpeningProof) -> T,
++        ) -> T
++        where
++            A: RecursiveAir<Val<Self>, Self::Challenge, LogUpGadget>,
++        {
++            match prev {
++                RecursionInput::UniStark { proof, .. } => f(&proof.opening_proof),
++                RecursionInput::BatchStark { proof, .. } => f(&proof.proof.opening_proof),
++            }
++        }
++
++        fn prepare_circuit_for_verification(
++            &self,
++            circuit: &mut CircuitBuilder<Challenge>,
++        ) -> Result<(), VerificationError> {
++            circuit.enable_poseidon2_perm_base_width_24::<p3_poseidon2_circuit_air::KoalaBearD1Width24, _>(
++                generate_poseidon2_trace::<Challenge, p3_poseidon2_circuit_air::KoalaBearD1Width24>,
++                LiftPermToOctic::new(default_koalabear_poseidon2_24()),
++            );
++            circuit.enable_recompose::<F>(generate_recompose_trace::<F, Challenge>);
++            circuit.set_recompose_coeff_ctl_for_decompose_links(true);
++            Ok(())
++        }
++
++        fn pcs_verifier_params(
++            &self,
++        ) -> &<NativePcs<R> as RecursivePcs<
++            Self,
++            InputProof<R>,
++            OpeningProof<R>,
++            MerkleCapTargets<F, 12>,
++            <NativePcs<R> as Pcs<Challenge, Challenger>>::Domain,
++        >>::VerifierParams {
++            &self.fri_verifier_params
++        }
++
++        fn set_fri_private_data(
++            config: &Self,
++            runner: &mut CircuitRunner<'_, Challenge>,
++            op_ids: &[NonPrimitiveOpId],
++            opening_proof: &Self::RawOpeningProof,
++            transcript: OpeningTranscript<Self>,
++        ) -> Result<(), &'static str> {
++            let descriptor = config.descriptor();
++            let make_plain = |cap_height: usize| -> PlainMmcs {
++                let perm = default_koalabear_poseidon2_24();
++                MerkleTreeMmcs::new(
++                    PaddingFreeSponge::new(perm.clone()),
++                    TruncatedPermutation::new(perm),
++                    cap_height,
++                )
++            };
++            let make_hiding = |cap_height: usize| -> NativeMmcs<R> {
++                let perm = default_koalabear_poseidon2_24();
++                MerkleTreeHidingMmcs::new(
++                    PaddingFreeSponge::new(perm.clone()),
++                    TruncatedPermutation::new(perm),
++                    cap_height,
++                    // Verification only: this instance never commits or draws randomness.
++                    R::seed_from_u64(0),
++                )
++            };
++            let input_hiding_mmcs = make_hiding(descriptor.input_cap_height() as usize);
++            let commit_hiding_mmcs = make_hiding(descriptor.commit_cap_height() as usize);
++            let input_tree = make_plain(descriptor.input_cap_height() as usize);
++            let commit_tree = make_plain(descriptor.commit_cap_height() as usize);
++            let fri_params = FriParameters::<CommitMmcs<R>> {
++                max_log_arity: descriptor.max_log_arity() as usize,
++                log_blowup: descriptor.log_blowup() as usize,
++                log_final_poly_len: descriptor.log_final_poly_len() as usize,
++                num_queries: descriptor.num_queries() as usize,
++                batch_proof_of_work_bits: 0,
++                commit_proof_of_work_bits: descriptor.commit_pow_bits() as usize,
++                query_proof_of_work_bits: descriptor.query_pow_bits() as usize,
++                mmcs: ExtensionMmcs::new(commit_hiding_mmcs),
++            };
++            let OpeningTranscript {
++                mut challenger,
++                mut commitments_with_opening_points,
++            } = transcript;
++            merge_hiding_random_openings::<Self>(
++                &mut commitments_with_opening_points,
++                &opening_proof.0,
++            )
++            .map_err(|_| "Failed to merge hiding FRI random openings")?;
++            observe_opened_values::<Self>(
++                &mut challenger,
++                &commitments_with_opening_points,
++                fri_params.batch_proof_of_work_bits,
++            );
++            let claims: Vec<_> = commitments_with_opening_points
++                .into_iter()
++                .map(Into::into)
++                .collect();
++            let query_paths = restore_hiding_fri_query_paths(
++                &fri_params,
++                &input_hiding_mmcs,
++                &input_tree,
++                &commit_tree,
++                &opening_proof.1,
++                &mut challenger,
++                &claims,
++            )
++            .map_err(|_| "Failed to restore salted FRI query paths")?;
++            set_fri_mmcs_private_data::<F, Challenge, 12>(
++                runner,
++                op_ids,
++                &query_paths,
++                Poseidon2Config::KOALA_BEAR_D1_W24,
++            )
++        }
++    }
++}
+diff --git a/recursion/src/builtin_config/registry.rs b/recursion/src/builtin_config/registry.rs
+index 649a8b85..bd07410a 100644
+--- a/recursion/src/builtin_config/registry.rs
++++ b/recursion/src/builtin_config/registry.rs
+@@ -27,6 +27,7 @@ pub enum SuiteIdV1 {
+     KoalaBearD5Poseidon2BinaryFri = 0x0107,
+     KoalaBearD5Poseidon1BinaryFri = 0x0108,
+     KoalaBearD8Poseidon2BinaryFri = 0x0109,
++    KoalaBearD8Poseidon2W24BinaryFri = 0x010A,
+     BabyBearD4Poseidon2QuaternaryFri = 0x0201,
+     KoalaBearD4Poseidon2QuaternaryFri = 0x0202,
+     GoldilocksD2Poseidon2QuaternaryFri = 0x0203,
+@@ -39,12 +40,13 @@ pub enum SuiteIdV1 {
+     GoldilocksD2Poseidon1RandomCodewordFri = 0x0306,
+     KoalaBearD4Poseidon2SaltedFri = 0x0401,
+     KoalaBearD8Poseidon2SaltedFri = 0x0402,
++    KoalaBearD8Poseidon2W24SaltedFri = 0x0403,
+     BabyBearD4Poseidon2Whir = 0x0501,
+     KoalaBearD4Poseidon2Whir = 0x0502,
+ }
+ 
+ impl SuiteIdV1 {
+-    pub const ALL: [Self; 23] = [
++    pub const ALL: [Self; 25] = [
+         Self::BabyBearD4Poseidon2BinaryFri,
+         Self::BabyBearD4Poseidon1BinaryFri,
+         Self::KoalaBearD4Poseidon2BinaryFri,
+@@ -54,6 +56,7 @@ impl SuiteIdV1 {
+         Self::KoalaBearD5Poseidon2BinaryFri,
+         Self::KoalaBearD5Poseidon1BinaryFri,
+         Self::KoalaBearD8Poseidon2BinaryFri,
++        Self::KoalaBearD8Poseidon2W24BinaryFri,
+         Self::BabyBearD4Poseidon2QuaternaryFri,
+         Self::KoalaBearD4Poseidon2QuaternaryFri,
+         Self::GoldilocksD2Poseidon2QuaternaryFri,
+@@ -66,6 +69,7 @@ impl SuiteIdV1 {
+         Self::GoldilocksD2Poseidon1RandomCodewordFri,
+         Self::KoalaBearD4Poseidon2SaltedFri,
+         Self::KoalaBearD8Poseidon2SaltedFri,
++        Self::KoalaBearD8Poseidon2W24SaltedFri,
+         Self::BabyBearD4Poseidon2Whir,
+         Self::KoalaBearD4Poseidon2Whir,
+     ];
+@@ -85,6 +89,7 @@ impl SuiteIdV1 {
+             0x0107 => Self::KoalaBearD5Poseidon2BinaryFri,
+             0x0108 => Self::KoalaBearD5Poseidon1BinaryFri,
+             0x0109 => Self::KoalaBearD8Poseidon2BinaryFri,
++            0x010A => Self::KoalaBearD8Poseidon2W24BinaryFri,
+             0x0201 => Self::BabyBearD4Poseidon2QuaternaryFri,
+             0x0202 => Self::KoalaBearD4Poseidon2QuaternaryFri,
+             0x0203 => Self::GoldilocksD2Poseidon2QuaternaryFri,
+@@ -97,6 +102,7 @@ impl SuiteIdV1 {
+             0x0306 => Self::GoldilocksD2Poseidon1RandomCodewordFri,
+             0x0401 => Self::KoalaBearD4Poseidon2SaltedFri,
+             0x0402 => Self::KoalaBearD8Poseidon2SaltedFri,
++            0x0403 => Self::KoalaBearD8Poseidon2W24SaltedFri,
+             0x0501 => Self::BabyBearD4Poseidon2Whir,
+             0x0502 => Self::KoalaBearD4Poseidon2Whir,
+             _ => return Err(BuiltinConfigError::UnsupportedSuite(raw)),
+@@ -144,6 +150,9 @@ impl SuiteIdV1 {
+             Self::KoalaBearD8Poseidon2BinaryFri => {
+                 (KoalaBear, 8, Poseidon2, 16, 8, 16, 8, 2, Fri, 0)
+             }
++            Self::KoalaBearD8Poseidon2W24BinaryFri => {
++                (KoalaBear, 8, Poseidon2, 24, 12, 24, 12, 2, Fri, 0)
++            }
+             Self::BabyBearD4Poseidon2QuaternaryFri => {
+                 (BabyBear, 4, Poseidon2, 16, 8, 32, 24, 4, Fri, 0)
+             }
+@@ -234,6 +243,9 @@ impl SuiteIdV1 {
+             Self::KoalaBearD8Poseidon2SaltedFri => {
+                 (KoalaBear, 8, Poseidon2, 16, 8, 16, 8, 2, SaltedFri, 4)
+             }
++            Self::KoalaBearD8Poseidon2W24SaltedFri => {
++                (KoalaBear, 8, Poseidon2, 24, 12, 24, 12, 2, SaltedFri, 4)
++            }
+             Self::BabyBearD4Poseidon2Whir => (BabyBear, 4, Poseidon2, 16, 8, 16, 8, 2, Whir, 0),
+             Self::KoalaBearD4Poseidon2Whir => (KoalaBear, 4, Poseidon2, 16, 8, 16, 8, 2, Whir, 0),
+         };
+@@ -246,9 +258,11 @@ impl SuiteIdV1 {
+             challenger_rate,
+             mmcs_width,
+             mmcs_rate,
+-            digest_elements: match field {
+-                Goldilocks => 4,
+-                BabyBear | KoalaBear => 8,
++            // Width-24 suites keep 12-element digests (the capacity of a width-24 state).
++            digest_elements: match (field, mmcs_width) {
++                (Goldilocks, _) => 4,
++                (BabyBear | KoalaBear, 24) if merkle_arity == 2 && extension_degree == 8 => 12,
++                (BabyBear | KoalaBear, _) => 8,
+             },
+             merkle_arity,
+             proof_family,
+@@ -290,6 +304,9 @@ impl SuiteIdV1 {
+             Self::KoalaBearD5Poseidon2BinaryFri
+             | Self::KoalaBearD8Poseidon2BinaryFri
+             | Self::KoalaBearD8Poseidon2SaltedFri => PermConfig::poseidon2(P2::KOALA_BEAR_D1_W16),
++            Self::KoalaBearD8Poseidon2W24BinaryFri | Self::KoalaBearD8Poseidon2W24SaltedFri => {
++                PermConfig::poseidon2(P2::KOALA_BEAR_D1_W24)
++            }
+         }
+     }
+ }
+diff --git a/recursion/src/challenger/circuit.rs b/recursion/src/challenger/circuit.rs
+index 0d91e0f7..13024c1e 100644
+--- a/recursion/src/challenger/circuit.rs
++++ b/recursion/src/challenger/circuit.rs
+@@ -227,7 +227,7 @@ impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
+         self.output_len = RATE;
+     }
+ 
+-    /// Duplexing for D=1 (base field): permutation operates directly on 16 elements.
++    /// Duplexing for D=1 (base field): permutation operates directly on WIDTH base elements.
+     ///
+     /// The first call uses `new_start=true`: rate slots are CTL-verified; capacity slots use
+     /// `None` (initial state is zero and the compact D=1 AIR asserts zero capacity on sponge
+@@ -254,6 +254,21 @@ impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
+         };
+         self.duplexed_once = true;
+ 
++        if WIDTH != 16 {
++            // Wider D=1 states (width 24) go through the slice-based builder call.
++            let wide: Vec<Option<Target>> =
++                (0..WIDTH).map(|i| if i < RATE { Some(self.state[i]) } else { None }).collect();
++            self.state = circuit
++                .add_poseidon2_perm_for_challenger_base_wide(
++                    poseidon2_config,
++                    new_start,
++                    &wide,
++                    absorb_len,
++                )
++                .expect("poseidon2 base permutation should succeed");
++            return;
++        }
++
+         let outputs = circuit
+             .add_poseidon2_perm_for_challenger_base(poseidon2_config, new_start, inputs, absorb_len)
+             .expect("poseidon2 base permutation should succeed");
 -- 
 2.34.1
 

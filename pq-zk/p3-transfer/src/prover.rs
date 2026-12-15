@@ -10,7 +10,11 @@ use p3_dft::Radix2DitParallel;
 use p3_field::extension::BinomialExtensionField;
 use p3_field::Field;
 use p3_fri::{FriParameters, HidingFriPcs};
-use p3_koala_bear::{default_koalabear_poseidon2_16, Poseidon2KoalaBear};
+#[cfg(not(feature = "d8"))]
+use p3_koala_bear::default_koalabear_poseidon2_16 as default_perm;
+#[cfg(feature = "d8")]
+use p3_koala_bear::default_koalabear_poseidon2_24 as default_perm;
+use p3_koala_bear::Poseidon2KoalaBear;
 use p3_merkle_tree::MerkleTreeHidingMmcs;
 use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
 use p3_uni_stark::{
@@ -27,13 +31,22 @@ type Challenge = BinomialExtensionField<F, 4>;
 /// Degree 8 (about 2^248): 128 bits proven with 58 queries (bench/soundness.py).
 #[cfg(feature = "d8")]
 type Challenge = BinomialExtensionField<F, 8>;
-type Perm = Poseidon2KoalaBear<16>;
-type Hash = PaddingFreeSponge<Perm, 16, 8, 8>;
-type Compress = TruncatedPermutation<Perm, 2, 8, 16>;
+/// Width of the Poseidon2 state that hashes the commitments and the transcript, its rate, and the digest
+/// (the capacity). Degree 4: width 16, 8-element digests (248 bits). Degree 8: width 24, 12-element digests
+/// (372 bits, about 186 bits against collisions).
+#[cfg(not(feature = "d8"))]
+pub const WIDTH: usize = 16;
+#[cfg(feature = "d8")]
+pub const WIDTH: usize = 24;
+pub const RATE: usize = WIDTH / 2;
+pub const DIGEST: usize = WIDTH / 2;
+type Perm = Poseidon2KoalaBear<WIDTH>;
+type Hash = PaddingFreeSponge<Perm, WIDTH, RATE, DIGEST>;
+type Compress = TruncatedPermutation<Perm, 2, DIGEST, WIDTH>;
 type Packing = <F as Field>::Packing;
 type Dft = Radix2DitParallel<F>;
-type Challenger = DuplexChallenger<F, Perm, 16, 8>;
-type HidingMmcs = MerkleTreeHidingMmcs<Packing, Packing, Hash, Compress, StdRng, 2, 8, 4>;
+type Challenger = DuplexChallenger<F, Perm, WIDTH, RATE>;
+type HidingMmcs = MerkleTreeHidingMmcs<Packing, Packing, Hash, Compress, StdRng, 2, DIGEST, 4>;
 pub type Config =
     StarkConfig<HidingFriPcs<F, Dft, HidingMmcs, ExtensionMmcs<F, Challenge, HidingMmcs>, StdRng>, Challenge, Challenger>;
 
@@ -82,7 +95,7 @@ impl Default for Tuning {
 }
 
 pub fn config_full(t: &Tuning, seed: Option<u64>) -> Config {
-    let perm = default_koalabear_poseidon2_16();
+    let perm = default_perm();
     let rng = || match seed {
         Some(s) => StdRng::seed_from_u64(s),
         None => rand::make_rng::<StdRng>(),
@@ -135,9 +148,18 @@ pub fn prove(t: &Transfer) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The verifier's key of each shape's schedule, computed by `cargo run --release --example schedule_keys` and checked
-/// by the tests: computing it costs more than checking a proof. (inputs, outputs, width, degree bits, commitment)
-const SCHEDULE_KEYS: &[u8] = include_bytes!("schedule_keys.bin");
+/// The verifier's key of each shape's schedule, computed by `cargo run --release --example schedule_keys` (with
+/// `--features d8` for the degree-8 file: its commitment uses the other hash) and checked by the tests: computing it
+/// costs more than checking a proof. (inputs, outputs, width, degree bits, commitment)
+#[cfg(not(feature = "d8"))]
+pub const SCHEDULE_KEYS: &[u8] = include_bytes!("schedule_keys.bin");
+#[cfg(feature = "d8")]
+pub const SCHEDULE_KEYS: &[u8] = include_bytes!("schedule_keys_d8.bin");
+/// The file SCHEDULE_KEYS comes from, in src/.
+#[cfg(not(feature = "d8"))]
+pub const SCHEDULE_KEYS_FILE: &str = "schedule_keys.bin";
+#[cfg(feature = "d8")]
+pub const SCHEDULE_KEYS_FILE: &str = "schedule_keys_d8.bin";
 type KeyEntry = (u8, u8, u64, u64, Com<Config>);
 
 /// The verifier's key of a shape's schedule, computed.
