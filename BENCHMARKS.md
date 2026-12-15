@@ -24,7 +24,7 @@ charts: [bench/charts.py](bench/charts.py). Earlier stages (SP1, 100-bit setting
 | on chain per transaction | **1.5 KB** | 184 KB | 10.8 KB |
 | chain growth a year | **28 GB** | 2.0 TB | 120 GB, computed |
 | a wallet makes a transaction in | **0.06 s** | 0.74 s | 0.74 s |
-| a node checks | 13 ms a transaction | **10.5 ms** a transaction | 10.5 ms a relayed transaction; **25 ms a block** |
+| a node checks | 13 ms a transaction | **10.5 ms** a transaction | 10.5 ms a relayed transaction; 25 ms a block, but only with that block's verifier, which today costs as much as the folding to build (see below) |
 | the miner's extra work per block | **none** | **none** | about 2 minutes on a 36-core server |
 | code to trust | today's | + a STARK prover (unaudited) | + a recursion library (unaudited, patched) |
 | runs in monerod | yes | yes, end to end on regtest | the block proof is submitted and checked through monerod (RPC); not yet part of the block format |
@@ -56,7 +56,7 @@ keep a block's proof only until a range proof covers it.
 | chain growth a year | 120 GB | 29 GB, about today's 28 GB, computed |
 | full node in 5 years | 900 GB | 443 GB, computed |
 | to keep the range proof up to date | - | one fold per new block: about 5 s on a 36-core server; anyone can do it, not only miners |
-| sync one year: checks | 263,000 block proofs | 365 range proofs (23 ms each) |
+| sync one year: checks | 263,000 block proofs | 365 range proofs (23 ms each, once their verifiers exist; see below) |
 
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
 1 in -> 2 out transaction, and each extra output adds a 1,176-byte note.
@@ -103,7 +103,7 @@ transactions' own proofs. Sources: [p3-range.txt](bench/results/p3-range.txt),
 | relay traffic a day (each transaction once) | **77 MB** | 5.6 GB | 5.6 GB (the proofs are still relayed) |
 | CPU a day, checking | 6.6 min | **5.3 min** | 5.3 min for relayed transactions + 18 s for blocks |
 | sync one year: download at 100 Mbit/s | **37 min** | 45 h | 2.7 h, computed |
-| sync one year: full re-check, one thread | 40 h | 32 h | **1.8 h**, computed |
+| sync one year: full re-check, one thread | 40 h | 32 h | 1.8 h if every block's verifier were at hand; not yet (see below) |
 
 The sync rows compare a full re-check on one thread. monerod today uses every core and skips most checks below its
 checkpoints, so a real sync today is much faster than 40 h.
@@ -145,10 +145,25 @@ at 128.
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block |
 |---|---|---|---|
 | prover | - | dedicated AIR in Plonky3 (Rust), [pq-zk/p3-transfer](pq-zk/p3-transfer) | + Plonky3 recursion, patched: [pq-zk/p3-block](pq-zk/p3-block) |
-| verifier in monerod | C++ | separate Rust binary called by monerod (`pq-verify`) | same; the block verifier is pinned per list of transaction shapes and cached (the first check of a new list takes about 1 minute) |
+| verifier in monerod | C++ | separate Rust binary called by monerod (`pq-verify`) | same; the block verifier depends on the block's list of transaction shapes, see below |
 | full regtest test (migrations, transfers, replays, rollback, restart) | - | passes | passes, with a block proof submitted through monerod |
 | audits | years of them | none | none |
 | proof formats | - | 1 per transaction shape (inputs x outputs) | 1 per list of shapes in a block; a constant verifier is not built yet |
+
+## Known problem: a new verifier for almost every block
+
+A block proof is checked in 25 ms, but with a verifier that depends on the block's exact list of transaction shapes
+(inputs x outputs), in order: each fold's circuit contains the circuits below it. A node gets that verifier by
+proving a sample block of the same shapes, which costs as much as the miner's folding (about 106 s on a 36-core
+server for 42 transactions), and with four shapes in 42 places almost every block is a new list. So today a node
+checking a new block does about the miner's work; the 25 ms holds only when the verifier is already cached. Range
+proofs and mempool bundles have the same problem, and their tools check them only with the verifier the prover made.
+
+Ethereum avoids this with one fixed verifier for every aggregate (`AGGREGATED_VK` in EIP-8288), which leanVM supports
+by design. The recursion library used here has no such mode ("the fixed recursive verifier supports only
+predetermined programs"). The planned fix: one canonical transaction shape (up to 6 inputs and 2 outputs fit in the
+256 rows every proof already uses, so it costs no size), so a block's verifier depends only on how many transactions
+it has, and a few hundred verifiers can be built once and kept.
 
 ## Notes for each output: which ML-KEM
 
