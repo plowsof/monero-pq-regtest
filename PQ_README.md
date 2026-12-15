@@ -13,7 +13,7 @@ All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md).
 The PQ sizes and times below are those of SP1, a general zkVM, whose proofs are about 1.27 MB whatever they prove.
 A STARK made only for a transfer ([pq-zk/p3-transfer](pq-zk/p3-transfer), zero-knowledge, 100 bits proven) is
 128 KB, proved in 0.38 s and checked in 7.7 ms on a laptop (round 5); see
-[BENCHMARKS.md](BENCHMARKS.md#read-this-first-these-are-sp1-numbers-not-the-floor-for-post-quantum-monero).
+[BENCHMARKS.md](BENCHMARKS.md).
 
 **Privacy warning:** SP1's compressed STARKs are not zero-knowledge, so the proofs in this PoC show that the rules hold
 but do not formally hide a transfer's or migration's private inputs. Regtest only.
@@ -57,7 +57,7 @@ about 2.6 KB, the size of today's average transaction, so the proofs are the who
 folds the block's dedicated transaction proofs into one 252 KB proof (Plonky3 recursion, `pq-zk/p3-block`); the block
 producer needs a server, and monerod does not use it yet. Pruning proofs once checked means a new node cannot re-check
 old blocks. What each design means for a wallet, a node and a miner:
-[BENCHMARKS.md](BENCHMARKS.md#what-it-means-for-a-wallet-a-node-and-a-miner).
+[BENCHMARKS.md](BENCHMARKS.md#the-trade-off-in-one-table).
 
 **Never use real keys or seeds.** This is a proof of concept on a local chain. It has two kinds of migration:
 
