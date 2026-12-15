@@ -412,6 +412,60 @@ pub fn prove_range(blocks: Vec<Node>, log: &mut dyn FnMut(String)) -> Result<Nod
     Ok(root)
 }
 
+/// A range proof built while blocks arrive: each new block proof is folded in at once with equal-sized neighbours
+/// (like a Merkle mountain range), so memory stays small and a day's range proof is ready soon after its last block.
+#[derive(Default)]
+pub struct RangeAccumulator {
+    stack: Vec<(u32, Node)>,
+    end: Option<[F; CHAIN]>,
+}
+
+impl RangeAccumulator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// For a range that continues after a block whose chain ended at `end`.
+    pub fn starting_after(end: [F; CHAIN]) -> Self {
+        Self { stack: Vec::new(), end: Some(end) }
+    }
+
+    /// Whether `block` may come next: its chain must start where the range so far ends.
+    pub fn check_next(&self, block: &Node) -> Result<(), E> {
+        match self.end {
+            Some(e) if block.statement[..CHAIN] != e => Err("block does not continue the range".into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn push(&mut self, block: Node) -> Result<(), E> {
+        self.check_next(&block)?;
+        self.end = Some(chain_end(&block.statement));
+        let mut node = (0u32, block);
+        while matches!(self.stack.last(), Some((h, _)) if *h == node.0) {
+            let (h, left) = self.stack.pop().unwrap();
+            node = (h + 1, fold_nodes(&left, &node.1)?);
+        }
+        self.stack.push(node);
+        Ok(())
+    }
+
+    /// Fold what is left, right to left, and re-prove the root small.
+    pub fn finish(mut self) -> Result<Node, E> {
+        let mut acc = self.stack.pop().ok_or("no blocks")?.1;
+        while let Some((_, left)) = self.stack.pop() {
+            acc = fold_nodes(&left, &acc)?;
+        }
+        shrink(&acc)
+    }
+}
+
+/// Folds two proofs without the native check that their chains join, so tests can show the circuit refuses.
+#[doc(hidden)]
+pub fn fold_unchecked(a: &Node, b: &Node) -> Result<Node, E> {
+    fold_nodes(a, b)
+}
+
 pub fn proof_bytes(n: &Node) -> usize {
     postcard::to_allocvec(&n.proof).map(|v| v.len()).unwrap_or(0)
 }
