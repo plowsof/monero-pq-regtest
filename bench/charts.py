@@ -152,7 +152,7 @@ def chain_growth():
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year).", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.012, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. "
-             "PQ: 1 in -> 2 out, 128 bits; p3-transfer-canonical.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
+             "PQ: 1 in -> 2 out, 128 bits by query count (67-83 proven); p3-transfer-canonical.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)
@@ -220,7 +220,7 @@ def miner():
     style(ax)
     fig.text(0.012, 0.97, "Miner: the work one proof per block adds (none in the other designs)", fontsize=13.5,
              fontweight="bold", va="top")
-    fig.text(0.012, 0.88, "A 42-transaction block on a rented 36-core server (about $0.14 an hour), 128 bits; "
+    fig.text(0.012, 0.88, "A 42-transaction block on a rented 36-core server (about $0.14 an hour); "
              "proof-of-work is unchanged", fontsize=10, color=TEXT2, va="top")
     fig.text(0.012, 0.012, "p3-block-128.txt, Xeon E5-2697 v4. Folding as they arrive spends 200 s per 120 s block: "
              "this server cannot keep up that way; one 1.7x faster can.",
@@ -278,7 +278,7 @@ def how_it_works():
         for x in xs:
             arrow(x + 19.6, x + 23.4, y + 6)
         box(70.4, y, 21, 12, keep[0], keep[1], colour, fill="#f4f8fd" if colour == BLOCK else "#f1faf6")
-    ax.text(97, 46, "Same PQ protection in both:\n\n- every transaction proven\n  by a hash-based STARK,\n  128 bits\n"
+    ax.text(97, 46, "Same PQ protection in both:\n\n- every transaction proven\n  by a hash-based STARK,\n  128 bits by query count,\n  67-83 strictly proven\n"
             "- no elliptic curves\n- zero-knowledge proofs,\n  ML-KEM-768 notes\n\nOnly what is stored differs.",
             fontsize=9.2, color=INK, va="top", linespacing=1.35)
     ax.text(97, 17.5, "Per block costs:\n\n- a server for the miner\n- more unaudited code\n- relay traffic unchanged\n"
