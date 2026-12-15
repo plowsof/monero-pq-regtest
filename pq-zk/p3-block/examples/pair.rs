@@ -66,6 +66,10 @@ fn src(l: &Leaf) -> TrustedPreparedSource<'_, '_, Inner, TransferAir> {
 }
 
 fn main() {
+    if cfg!(feature = "d8") {
+        eprintln!("pair is written for degree 4; build without --features d8");
+        std::process::exit(2);
+    }
     let a = leaf(&sample::transfer(1, 2, 1));
     let b = leaf(&sample::transfer(2, 2, 2));
     let backend = FriRecursionBackend::<16, 8>::new(Poseidon2Config::KOALA_BEAR_D4_W16).for_extension_degree::<4>();

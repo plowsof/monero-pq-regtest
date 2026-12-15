@@ -15,7 +15,7 @@ use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::{default_koalabear_poseidon2_16, Poseidon2KoalaBear};
 use p3_recursion::{
     CircuitChallenger, RecursiveChallenger, Target,
-    BatchOnly, FriRecursionBackend, FriRecursionBackendForExt, Poseidon2Config, ProveNextLayerParams,
+    BatchOnly, FriRecursionBackend, Poseidon2Config, ProveNextLayerParams,
     TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedLayer, TrustedPreparedSource, VerifierLimits,
 };
 use p3_uni_stark::{Proof, StarkGenericConfig};
@@ -23,38 +23,94 @@ use pq_p3_transfer::{prover, public_values, Transfer, TransferAir, F};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
+/// Degree of the extension field the challenges come from: 4 by default, 8 with the `d8` feature (128 bits
+/// proven on every layer, bench/soundness.py).
+#[cfg(not(feature = "d8"))]
+pub const EXT: usize = 4;
+#[cfg(feature = "d8")]
+pub const EXT: usize = 8;
+
 /// The dedicated transfer prover's configuration, as the recursion library names it.
+#[cfg(not(feature = "d8"))]
 pub type Inner = KoalaBearD4Poseidon2SaltedConfig<StdRng>;
+#[cfg(feature = "d8")]
+pub type Inner = KoalaBearD8Poseidon2SaltedConfig<StdRng>;
 /// Every layer above the transfers.
+#[cfg(not(feature = "d8"))]
 pub type Outer = KoalaBearD4Poseidon2BinaryConfig;
+#[cfg(feature = "d8")]
+pub type Outer = KoalaBearD8Poseidon2BinaryConfig;
 type Commit = <<Inner as StarkGenericConfig>::Pcs as p3_commit::Pcs<
     <Inner as StarkGenericConfig>::Challenge,
     <Inner as StarkGenericConfig>::Challenger,
 >>::Commitment;
 
 pub fn inner_config() -> Inner {
-    // the same FRI as pq_p3_transfer::prover: blowup 16, final polynomial 16, folding by 4, 56 queries, 16 bits
-    let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2SaltedFri, 4, 4, 2, 56, 0, 16, 0, 0, 4, 4);
+    // the same FRI as pq_p3_transfer::prover: blowup 16, final polynomial 16, folding by 4, its query count, 16 bits
+    // of grinding, as many random codewords as the extension degree, salts of 4
+    let q = prover::QUERIES as u32;
     let r = || StdRng::seed_from_u64(0);
-    koala_bear_d4_poseidon2_salted(&d, &VerifierLimits::default(), r(), r(), r()).expect("inner descriptor")
+    #[cfg(not(feature = "d8"))]
+    let c = {
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2SaltedFri, 4, 4, 2, q, 0, 16, 0, 0, 4, 4);
+        koala_bear_d4_poseidon2_salted(&d, &VerifierLimits::default(), r(), r(), r())
+    };
+    #[cfg(feature = "d8")]
+    let c = {
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2SaltedFri, 4, 4, 2, q, 0, 16, 0, 0, 8, 4);
+        koala_bear_d8_poseidon2_salted(&d, &VerifierLimits::default(), r(), r(), r())
+    };
+    c.expect("inner descriptor")
 }
 
-/// log blowup and queries; with 16 bits of grinding each setting is 128 bits by the usual query count, less when
-/// strictly proven (bench/soundness.py: 74 bits for a folding layer, 67 for the root).
+/// log blowup and queries, with 16 bits of grinding. At degree 4 each setting is 128 bits by the usual query count,
+/// less when strictly proven (bench/soundness.py: 74 bits for a folding layer, 67 for the root). At degree 8 they
+/// are proven: 128.7 bits for a folding layer of 2^16 rows, 131 for the root.
 pub fn outer_config(log_blowup: u32, queries: u32) -> Outer {
-    let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
-    koala_bear_d4_poseidon2_binary(&d, &VerifierLimits::default()).expect("outer descriptor")
+    #[cfg(not(feature = "d8"))]
+    let c = {
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
+        koala_bear_d4_poseidon2_binary(&d, &VerifierLimits::default())
+    };
+    #[cfg(feature = "d8")]
+    let c = {
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
+        koala_bear_d8_poseidon2_binary(&d, &VerifierLimits::default())
+    };
+    c.expect("outer descriptor")
 }
 
-/// Folding layers: blowup 4, 112 queries (fast). The root layer: blowup 16, 56 queries (small).
+/// Folding layers: blowup 4, 112 queries (fast). The root layer: blowup 16, 56 queries (small). At degree 8, two
+/// more queries each.
+#[cfg(not(feature = "d8"))]
 pub const FOLD: (u32, u32) = (2, 112);
+#[cfg(not(feature = "d8"))]
 pub const ROOT: (u32, u32) = (4, 56);
+#[cfg(feature = "d8")]
+pub const FOLD: (u32, u32) = (2, 114);
+#[cfg(feature = "d8")]
+pub const ROOT: (u32, u32) = (4, 58);
 
-fn backend() -> FriRecursionBackendForExt<4> {
+#[cfg(not(feature = "d8"))]
+fn backend() -> p3_recursion::FriRecursionBackendForExt<4> {
     FriRecursionBackend::<16, 8>::new(Poseidon2Config::KOALA_BEAR_D4_W16).for_extension_degree::<4>()
 }
+/// Degree 8 hashes with the base-field Poseidon2 table, challenger included (as the library's degree 5 does).
+#[cfg(feature = "d8")]
+fn backend() -> p3_recursion::FriRecursionBackendD8 {
+    FriRecursionBackend::<16, 8>::new_d8(Poseidon2Config::KOALA_BEAR_D1_W16)
+}
 
-type Challenge = BinomialExtensionField<F, 4>;
+type Challenge = BinomialExtensionField<F, EXT>;
+
+#[cfg(not(feature = "d8"))]
+fn circuit_challenger() -> CircuitChallenger<16, 8, Poseidon2Config> {
+    CircuitChallenger::new_koalabear()
+}
+#[cfg(feature = "d8")]
+fn circuit_challenger() -> CircuitChallenger<16, 8, Poseidon2Config> {
+    CircuitChallenger::new_koalabear_base()
+}
 
 /// Width of a chain value: 8 field elements, about 248 bits.
 pub const CHAIN: usize = 8;
@@ -75,7 +131,7 @@ pub fn link(prev: &[F; CHAIN], statement: &[F]) -> [F; CHAIN] {
 /// The same, in a circuit: h_prev is a private input, the statement is the verified child statement.
 fn link_in_circuit(b: &mut CircuitBuilder<Challenge>, statement: &[Target]) -> Vec<Target> {
     let prev = b.alloc_private_inputs(CHAIN, "chain value before this transfer");
-    let mut c = CircuitChallenger::<16, 8, _>::new_koalabear();
+    let mut c = circuit_challenger();
     RecursiveChallenger::<F, Challenge>::observe_slice(&mut c, b, &prev);
     let len = b.define_const(Challenge::from(F::from_usize(statement.len())));
     RecursiveChallenger::<F, Challenge>::observe(&mut c, b, len);
@@ -192,7 +248,7 @@ fn err(e: impl std::fmt::Debug) -> E {
 }
 
 fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
-    let owner = TrustedPreparedLayer::<_, _, TransferAir, _, 4>::new_derived(
+    let owner = TrustedPreparedLayer::<_, _, TransferAir, _, EXT>::new_derived(
         a.source(),
         outer_config(FOLD.0, FOLD.1),
         backend(),
@@ -213,7 +269,7 @@ fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
 
 /// A mempool bundle (a block-style proof of some transfers, its chain from zero) as one link of a block's chain.
 fn bundle_link(bundle: &Node, prev: &[F; CHAIN]) -> Result<Node, E> {
-    let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, 4>::new_derived(
+    let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, EXT>::new_derived(
         bundle.source(),
         outer_config(FOLD.0, FOLD.1),
         backend(),
@@ -267,7 +323,7 @@ pub fn prove_block_from_bundles(bundles: &[Node], log: &mut dyn FnMut(String)) -
 }
 
 fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
-    let owner = TrustedPreparedAggregation::<_, _, BatchOnly, BatchOnly, _, 4>::new_state_transition(
+    let owner = TrustedPreparedAggregation::<_, _, BatchOnly, BatchOnly, _, EXT>::new_state_transition(
         a.source(),
         b.source(),
         outer_config(FOLD.0, FOLD.1),
@@ -283,7 +339,7 @@ fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
 }
 
 fn shrink(a: &Node) -> Result<Node, E> {
-    let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, 4>::new(
+    let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, EXT>::new(
         a.source(),
         outer_config(ROOT.0, ROOT.1),
         backend(),

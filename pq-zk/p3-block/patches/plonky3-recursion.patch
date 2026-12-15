@@ -1,8 +1,8 @@
 From 4abc38eb1ef53550546224886c1fced48a6890af Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Mon, 14 Dec 2026 21:21:43 +0000
-Subject: [PATCH] Layers whose statement is derived from the child's verified
- statement
+Subject: [PATCH 1/2] Layers whose statement is derived from the child's
+ verified statement
 
 ---
  circuit/src/builder/circuit_builder.rs |  22 +++++
@@ -190,6 +190,1715 @@ index fd61d101..812cc101 100644
          let mut runner = self.circuit.runner();
          runner
              .set_public_inputs(&public)
+-- 
+2.34.1
+
+
+From d203568dd14b60697121b0de49e07d9c8ef178c8 Mon Sep 17 00:00:00 2001
+From: pq <pq@localhost>
+Date: Tue, 15 Dec 2026 04:53:39 +0000
+Subject: [PATCH 2/2] KoalaBear degree-8 recursion: base-field Poseidon2
+ tables, backend and suites
+
+---
+ circuit-prover/src/batch_stark_prover.rs      |  28 +-
+ .../src/batch_stark_prover/poseidon2.rs       | 238 +++++++++++-
+ .../src/batch_stark_prover/recompose.rs       |   5 +
+ .../src/batch_stark_prover/statement.rs       |   1 +
+ poseidon2-circuit-air/src/public_types.rs     |  52 +++
+ recursion/src/artifact/assembly.rs            |  77 ++++
+ recursion/src/backend/fri.rs                  | 349 +++++++++++++++++-
+ recursion/src/backend/mod.rs                  |   2 +-
+ recursion/src/backend/transcript.rs           |   6 +
+ recursion/src/builtin_config/fri.rs           |  82 ++++
+ recursion/src/builtin_config/fri/recursion.rs | 217 +++++++++++
+ recursion/src/builtin_config/registry.rs      |  18 +-
+ recursion/src/lib.rs                          |   2 +-
+ recursion/src/prepared/input.rs               |   8 +-
+ 14 files changed, 1073 insertions(+), 12 deletions(-)
+
+diff --git a/circuit-prover/src/batch_stark_prover.rs b/circuit-prover/src/batch_stark_prover.rs
+index 7e614ab4..b5ab1be7 100644
+--- a/circuit-prover/src/batch_stark_prover.rs
++++ b/circuit-prover/src/batch_stark_prover.rs
+@@ -171,12 +171,13 @@ fn run_native_proof_in_pool<R>(
+ /// Returns the witness-bus dimension for a D=1 Poseidon config given the circuit's extension
+ /// degree, or `None` if the scale is not supported.
+ ///
+-/// Currently supported: 1 (base-field circuit) and 5 (KoalaBear quintic).
++/// Currently supported: 1 (base-field circuit), 5 (KoalaBear quintic) and 8 (KoalaBear degree 8).
+ #[inline]
+ const fn poseidon_d1_witness_bus_dim(witness_ctl_scale: u32) -> Option<u32> {
+     match witness_ctl_scale {
+         1 => Some(1),
+         5 => Some(5),
++        8 => Some(8),
+         _ => None,
+     }
+ }
+@@ -3199,6 +3200,20 @@ where
+     ))]
+ }
+ 
++/// Create Poseidon2 table provers for KoalaBear `D = 8` circuit traces (base-field Poseidon).
++pub fn poseidon2_table_provers_d8<SC>(config: Poseidon2Config) -> Vec<Box<dyn TableProver<SC>>>
++where
++    SC: StarkGenericConfig + 'static + Send + Sync,
++    Val<SC>: StarkField + BinomiallyExtendable<4>,
++    SymbolicExpressionExt<Val<SC>, SC::Challenge>:
++        Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
++{
++    vec![Box::new(Poseidon2Prover::new(
++        config,
++        ConstraintProfile::Standard,
++    ))]
++}
++
+ /// Poseidon2 AIR builders for D=2 (e.g. Goldilocks).
+ pub fn poseidon2_air_builders_d2<SC>() -> Vec<Box<dyn NpoAirBuilder<SC, 2>>>
+ where
+@@ -3232,6 +3247,17 @@ where
+     vec![Box::new(Poseidon2AirBuilder::<5>)]
+ }
+ 
++/// Poseidon2 AIR builders for KoalaBear `D = 8` circuit traces.
++pub fn poseidon2_air_builders_d8<SC>() -> Vec<Box<dyn NpoAirBuilder<SC, 8>>>
++where
++    SC: StarkGenericConfig + 'static + Send + Sync,
++    Val<SC>: StarkField,
++    SymbolicExpressionExt<Val<SC>, SC::Challenge>:
++        Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
++{
++    vec![Box::new(Poseidon2AirBuilder::<8>)]
++}
++
+ /// Poseidon1 AIR builders for the given extension degree `D` (typically `2` or `4`).
+ pub fn poseidon1_air_builders<SC, const D: usize>() -> Vec<Box<dyn NpoAirBuilder<SC, D>>>
+ where
+diff --git a/circuit-prover/src/batch_stark_prover/poseidon2.rs b/circuit-prover/src/batch_stark_prover/poseidon2.rs
+index 46264646..cb989ce8 100644
+--- a/circuit-prover/src/batch_stark_prover/poseidon2.rs
++++ b/circuit-prover/src/batch_stark_prover/poseidon2.rs
+@@ -56,10 +56,12 @@ pub enum Poseidon2AirWrapperInner {
+     BabyBearD4Width32(Box<Poseidon2CircuitAirBabyBearD4Width32>),
+     KoalaBearD1Width16Bus1(Box<Poseidon2CircuitAirKoalaBearD1Width16>),
+     KoalaBearD1Width16Bus5(Box<Poseidon2CircuitAirKoalaBearD1Width16WitnessBus5>),
++    KoalaBearD1Width16Bus8(Box<Poseidon2CircuitAirKoalaBearD1Width16WitnessBus8>),
+     KoalaBearD4Width16(Box<Poseidon2CircuitAirKoalaBearD4Width16>),
+     KoalaBearD4Width24(Box<Poseidon2CircuitAirKoalaBearD4Width24>),
+     KoalaBearD1Width32Bus1(Box<Poseidon2CircuitAirKoalaBearD1Width32>),
+     KoalaBearD1Width32Bus5(Box<Poseidon2CircuitAirKoalaBearD1Width32WitnessBus5>),
++    KoalaBearD1Width32Bus8(Box<Poseidon2CircuitAirKoalaBearD1Width32WitnessBus8>),
+     KoalaBearD4Width32(Box<Poseidon2CircuitAirKoalaBearD4Width32>),
+     GoldilocksD2Width8(Box<Poseidon2CircuitAirGoldilocksD2Width8>),
+     GoldilocksD2Width16(Box<Poseidon2CircuitAirGoldilocksD2Width16>),
+@@ -353,6 +355,9 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus5(air) => {
+                 generate!(air, KoalaBear, KoalaBearD1Width16::round_constants())
+             }
++            Self::KoalaBearD1Width16Bus8(air) => {
++                generate!(air, KoalaBear, KoalaBearD1Width16::round_constants())
++            }
+             Self::KoalaBearD4Width16(air) => {
+                 generate!(air, KoalaBear, KoalaBearD4Width16::round_constants())
+             }
+@@ -365,6 +370,9 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width32Bus5(air) => {
+                 generate!(air, KoalaBear, KoalaBearD1Width32::round_constants())
+             }
++            Self::KoalaBearD1Width32Bus8(air) => {
++                generate!(air, KoalaBear, KoalaBearD1Width32::round_constants())
++            }
+             Self::KoalaBearD4Width32(air) => {
+                 generate!(air, KoalaBear, KoalaBearD4Width32::round_constants())
+             }
+@@ -403,6 +411,9 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus5(air) => {
+                 Self::KoalaBearD1Width16Bus5(Box::new((*air).with_challenger_role(challenger)))
+             }
++            Self::KoalaBearD1Width16Bus8(air) => {
++                Self::KoalaBearD1Width16Bus8(Box::new((*air).with_challenger_role(challenger)))
++            }
+             Self::KoalaBearD4Width16(air) => {
+                 Self::KoalaBearD4Width16(Box::new((*air).with_challenger_role(challenger)))
+             }
+@@ -415,6 +426,9 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width32Bus5(air) => {
+                 Self::KoalaBearD1Width32Bus5(Box::new((*air).with_challenger_role(challenger)))
+             }
++            Self::KoalaBearD1Width32Bus8(air) => {
++                Self::KoalaBearD1Width32Bus8(Box::new((*air).with_challenger_role(challenger)))
++            }
+             Self::KoalaBearD4Width32(air) => {
+                 Self::KoalaBearD4Width32(Box::new((*air).with_challenger_role(challenger)))
+             }
+@@ -450,6 +464,9 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus5(air) => {
+                 Self::KoalaBearD1Width16Bus5(Box::new(air.with_shared_role(shared)))
+             }
++            Self::KoalaBearD1Width16Bus8(air) => {
++                Self::KoalaBearD1Width16Bus8(Box::new(air.with_shared_role(shared)))
++            }
+             Self::KoalaBearD4Width16(air) => {
+                 Self::KoalaBearD4Width16(Box::new(air.with_shared_role(shared)))
+             }
+@@ -462,6 +479,9 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width32Bus5(air) => {
+                 Self::KoalaBearD1Width32Bus5(Box::new(air.with_shared_role(shared)))
+             }
++            Self::KoalaBearD1Width32Bus8(air) => {
++                Self::KoalaBearD1Width32Bus8(Box::new(air.with_shared_role(shared)))
++            }
+             Self::KoalaBearD4Width32(air) => {
+                 Self::KoalaBearD4Width32(Box::new(air.with_shared_role(shared)))
+             }
+@@ -483,10 +503,12 @@ impl Poseidon2AirWrapperInner {
+             Self::BabyBearD4Width32(air) => air.width(),
+             Self::KoalaBearD1Width16Bus1(air) => air.width(),
+             Self::KoalaBearD1Width16Bus5(air) => air.width(),
++            Self::KoalaBearD1Width16Bus8(air) => air.width(),
+             Self::KoalaBearD4Width16(air) => air.width(),
+             Self::KoalaBearD4Width24(air) => air.width(),
+             Self::KoalaBearD1Width32Bus1(air) => air.width(),
+             Self::KoalaBearD1Width32Bus5(air) => air.width(),
++            Self::KoalaBearD1Width32Bus8(air) => air.width(),
+             Self::KoalaBearD4Width32(air) => air.width(),
+             Self::GoldilocksD2Width8(air) => air.width(),
+             Self::GoldilocksD2Width16(air) => air.width(),
+@@ -510,6 +532,9 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width16Bus5(air) => {
+                 BaseAir::<KoalaBear>::preprocessed_width(air.as_ref())
+             }
++            Self::KoalaBearD1Width16Bus8(air) => {
++                BaseAir::<KoalaBear>::preprocessed_width(air.as_ref())
++            }
+             Self::KoalaBearD4Width16(air) => BaseAir::<KoalaBear>::preprocessed_width(air.as_ref()),
+             Self::KoalaBearD4Width24(air) => BaseAir::<KoalaBear>::preprocessed_width(air.as_ref()),
+             Self::KoalaBearD1Width32Bus1(air) => {
+@@ -518,6 +543,9 @@ impl Poseidon2AirWrapperInner {
+             Self::KoalaBearD1Width32Bus5(air) => {
+                 BaseAir::<KoalaBear>::preprocessed_width(air.as_ref())
+             }
++            Self::KoalaBearD1Width32Bus8(air) => {
++                BaseAir::<KoalaBear>::preprocessed_width(air.as_ref())
++            }
+             Self::KoalaBearD4Width32(air) => BaseAir::<KoalaBear>::preprocessed_width(air.as_ref()),
+             Self::GoldilocksD2Width8(air) => {
+                 BaseAir::<Goldilocks>::preprocessed_width(air.as_ref())
+@@ -539,10 +567,12 @@ impl Clone for Poseidon2AirWrapperInner {
+             Self::BabyBearD4Width32(air) => Self::BabyBearD4Width32(air.clone()),
+             Self::KoalaBearD1Width16Bus1(air) => Self::KoalaBearD1Width16Bus1(air.clone()),
+             Self::KoalaBearD1Width16Bus5(air) => Self::KoalaBearD1Width16Bus5(air.clone()),
++            Self::KoalaBearD1Width16Bus8(air) => Self::KoalaBearD1Width16Bus8(air.clone()),
+             Self::KoalaBearD4Width16(air) => Self::KoalaBearD4Width16(air.clone()),
+             Self::KoalaBearD4Width24(air) => Self::KoalaBearD4Width24(air.clone()),
+             Self::KoalaBearD1Width32Bus1(air) => Self::KoalaBearD1Width32Bus1(air.clone()),
+             Self::KoalaBearD1Width32Bus5(air) => Self::KoalaBearD1Width32Bus5(air.clone()),
++            Self::KoalaBearD1Width32Bus8(air) => Self::KoalaBearD1Width32Bus8(air.clone()),
+             Self::KoalaBearD4Width32(air) => Self::KoalaBearD4Width32(air.clone()),
+             Self::GoldilocksD2Width8(air) => Self::GoldilocksD2Width8(air.clone()),
+             Self::GoldilocksD2Width16(air) => Self::GoldilocksD2Width16(air.clone()),
+@@ -665,6 +695,15 @@ macro_rules! eval_folder_inner {
+                     GenericPoseidon2LinearLayersKoalaBear, $kb_ty, 5;
+                     air.as_ref(), b, l, n, p);
+             },
++            Poseidon2AirWrapperInner::KoalaBearD1Width16Bus8(air) => unsafe {
++                let b: &mut $kb_ty = transmute::<_, &mut $kb_ty>($builder);
++                let l: &[<$kb_ty as AirBuilder>::Var] = transmute($local);
++                let n: &[<$kb_ty as AirBuilder>::Var] = transmute($next);
++                let p: &[<$kb_ty as AirBuilder>::Var] = transmute($prep);
++                call_eval_variant!(KoalaBearD1Width16, KoalaBearConfig, KoalaBear,
++                    GenericPoseidon2LinearLayersKoalaBear, $kb_ty, 8;
++                    air.as_ref(), b, l, n, p);
++            },
+             Poseidon2AirWrapperInner::KoalaBearD4Width16(air) => unsafe {
+                 let b: &mut $kb_ty = transmute::<_, &mut $kb_ty>($builder);
+                 let l: &[<$kb_ty as AirBuilder>::Var] = transmute($local);
+@@ -703,6 +742,15 @@ macro_rules! eval_folder_inner {
+                     GenericPoseidon2LinearLayersKoalaBear, $kb_ty, 5;
+                     air.as_ref(), b, l, n, p);
+             },
++            Poseidon2AirWrapperInner::KoalaBearD1Width32Bus8(air) => unsafe {
++                let b: &mut $kb_ty = transmute::<_, &mut $kb_ty>($builder);
++                let l: &[<$kb_ty as AirBuilder>::Var] = transmute($local);
++                let n: &[<$kb_ty as AirBuilder>::Var] = transmute($next);
++                let p: &[<$kb_ty as AirBuilder>::Var] = transmute($prep);
++                call_eval_variant!(KoalaBearD1Width32, KoalaBearConfig, KoalaBear,
++                    GenericPoseidon2LinearLayersKoalaBear, $kb_ty, 8;
++                    air.as_ref(), b, l, n, p);
++            },
+             Poseidon2AirWrapperInner::KoalaBearD4Width32(air) => unsafe {
+                 let b: &mut $kb_ty = transmute::<_, &mut $kb_ty>($builder);
+                 let l: &[<$kb_ty as AirBuilder>::Var] = transmute($local);
+@@ -796,6 +844,14 @@ macro_rules! eval_symbolic_inner {
+                     Air::eval(air.as_ref(), b);
+                 }
+             }
++            Poseidon2AirWrapperInner::KoalaBearD1Width16Bus8(air) => {
++                assert_eq!(<$F>::from_u64(KOALA_BEAR_MODULUS), <$F>::ZERO);
++                unsafe {
++                    let b: &mut InteractionSymbolicBuilder<KoalaBear> =
++                        core::mem::transmute($builder);
++                    Air::eval(air.as_ref(), b);
++                }
++            }
+             Poseidon2AirWrapperInner::KoalaBearD4Width16(air) => {
+                 assert_eq!(<$F>::from_u64(KOALA_BEAR_MODULUS), <$F>::ZERO);
+                 unsafe {
+@@ -828,6 +884,14 @@ macro_rules! eval_symbolic_inner {
+                     Air::eval(air.as_ref(), b);
+                 }
+             }
++            Poseidon2AirWrapperInner::KoalaBearD1Width32Bus8(air) => {
++                assert_eq!(<$F>::from_u64(KOALA_BEAR_MODULUS), <$F>::ZERO);
++                unsafe {
++                    let b: &mut InteractionSymbolicBuilder<KoalaBear> =
++                        core::mem::transmute($builder);
++                    Air::eval(air.as_ref(), b);
++                }
++            }
+             Poseidon2AirWrapperInner::KoalaBearD4Width32(air) => {
+                 assert_eq!(<$F>::from_u64(KOALA_BEAR_MODULUS), <$F>::ZERO);
+                 unsafe {
+@@ -895,6 +959,11 @@ macro_rules! eval_verifier_inner {
+                     GenericPoseidon2LinearLayersKoalaBear, $ab, 5;
+                     air.as_ref(), $builder, $local, $next, $prep);
+             },
++            Poseidon2AirWrapperInner::KoalaBearD1Width16Bus8(air) => unsafe {
++                call_eval_variant!(KoalaBearD1Width16, KoalaBearConfig, KoalaBear,
++                    GenericPoseidon2LinearLayersKoalaBear, $ab, 8;
++                    air.as_ref(), $builder, $local, $next, $prep);
++            },
+             Poseidon2AirWrapperInner::KoalaBearD4Width16(air) => unsafe {
+                 call_eval_variant!(KoalaBearD4Width16, KoalaBearConfig, KoalaBear,
+                     GenericPoseidon2LinearLayersKoalaBear, $ab,
+@@ -917,6 +986,11 @@ macro_rules! eval_verifier_inner {
+                     GenericPoseidon2LinearLayersKoalaBear, $ab, 5;
+                     air.as_ref(), $builder, $local, $next, $prep);
+             },
++            Poseidon2AirWrapperInner::KoalaBearD1Width32Bus8(air) => unsafe {
++                call_eval_variant!(KoalaBearD1Width32, KoalaBearConfig, KoalaBear,
++                    GenericPoseidon2LinearLayersKoalaBear, $ab, 8;
++                    air.as_ref(), $builder, $local, $next, $prep);
++            },
+             Poseidon2AirWrapperInner::KoalaBearD4Width32(air) => unsafe {
+                 call_eval_variant!(KoalaBearD4Width32, KoalaBearConfig, KoalaBear,
+                     GenericPoseidon2LinearLayersKoalaBear, $ab,
+@@ -977,6 +1051,11 @@ macro_rules! preprocessed_trace_inner {
+                 let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
+                 Some(unsafe { transmute::<RowMajorMatrix<KoalaBear>, RowMajorMatrix<Val<$SC>>>(p) })
+             }
++            Poseidon2AirWrapperInner::KoalaBearD1Width16Bus8(air) => {
++                assert_eq!(Val::<$SC>::from_u64(KOALA_BEAR_MODULUS), Val::<$SC>::ZERO);
++                let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
++                Some(unsafe { transmute::<RowMajorMatrix<KoalaBear>, RowMajorMatrix<Val<$SC>>>(p) })
++            }
+             Poseidon2AirWrapperInner::KoalaBearD4Width16(air) => {
+                 assert_eq!(Val::<$SC>::from_u64(KOALA_BEAR_MODULUS), Val::<$SC>::ZERO);
+                 let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
+@@ -997,6 +1076,11 @@ macro_rules! preprocessed_trace_inner {
+                 let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
+                 Some(unsafe { transmute::<RowMajorMatrix<KoalaBear>, RowMajorMatrix<Val<$SC>>>(p) })
+             }
++            Poseidon2AirWrapperInner::KoalaBearD1Width32Bus8(air) => {
++                assert_eq!(Val::<$SC>::from_u64(KOALA_BEAR_MODULUS), Val::<$SC>::ZERO);
++                let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
++                Some(unsafe { transmute::<RowMajorMatrix<KoalaBear>, RowMajorMatrix<Val<$SC>>>(p) })
++            }
+             Poseidon2AirWrapperInner::KoalaBearD4Width32(air) => {
+                 assert_eq!(Val::<$SC>::from_u64(KOALA_BEAR_MODULUS), Val::<$SC>::ZERO);
+                 let p = BaseAir::<KoalaBear>::preprocessed_trace(air.as_ref())?;
+@@ -1377,6 +1461,11 @@ impl Poseidon2Prover {
+                             prep, min_height,
+                         ),
+                     )),
++                    8 => Poseidon2AirWrapperInner::KoalaBearD1Width16Bus8(Box::new(
++                        KoalaBearD1Width16::default_air_with_preprocessed_witness_bus8(
++                            prep, min_height,
++                        ),
++                    )),
+                     _ => unreachable!(),
+                 }
+             }
+@@ -1410,6 +1499,11 @@ impl Poseidon2Prover {
+                             prep, min_height,
+                         ),
+                     )),
++                    8 => Poseidon2AirWrapperInner::KoalaBearD1Width32Bus8(Box::new(
++                        KoalaBearD1Width32::default_air_with_preprocessed_witness_bus8(
++                            prep, min_height,
++                        ),
++                    )),
+                     _ => unreachable!(),
+                 }
+             }
+@@ -1852,6 +1946,19 @@ impl Poseidon2Prover {
+                             matrix_f,
+                         )
+                     }
++                    8 => {
++                        let air = KoalaBearD1Width16::default_air_with_preprocessed_witness_bus8(
++                            preprocessed,
++                            min_height,
++                        );
++                        let ops: Vec<Poseidon2CircuitRow<KoalaBear>> =
++                            unsafe { transmute(padded_ops) };
++                        let matrix_f = air.generate_trace_rows(&ops, &constants, 0);
++                        (
++                            Poseidon2AirWrapperInner::KoalaBearD1Width16Bus8(Box::new(air)),
++                            matrix_f,
++                        )
++                    }
+                     _ => unreachable!(),
+                 };
+                 let matrix: RowMajorMatrix<Val<SC>> = unsafe { transmute(matrix_f) };
+@@ -1947,6 +2054,19 @@ impl Poseidon2Prover {
+                             matrix_f,
+                         )
+                     }
++                    8 => {
++                        let air = KoalaBearD1Width32::default_air_with_preprocessed_witness_bus8(
++                            preprocessed,
++                            min_height,
++                        );
++                        let ops: Vec<Poseidon2CircuitRow<KoalaBear>> =
++                            unsafe { transmute(padded_ops) };
++                        let matrix_f = air.generate_trace_rows(&ops, &constants, 0);
++                        (
++                            Poseidon2AirWrapperInner::KoalaBearD1Width32Bus8(Box::new(air)),
++                            matrix_f,
++                        )
++                    }
+                     _ => unreachable!(),
+                 };
+                 let matrix: RowMajorMatrix<Val<SC>> = unsafe { transmute(matrix_f) };
+@@ -2072,8 +2192,8 @@ where
+         committed: &[Val<SC>],
+         circuit_extension_degree: u32,
+     ) -> Option<BatchTableInstance<SC>> {
+-        if !matches!(circuit_extension_degree, 1 | 4 | 5)
+-            || (circuit_extension_degree == 5 && self.config.is_shared())
++        if !matches!(circuit_extension_degree, 1 | 4 | 5 | 8)
++            || (matches!(circuit_extension_degree, 5 | 8) && self.config.is_shared())
+         {
+             return None;
+         }
+@@ -2144,12 +2264,20 @@ where
+ 
+     fn batch_instance_d8(
+         &self,
+-        config: &SC,
++        _config: &SC,
+         packing: &TablePacking,
+         traces: &Traces<BinomialExtensionField<Val<SC>, 8>>,
+     ) -> Option<BatchTableInstance<SC>> {
+-        let _ = (config, packing, traces);
+-        None
++        let op_type = NpoTypeId::poseidon2_perm(self.config);
++        let t = traces.non_primitive_trace::<Poseidon2Trace<Val<SC>>>(&op_type)?;
++        let rows = t.total_rows();
++        if rows == 0 {
++            return None;
++        }
++        let min_height = packing
++            .npo_min_height(&op_type)
++            .unwrap_or_else(|| packing.min_trace_height());
++        self.batch_instance_base_impl::<SC>(t.operations.clone(), min_height, 8)
+     }
+ 
+     fn batch_air_from_table_entry(
+@@ -2458,6 +2586,15 @@ impl NpoPreprocessor<KoalaBear> for Poseidon2Preprocessor {
+                 5,
+             >(prep);
+         }
++        if let Some(prep) = preprocessed
++            .downcast_mut::<PreprocessedColumns<BinomialExtensionField<KoalaBear, 8>, 8>>()
++        {
++            return poseidon2_preprocess_for_prover::<
++                KoalaBear,
++                BinomialExtensionField<KoalaBear, 8>,
++                8,
++            >(prep);
++        }
+         Ok(NonPrimitivePreprocessedMap::new())
+     }
+ }
+@@ -2515,6 +2652,9 @@ impl NpoPreprocessor<KoalaBear> for Poseidon2SharedPreprocessor {
+         if preprocessed.is::<PreprocessedColumns<QuinticTrinomialExtensionField<KoalaBear>, 5>>() {
+             return shared_preprocess::<KoalaBear, 5>(circuit, preprocessed, &self.configs);
+         }
++        if preprocessed.is::<PreprocessedColumns<BinomialExtensionField<KoalaBear, 8>, 8>>() {
++            return shared_preprocess::<KoalaBear, 8>(circuit, preprocessed, &self.configs);
++        }
+         Ok(NonPrimitivePreprocessedMap::new())
+     }
+ }
+@@ -2566,6 +2706,11 @@ pub(crate) fn poseidon2_config_for_air_builder<const D: usize>(
+             | Poseidon2Config::KOALA_BEAR_D1_W32 => Some(config),
+             _ => None,
+         },
++        // KoalaBear degree 8: base-field permutation, witness bus padded to 8 slots.
++        8 => match shape {
++            Poseidon2Config::KOALA_BEAR_D1_W16 | Poseidon2Config::KOALA_BEAR_D1_W32 => Some(config),
++            _ => None,
++        },
+         _ => None,
+     }
+ }
+@@ -2691,6 +2836,48 @@ where
+     }
+ }
+ 
++impl<SC> NpoAirBuilder<SC, 8> for Poseidon2AirBuilder<8>
++where
++    SC: StarkGenericConfig + 'static + Send + Sync,
++    Val<SC>: StarkField,
++    SymbolicExpressionExt<Val<SC>, SC::Challenge>:
++        Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
++{
++    fn trusted_rows_are_padded_height(&self) -> bool {
++        true
++    }
++
++    fn try_build(
++        &self,
++        op_type: &NpoTypeId,
++        prep_base: &[Val<SC>],
++        min_height: usize,
++        _lanes: usize,
++        constraint_profile: ConstraintProfile,
++    ) -> Option<(CircuitTableAir<SC, 8>, usize)> {
++        let suffix = op_type.as_str().strip_prefix("poseidon2_perm/")?;
++        let config = Poseidon2Config::from_variant_name(suffix)?;
++        // For KoalaBear D=8 circuits the Poseidon2 permutation operates in the base field
++        // (the degree-8 challenger uses D=1 configs).
++        let config = match config.without_challenger_role() {
++            Poseidon2Config::KOALA_BEAR_D1_W16
++            | Poseidon2Config::KOALA_BEAR_D1_W32 => config,
++            _ => return None,
++        };
++        let prover = Poseidon2Prover::new(config, constraint_profile);
++        let wrapper =
++            prover.wrapper_from_config_with_preprocessed(prep_base.to_vec(), min_height, 8)?;
++        let width = prover.preprocessed_width_from_config();
++        let num_rows = prep_base.len().div_ceil(width);
++        let degree = log2_ceil_usize(
++            num_rows
++                .next_power_of_two()
++                .max(min_height.next_power_of_two()),
++        );
++        Some((CircuitTableAir::Dynamic(wrapper), degree))
++    }
++}
++
+ /// Poseidon2 NPO AIR builder restricted to one concrete Poseidon2 config.
+ ///
+ /// Mixed circuits can contain more than one Poseidon2 table (for example W16 challenger rows plus
+@@ -2805,6 +2992,47 @@ where
+     }
+ }
+ 
++impl<SC> NpoAirBuilder<SC, 8> for Poseidon2AirBuilderForConfig<8>
++where
++    SC: StarkGenericConfig + 'static + Send + Sync,
++    Val<SC>: StarkField,
++    SymbolicExpressionExt<Val<SC>, SC::Challenge>:
++        Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
++{
++    fn trusted_rows_are_padded_height(&self) -> bool {
++        true
++    }
++
++    fn try_build(
++        &self,
++        op_type: &NpoTypeId,
++        prep_base: &[Val<SC>],
++        min_height: usize,
++        _lanes: usize,
++        constraint_profile: ConstraintProfile,
++    ) -> Option<(CircuitTableAir<SC, 8>, usize)> {
++        self.matches_op_type(op_type).then_some(())?;
++        // For KoalaBear D=8 circuits the Poseidon2 permutation operates in the base field
++        // (the degree-8 challenger uses D=1 configs).
++        let config = match self.config.without_challenger_role() {
++            Poseidon2Config::KOALA_BEAR_D1_W16
++            | Poseidon2Config::KOALA_BEAR_D1_W32 => self.config,
++            _ => return None,
++        };
++        let prover = Poseidon2Prover::new(config, constraint_profile);
++        let wrapper =
++            prover.wrapper_from_config_with_preprocessed(prep_base.to_vec(), min_height, 8)?;
++        let width = prover.preprocessed_width_from_config();
++        let num_rows = prep_base.len().div_ceil(width);
++        let degree = log2_ceil_usize(
++            num_rows
++                .next_power_of_two()
++                .max(min_height.next_power_of_two()),
++        );
++        Some((CircuitTableAir::Dynamic(wrapper), degree))
++    }
++}
++
+ /// Returns a type-erased Poseidon2 preprocessor for use when `Val<SC>` is BabyBear, Goldilocks, or KoalaBear.
+ pub fn poseidon2_preprocessor<F>() -> Box<dyn NpoPreprocessor<F>>
+ where
+diff --git a/circuit-prover/src/batch_stark_prover/recompose.rs b/circuit-prover/src/batch_stark_prover/recompose.rs
+index 7aa96bdf..bc9c62e8 100644
+--- a/circuit-prover/src/batch_stark_prover/recompose.rs
++++ b/circuit-prover/src/batch_stark_prover/recompose.rs
+@@ -277,6 +277,11 @@ impl NpoPreprocessor<KoalaBear> for RecomposePreprocessor {
+         {
+             return recompose_preprocess_impl::<F, _, 5>(prep, split);
+         }
++        if let Some(prep) =
++            preprocessed.downcast_mut::<PreprocessedColumns<BinomialExtensionField<F, 8>, 8>>()
++        {
++            return recompose_preprocess_impl::<F, _, 8>(prep, split);
++        }
+         if let Some(prep) = preprocessed.downcast_mut::<PreprocessedColumns<F, 1>>() {
+             return recompose_preprocess_impl::<F, _, 1>(prep, split);
+         }
+diff --git a/circuit-prover/src/batch_stark_prover/statement.rs b/circuit-prover/src/batch_stark_prover/statement.rs
+index cdc58085..95e702b4 100644
+--- a/circuit-prover/src/batch_stark_prover/statement.rs
++++ b/circuit-prover/src/batch_stark_prover/statement.rs
+@@ -197,6 +197,7 @@ impl_statement_preprocessor!(
+         KoalaBear => 1,
+         BinomialExtensionField<KoalaBear, 4> => 4,
+         QuinticTrinomialExtensionField<KoalaBear> => 5,
++        BinomialExtensionField<KoalaBear, 8> => 8,
+     ]
+ );
+ impl_statement_preprocessor!(
+diff --git a/poseidon2-circuit-air/src/public_types.rs b/poseidon2-circuit-air/src/public_types.rs
+index 04b1b888..a0d5e1ac 100644
+--- a/poseidon2-circuit-air/src/public_types.rs
++++ b/poseidon2-circuit-air/src/public_types.rs
+@@ -250,6 +250,16 @@ impl KoalaBearD1Width16 {
+         )
+         .with_min_height(min_height)
+     }
++    pub fn default_air_with_preprocessed_witness_bus8(
++        preprocessed: Vec<KoalaBear>,
++        min_height: usize,
++    ) -> Poseidon2CircuitAirKoalaBearD1Width16WitnessBus8 {
++        Poseidon2CircuitAirKoalaBearD1Width16WitnessBus8::new_with_preprocessed(
++            Self::round_constants(),
++            preprocessed,
++        )
++        .with_min_height(min_height)
++    }
+ }
+ 
+ /// Configuration for KoalaBear with a quartic extension and a 16-element
+@@ -382,6 +392,16 @@ impl KoalaBearD1Width32 {
+         )
+         .with_min_height(min_height)
+     }
++    pub fn default_air_with_preprocessed_witness_bus8(
++        preprocessed: Vec<KoalaBear>,
++        min_height: usize,
++    ) -> Poseidon2CircuitAirKoalaBearD1Width32WitnessBus8 {
++        Poseidon2CircuitAirKoalaBearD1Width32WitnessBus8::new_with_preprocessed(
++            Self::round_constants(),
++            preprocessed,
++        )
++        .with_min_height(min_height)
++    }
+ }
+ 
+ /// Configuration for KoalaBear with a quartic extension (`D=4`) and a
+@@ -546,6 +566,22 @@ pub type Poseidon2CircuitAirKoalaBearD1Width16WitnessBus5 = Poseidon2CircuitAir<
+     5,
+ >;
+ 
++/// [`KoalaBearD1Width16`] with witness-bus keys padded to degree-8 width (for EF8 + base Poseidon).
++pub type Poseidon2CircuitAirKoalaBearD1Width16WitnessBus8 = Poseidon2CircuitAir<
++    KoalaBear,
++    GenericPoseidon2LinearLayersKoalaBear,
++    { KoalaBearD1Width16::D },
++    { KoalaBearD1Width16::WIDTH },
++    { KoalaBearD1Width16::WIDTH_EXT },
++    { KoalaBearD1Width16::RATE_EXT },
++    { KoalaBearD1Width16::CAPACITY_EXT },
++    { KoalaBearD1Width16::SBOX_DEGREE },
++    { KoalaBearD1Width16::SBOX_REGISTERS },
++    { KoalaBearD1Width16::HALF_FULL_ROUNDS },
++    { KoalaBearD1Width16::PARTIAL_ROUNDS },
++    8,
++>;
++
+ /// KoalaBear Poseidon2 circuit AIR with quartic extension and 16-element state.
+ pub type Poseidon2CircuitAirKoalaBearD4Width16 = Poseidon2CircuitAir<
+     KoalaBear,
+@@ -610,6 +646,22 @@ pub type Poseidon2CircuitAirKoalaBearD1Width32WitnessBus5 = Poseidon2CircuitAir<
+     5,
+ >;
+ 
++/// [`KoalaBearD1Width32`] with witness-bus keys padded to degree-8 width (for EF8 + base Poseidon).
++pub type Poseidon2CircuitAirKoalaBearD1Width32WitnessBus8 = Poseidon2CircuitAir<
++    KoalaBear,
++    GenericPoseidon2LinearLayersKoalaBear,
++    { KoalaBearD1Width32::D },
++    { KoalaBearD1Width32::WIDTH },
++    { KoalaBearD1Width32::WIDTH_EXT },
++    { KoalaBearD1Width32::RATE_EXT },
++    { KoalaBearD1Width32::CAPACITY_EXT },
++    { KoalaBearD1Width32::SBOX_DEGREE },
++    { KoalaBearD1Width32::SBOX_REGISTERS },
++    { KoalaBearD1Width32::HALF_FULL_ROUNDS },
++    { KoalaBearD1Width32::PARTIAL_ROUNDS },
++    8,
++>;
++
+ /// KoalaBear Poseidon2 circuit AIR with quartic extension and 32-element state (arity-4 compression).
+ pub type Poseidon2CircuitAirKoalaBearD4Width32 = Poseidon2CircuitAir<
+     KoalaBear,
+diff --git a/recursion/src/artifact/assembly.rs b/recursion/src/artifact/assembly.rs
+index b3b2c6a2..58f78b81 100644
+--- a/recursion/src/artifact/assembly.rs
++++ b/recursion/src/artifact/assembly.rs
+@@ -149,6 +149,14 @@ ordinary_impl!(
+     FieldEncoding::u32(),
+     koala_bear_d5_poseidon1_binary
+ );
++ordinary_impl!(
++    KoalaBearD8Poseidon2BinaryConfig,
++    KoalaBear,
++    BinomialExtensionField<KoalaBear, 8>,
++    8,
++    FieldEncoding::u32(),
++    koala_bear_d8_poseidon2_binary
++);
+ ordinary_impl!(BabyBearD4Poseidon2QuaternaryConfig, BabyBear, BinomialExtensionField<BabyBear, 4>, 8, FieldEncoding::u32(), baby_bear_d4_poseidon2_quaternary);
+ ordinary_impl!(KoalaBearD4Poseidon2QuaternaryConfig, KoalaBear, BinomialExtensionField<KoalaBear, 4>, 8, FieldEncoding::u32(), koala_bear_d4_poseidon2_quaternary);
+ ordinary_impl!(GoldilocksD2Poseidon2QuaternaryConfig, Goldilocks, BinomialExtensionField<Goldilocks, 2>, 4, FieldEncoding::u64(), goldilocks_d2_poseidon2_quaternary);
+@@ -301,6 +309,71 @@ where
+         )
+     }
+ }
++impl<R> private::Sealed for KoalaBearD8Poseidon2SaltedConfig<R> where
++    R: CryptoRng + SeedableRng + Send + Sync + 'static
++{
++}
++impl<R> BuiltinArtifactConfig for KoalaBearD8Poseidon2SaltedConfig<R>
++where
++    R: CryptoRng + SeedableRng + Send + Sync + 'static,
++{
++    fn artifact_descriptor(&self) -> BuiltinConfigDescriptorV1 {
++        BuiltinConfigDescriptorV1::Fri(*self.descriptor())
++    }
++    fn field_encoding() -> FieldEncoding<p3_batch_stark::Val<Self>> {
++        FieldEncoding::u32()
++    }
++    fn reconstruct(
++        descriptor: &BuiltinConfigDescriptorV1,
++        limits: &ArtifactLimits,
++    ) -> Result<Self, ArtifactError> {
++        let BuiltinConfigDescriptorV1::Fri(descriptor) = descriptor else {
++            return Err(ArtifactError::NonCanonicalMetadata);
++        };
++        Ok(koala_bear_d8_poseidon2_salted(
++            descriptor,
++            &limits.verifier,
++            R::seed_from_u64(1),
++            R::seed_from_u64(2),
++            R::seed_from_u64(3),
++        )?)
++    }
++    fn write_commitment(
++        writer: &mut Writer,
++        commitment: &p3_batch_stark::Commitment<Self>,
++    ) -> Result<(), ArtifactError> {
++        write_merkle_cap::<KoalaBear, 8>(writer, commitment, Self::field_encoding())
++    }
++    fn read_commitment(
++        reader: &mut Reader<'_>,
++    ) -> Result<p3_batch_stark::Commitment<Self>, ArtifactError> {
++        read_merkle_cap::<KoalaBear, 8>(reader, Self::field_encoding())
++    }
++    fn write_opening_proof(
++        writer: &mut Writer,
++        proof: &p3_batch_stark::PcsProof<Self>,
++    ) -> Result<(), ArtifactError> {
++        let codec = SaltedMerkleMmcsCodec::<KoalaBear, 8, 4>::new(Self::field_encoding());
++        write_hiding_fri_proof::<KoalaBear, BinomialExtensionField<KoalaBear, 8>, _, _, _, _>(
++            writer,
++            proof,
++            Self::field_encoding(),
++            &codec,
++            &codec,
++        )
++    }
++    fn read_opening_proof(
++        reader: &mut Reader<'_>,
++    ) -> Result<p3_batch_stark::PcsProof<Self>, ArtifactError> {
++        let codec = SaltedMerkleMmcsCodec::<KoalaBear, 8, 4>::new(Self::field_encoding());
++        read_hiding_fri_proof::<KoalaBear, BinomialExtensionField<KoalaBear, 8>, _, _, _, _>(
++            reader,
++            Self::field_encoding(),
++            &codec,
++            &codec,
++        )
++    }
++}
+ 
+ macro_rules! whir_impl {
+     ($config:ty, $field:ty, $challenge:ty, $encoding:expr, $factory:path) => {
+@@ -683,6 +756,7 @@ pub(crate) fn decode_portable_verifier(
+         SuiteIdV1::GoldilocksD2Poseidon1BinaryFri => decode!(GoldilocksD2Poseidon1BinaryConfig),
+         SuiteIdV1::KoalaBearD5Poseidon2BinaryFri => decode!(KoalaBearD5Poseidon2BinaryConfig),
+         SuiteIdV1::KoalaBearD5Poseidon1BinaryFri => decode!(KoalaBearD5Poseidon1BinaryConfig),
++        SuiteIdV1::KoalaBearD8Poseidon2BinaryFri => decode!(KoalaBearD8Poseidon2BinaryConfig),
+         SuiteIdV1::BabyBearD4Poseidon2QuaternaryFri => decode!(BabyBearD4Poseidon2QuaternaryConfig),
+         SuiteIdV1::KoalaBearD4Poseidon2QuaternaryFri => {
+             decode!(KoalaBearD4Poseidon2QuaternaryConfig)
+@@ -714,6 +788,9 @@ pub(crate) fn decode_portable_verifier(
+         SuiteIdV1::KoalaBearD4Poseidon2SaltedFri => {
+             decode!(KoalaBearD4Poseidon2SaltedConfig<StdRng>)
+         }
++        SuiteIdV1::KoalaBearD8Poseidon2SaltedFri => {
++            decode!(KoalaBearD8Poseidon2SaltedConfig<StdRng>)
++        }
+         SuiteIdV1::BabyBearD4Poseidon2Whir => decode!(BabyBearD4Poseidon2WhirConfig),
+         SuiteIdV1::KoalaBearD4Poseidon2Whir => decode!(KoalaBearD4Poseidon2WhirConfig),
+     }
+diff --git a/recursion/src/backend/fri.rs b/recursion/src/backend/fri.rs
+index f05d2950..e15d449d 100644
+--- a/recursion/src/backend/fri.rs
++++ b/recursion/src/backend/fri.rs
+@@ -10,7 +10,8 @@ use p3_circuit_prover::batch_stark_prover::{
+     BatchStarkProof, CircuitVerifier, RecomposeAirBuilder, RecomposeProver,
+     lookups_for_circuit_table_air, poseidon1_air_builders_d5, poseidon1_air_builders_for_configs,
+     poseidon1_preprocessor, poseidon1_table_provers_d5, poseidon2_air_builders_d5,
+-    poseidon2_air_builders_for_configs, poseidon2_preprocessor, poseidon2_table_provers_d5,
++    poseidon2_air_builders_d8, poseidon2_air_builders_for_configs, poseidon2_preprocessor,
++    poseidon2_table_provers_d5, poseidon2_table_provers_d8,
+     recompose_preprocessor,
+ };
+ use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
+@@ -590,6 +591,24 @@ impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
+         );
+         FriRecursionBackendD5(Self::new(challenger_perm_config))
+     }
++
++    /// For KoalaBear degree-8 extension (`D = 8`). Use when `SC::Challenge` is
++    /// `BinomialExtensionField<KoalaBear, 8>`.
++    ///
++    /// # Panics
++    ///
++    /// Panics if the challenger config is not D=1. The degree-8 challenger operates
++    /// entirely in the base field, so a D=1 (base-field) permutation config is
++    /// required (e.g. `KoalaBearD1Width16`).
++    pub fn new_d8(challenger_perm_config: C) -> FriRecursionBackendD8<WIDTH, RATE, C> {
++        assert!(
++            challenger_perm_config.extension_degree() == 1
++                && challenger_perm_config.as_poseidon2().is_some(),
++            "new_d8 requires a D=1 (base-field) Poseidon2 challenger config; \
++             the degree-8 challenger operates in the base field"
++        );
++        FriRecursionBackendD8(Self::new(challenger_perm_config))
++    }
+ }
+ 
+ /// FRI recursion backend tagged with batch/extension field degree `D` (e.g. `2` or `4`).
+@@ -615,6 +634,17 @@ pub struct FriRecursionBackendD5<
+     pub(crate) FriRecursionBackend<WIDTH, RATE, C>,
+ );
+ 
++/// FRI backend for KoalaBear degree-8 extension (`D = 8`).
++#[derive(Clone)]
++pub struct FriRecursionBackendD8<
++    const WIDTH: usize = 16,
++    const RATE: usize = 8,
++    C: ChallengerPermConfig = Poseidon2Config,
++>(
++    /// The inner backend holding the challenger permutation config.
++    pub(crate) FriRecursionBackend<WIDTH, RATE, C>,
++);
++
+ impl<const D: usize, const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
+     FriRecursionBackendForExt<D, WIDTH, RATE, C>
+ {
+@@ -661,6 +691,29 @@ impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
+     }
+ }
+ 
++impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
++    FriRecursionBackendD8<WIDTH, RATE, C>
++{
++    /// Omit configured extra Poseidon2 tables from the next input manifest only; output
++    /// registration remains unchanged for a mixed-shape bridge.
++    pub fn without_extra_poseidon2_input_tables(mut self) -> Self {
++        self.0 = self.0.without_extra_poseidon2_input_tables();
++        self
++    }
++
++    /// Override the finite verifier-owned operational policy.
++    #[must_use]
++    pub fn with_limits(mut self, limits: VerifierLimits) -> Self {
++        self.0 = self.0.with_limits(limits);
++        self
++    }
++
++    /// Return the policy retained by this degree-8 backend.
++    pub const fn limits(&self) -> &VerifierLimits {
++        self.0.limits()
++    }
++}
++
+ fn plan_fri_batch_for_degree<SC, A, const TRACE_D: usize>(
+     config: &SC,
+     prev: &RecursionInput<'_, SC, A>,
+@@ -779,6 +832,7 @@ where
+             2 => plan_fri_batch_for_degree::<SC, A, 2>(config, prev, provers)?,
+             4 => plan_fri_batch_for_degree::<SC, A, 4>(config, prev, provers)?,
+             5 => plan_fri_batch_for_degree::<SC, A, 5>(config, prev, provers)?,
++            8 => plan_fri_batch_for_degree::<SC, A, 8>(config, prev, provers)?,
+             degree => {
+                 return Err(VerificationError::InvalidProofShape(format!(
+                     "unsupported batch proof ext_degree {degree}"
+@@ -921,6 +975,23 @@ impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
+     }
+ }
+ 
++impl<const WIDTH: usize, const RATE: usize, C: ChallengerPermConfig>
++    FriRecursionBackendD8<WIDTH, RATE, C>
++{
++    /// Register an additional D=1 Poseidon2 table config that can appear in
++    /// proofs verified by degree-8 recursive circuits (e.g. a wide MMCS config).
++    pub fn with_extra_poseidon2_table(mut self, config: Poseidon2Config) -> Self {
++        self.0 = self.0.with_extra_poseidon2_table(config);
++        self
++    }
++
++    /// See [`FriRecursionBackend::without_shared_challenger_perm_table`].
++    pub fn without_shared_challenger_perm_table(mut self) -> Self {
++        self.0 = self.0.without_shared_challenger_perm_table();
++        self
++    }
++}
++
+ /// Verifier result from the FRI backend: either uni-stark or batch-stark builder + op_ids.
+ pub enum FriVerifierResult<SC>
+ where
+@@ -1335,6 +1406,26 @@ where
+                     backend.challenger_perm_config,
+                     non_primitive_provers,
+                 )?,
++                8 => verify_p3_batch_proof_circuit::<
++                    SC,
++                    SC::Commitment,
++                    SC::InputProof,
++                    SC::OpeningProof,
++                    _,
++                    _,
++                    WIDTH,
++                    RATE,
++                    8,
++                >(
++                    config,
++                    circuit,
++                    proof,
++                    config.pcs_verifier_params(),
++                    common_data,
++                    &lookup_gadget,
++                    backend.challenger_perm_config,
++                    non_primitive_provers,
++                )?,
+                 d => {
+                     return Err(VerificationError::InvalidProofShape(format!(
+                         "unsupported batch proof ext_degree {}",
+@@ -2187,6 +2278,250 @@ where
+     }
+ }
+ 
++impl<SC, A, const WIDTH: usize, const RATE: usize, C> PcsRecursionBackend<SC, A, 8>
++    for FriRecursionBackendD8<WIDTH, RATE, C>
++where
++    SC::Challenger: p3_challenger::GrindingChallenger<Witness = p3_uni_stark::Val<SC>>,
++    SC: FriRecursionConfig + Send + Sync + 'static,
++    A: RecursiveAir<Val<SC>, SC::Challenge, LogUpGadget>,
++    C: ChallengerPermConfig + Copy + 'static,
++    Val<SC>: PrimeField64 + StarkField + BinomiallyExtendable<4>,
++    Poseidon1Preprocessor: NpoPreprocessor<Val<SC>>,
++    Poseidon2Preprocessor: NpoPreprocessor<Val<SC>>,
++    Poseidon2SharedPreprocessor: NpoPreprocessor<Val<SC>>,
++    RecomposePreprocessor: NpoPreprocessor<Val<SC>>,
++    SC::Challenge: BasedVectorSpace<Val<SC>>
++        + From<Val<SC>>
++        + ExtensionField<Val<SC>>
++        + PrimeCharacteristicRing
++        + ExtractBinomialW<Val<SC>>,
++    <SC::Pcs as Pcs<SC::Challenge, SC::Challenger>>::Domain: Clone,
++    SymbolicExpressionExt<Val<SC>, SC::Challenge>:
++        From<p3_uni_stark::SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
++    SC::Pcs: RecursivePcs<
++            SC,
++            SC::InputProof,
++            SC::OpeningProof,
++            SC::Commitment,
++            <SC::Pcs as Pcs<SC::Challenge, SC::Challenger>>::Domain,
++            VerifierParams = FriVerifierParams,
++        >,
++    SC::Commitment: CheckedFriCommitment<SC::Challenge>,
++    SC::OpeningProof: CheckedFriOpening<SC::Challenge, SC::Commitment>,
++{
++    type VerifierResult = CheckedFriVerifierResult<SC>;
++
++    fn validate_input(
++        &self,
++        config: &SC,
++        prev: &RecursionInput<'_, SC, A>,
++    ) -> Result<(), VerificationError> {
++        let provers = match prev {
++            RecursionInput::BatchStark { proof, .. } => {
++                PcsRecursionBackend::<SC, A, 8>::input_table_provers(
++                    self,
++                    proof.ext_degree,
++                    &proof
++                        .non_primitives
++                        .iter()
++                        .map(|entry| entry.op_type.clone())
++                        .collect::<Vec<_>>(),
++                )
++            }
++            _ => Vec::new(),
++        };
++        preflight_fri_context(config, prev, &provers).map(|_| ())
++    }
++
++    fn preflight_input(
++        &self,
++        config: &SC,
++        prev: &RecursionInput<'_, SC, A>,
++    ) -> Result<(), VerificationError> {
++        preflight_fri_input(config, &self.0.limits, prev)
++    }
++
++    /// # Errors
++    /// Propagates any error while enabling the verifier operations required by the config.
++    fn prepare_circuit(
++        &self,
++        config: &SC,
++        circuit: &mut CircuitBuilder<SC::Challenge>,
++    ) -> Result<(), VerificationError> {
++        config.prepare_circuit_for_verification(circuit)
++    }
++
++    fn build_verifier_circuit(
++        &self,
++        prev: &RecursionInput<'_, SC, A>,
++        config: &SC,
++        circuit: &mut CircuitBuilder<SC::Challenge>,
++    ) -> Result<Self::VerifierResult, VerificationError> {
++        preflight_fri_input(config, &self.0.limits, prev)?;
++        let provers = match prev {
++            RecursionInput::BatchStark { proof, .. } => {
++                PcsRecursionBackend::<SC, A, 8>::input_table_provers(
++                    self,
++                    proof.ext_degree,
++                    &proof
++                        .non_primitives
++                        .iter()
++                        .map(|entry| entry.op_type.clone())
++                        .collect::<Vec<_>>(),
++                )
++            }
++            _ => Vec::new(),
++        };
++        build_verifier_circuit_impl(&self.0, prev, config, circuit, &provers)
++    }
++
++    fn set_private_data(
++        &self,
++        config: &SC,
++        runner: &mut CircuitRunner<'_, SC::Challenge>,
++        op_ids: &[NonPrimitiveOpId],
++        prev: &RecursionInput<'_, SC, A>,
++    ) -> Result<(), &'static str> {
++        preflight_fri_input(config, &self.0.limits, prev)
++            .map_err(|_| "FRI input exceeds verifier resource limits")?;
++        // The same plugin list `build_verifier_circuit` used, so the transcript is replayed
++        // against the AIRs the circuit was built for.
++        let provers = match prev {
++            RecursionInput::BatchStark { proof, .. } => {
++                PcsRecursionBackend::<SC, A, 8>::input_table_provers(
++                    self,
++                    proof.ext_degree,
++                    &proof
++                        .non_primitives
++                        .iter()
++                        .map(|entry| entry.op_type.clone())
++                        .collect::<Vec<_>>(),
++                )
++            }
++            _ => Vec::new(),
++        };
++        let transcript = replay_recursion_input_transcript(config, prev, &provers)
++            .map_err(|_| "Failed to replay the input proof's verifier transcript")?;
++        SC::with_fri_opening_proof(prev, move |opening_proof| {
++            SC::set_fri_private_data(config, runner, op_ids, opening_proof, transcript)
++        })
++    }
++
++    fn set_private_data_for_result(
++        &self,
++        config: &SC,
++        runner: &mut CircuitRunner<'_, SC::Challenge>,
++        result: &Self::VerifierResult,
++        prev: &RecursionInput<'_, SC, A>,
++    ) -> Result<(), &'static str> {
++        preflight_fri_input(config, &self.0.limits, prev)
++            .map_err(|_| "FRI input exceeds verifier resource limits")?;
++        result
++            .validate_config(config)
++            .map_err(|_| "FRI verifier configuration differs from retained authority")?;
++        result
++            .validate_replacement(prev)
++            .map_err(|_| "FRI replacement input failed retained contextual validation")?;
++        <Self as PcsRecursionBackend<SC, A, 8>>::set_private_data(
++            self,
++            config,
++            runner,
++            <Self::VerifierResult as VerifierCircuitResult<SC, A>>::op_ids(result),
++            prev,
++        )
++    }
++
++    fn non_primitive_preprocessors(&self) -> Vec<Box<dyn NpoPreprocessor<Val<SC>>>> {
++        let perm_prep = if self.0.challenger_perm_config.as_poseidon2().is_none()
++            && self.0.challenger_perm_config.as_poseidon1().is_some()
++        {
++            poseidon1_preprocessor::<Val<SC>>()
++        } else {
++            let configs: Vec<Poseidon2Config> = self
++                .0
++                .challenger_perm_config
++                .as_poseidon2()
++                .map(|config| {
++                    self.0
++                        .poseidon2_challenger_shape_configs(*config)
++                        .into_iter()
++                        .filter(|config| config.is_shared())
++                        .collect()
++                })
++                .unwrap_or_default();
++            if configs.is_empty() {
++                poseidon2_preprocessor::<Val<SC>>()
++            } else {
++                Box::new(Poseidon2SharedPreprocessor::new(configs))
++            }
++        };
++        vec![perm_prep, recompose_preprocessor::<Val<SC>>(true)]
++    }
++
++    fn non_primitive_provers(&self, ext_degree: usize) -> Vec<Box<dyn TableProver<SC>>> {
++        if ext_degree == 8 {
++            // Every extension limb the verifier packs or unpacks goes through the
++            // `recompose/coeff` table, which publishes each coefficient on the bus alongside
++            // the packed limb. The plain recompose table therefore never carries a row, and a
++            // table with no rows is absent from the proof.
++            let mut provers = match (
++                self.0.challenger_perm_config.as_poseidon2(),
++                self.0.challenger_perm_config.as_poseidon1(),
++            ) {
++                (Some(c), _) => poseidon2_table_provers_d8(*c),
++                (_, Some(_)) => Vec::new(),
++                _ => Vec::new(),
++            };
++            for config in self.0.extra_poseidon2_table_configs_for_degree(1) {
++                provers.extend(poseidon2_table_provers_d8::<SC>(config));
++            }
++            provers.push(Box::new(RecomposeProver::<8>::new(
++                self.0.recompose_lanes,
++                true,
++            )));
++            provers
++        } else {
++            Vec::new()
++        }
++    }
++
++    fn non_primitive_input_provers(
++        &self,
++        ext_degree: usize,
++        _op_types: &[p3_circuit::ops::NpoTypeId],
++    ) -> Vec<Box<dyn TableProver<SC>>> {
++        if self.0.expect_extra_poseidon2_input_tables {
++            return <Self as PcsRecursionBackend<SC, A, 8>>::non_primitive_provers(
++                self, ext_degree,
++            );
++        }
++        let mut input_backend = self.clone();
++        input_backend.0.extra_poseidon2_table_configs.clear();
++        <Self as PcsRecursionBackend<SC, A, 8>>::non_primitive_provers(&input_backend, ext_degree)
++    }
++
++    fn non_primitive_air_builders(&self) -> Vec<Box<dyn NpoAirBuilder<SC, 8>>> {
++        let mut builders = if self.0.challenger_perm_config.as_poseidon2().is_none()
++            && self.0.challenger_perm_config.as_poseidon1().is_some()
++        {
++            Vec::new()
++        } else if self
++            .0
++            .extra_poseidon2_table_configs_for_degree(1)
++            .is_empty()
++        {
++            poseidon2_air_builders_d8()
++        } else {
++            poseidon2_air_builders_for_configs::<SC, 8>(self.0.poseidon2_air_configs_for_degree(1))
++        };
++        builders.push(Box::new(RecomposeAirBuilder::<8>::new(
++            self.0.recompose_lanes,
++            true,
++        )));
++        builders
++    }
++}
++
+ macro_rules! impl_prepared_fri_backend {
+     ($backend:ty, $d:literal, $binomial_bound:path) => {
+         impl<SC, A, const WIDTH: usize, const RATE: usize, C> PreparedPcsRecursionBackend<SC, A, $d>
+@@ -2386,6 +2721,7 @@ macro_rules! impl_prepared_fri_backend {
+                     2 => trusted_batch_tables::<SC, 2>(verifier, statement)?.public_values,
+                     4 => trusted_batch_tables::<SC, 4>(verifier, statement)?.public_values,
+                     5 => trusted_batch_tables::<SC, 5>(verifier, statement)?.public_values,
++                    8 => trusted_batch_tables::<SC, 8>(verifier, statement)?.public_values,
+                     degree => {
+                         return Err(VerificationError::InvalidProofShape(format!(
+                             "unsupported trusted batch verifier ext_degree {degree}"
+@@ -2405,6 +2741,7 @@ macro_rules! impl_prepared_fri_backend {
+                     2 => preflight_trusted_fri_batch::<SC, A, 2>(verifier, proof, statement)?,
+                     4 => preflight_trusted_fri_batch::<SC, A, 4>(verifier, proof, statement)?,
+                     5 => preflight_trusted_fri_batch::<SC, A, 5>(verifier, proof, statement)?,
++                    8 => preflight_trusted_fri_batch::<SC, A, 8>(verifier, proof, statement)?,
+                     _ => unreachable!(),
+                 };
+                 validate_batch_proof_native::<SC, SC::Commitment, SC::OpeningProof>(&proof.proof)?;
+@@ -2436,6 +2773,7 @@ macro_rules! impl_prepared_fri_backend {
+                     2 => build_for_degree!(2)?,
+                     4 => build_for_degree!(4)?,
+                     5 => build_for_degree!(5)?,
++                    8 => build_for_degree!(8)?,
+                     _ => unreachable!(),
+                 };
+                 Ok(CheckedVerifierResult::new(
+@@ -2474,6 +2812,10 @@ macro_rules! impl_prepared_fri_backend {
+                         replay_trusted_batch_layer_transcript::<SC, 5>(verifier, proof, statement)?,
+                         trusted_batch_tables::<SC, 5>(verifier, statement)?.public_values,
+                     ),
++                    8 => (
++                        replay_trusted_batch_layer_transcript::<SC, 8>(verifier, proof, statement)?,
++                        trusted_batch_tables::<SC, 8>(verifier, statement)?.public_values,
++                    ),
+                     degree => {
+                         return Err(VerificationError::InvalidProofShape(format!(
+                             "unsupported trusted batch verifier ext_degree {degree}"
+@@ -2557,3 +2899,8 @@ impl_prepared_fri_backend!(
+     5,
+     BinomiallyExtendable<4>
+ );
++impl_prepared_fri_backend!(
++    FriRecursionBackendD8<WIDTH, RATE, C>,
++    8,
++    BinomiallyExtendable<4>
++);
+diff --git a/recursion/src/backend/mod.rs b/recursion/src/backend/mod.rs
+index 0d44c594..1b7b2ca7 100644
+--- a/recursion/src/backend/mod.rs
++++ b/recursion/src/backend/mod.rs
+@@ -9,7 +9,7 @@ pub mod whir;
+ use core::marker::PhantomData;
+ 
+ use context::{StarkLayoutPolicy, StarkPackingAuthority};
+-pub use fri::{FriRecursionBackend, FriRecursionBackendD5, FriRecursionBackendForExt};
++pub use fri::{FriRecursionBackend, FriRecursionBackendD5, FriRecursionBackendD8, FriRecursionBackendForExt};
+ pub use transcript::{replay_batch_layer_transcript, replay_recursion_input_transcript};
+ pub use whir::{WhirRecursionBackend, WhirRecursionBackendForExt, WhirRecursionConfig};
+ 
+diff --git a/recursion/src/backend/transcript.rs b/recursion/src/backend/transcript.rs
+index f1a8c4a7..4c757012 100644
+--- a/recursion/src/backend/transcript.rs
++++ b/recursion/src/backend/transcript.rs
+@@ -95,6 +95,12 @@ where
+                 common_data,
+                 non_primitive_provers,
+             ),
++            8 => replay_batch_layer_transcript::<SC, 8>(
++                config,
++                proof,
++                common_data,
++                non_primitive_provers,
++            ),
+             d => Err(VerificationError::InvalidProofShape(format!(
+                 "unsupported batch proof ext_degree {d}"
+             ))),
+diff --git a/recursion/src/builtin_config/fri.rs b/recursion/src/builtin_config/fri.rs
+index 77dd2255..25d7c7fd 100644
+--- a/recursion/src/builtin_config/fri.rs
++++ b/recursion/src/builtin_config/fri.rs
+@@ -373,6 +373,23 @@ ordinary_factory!(
+     default_koalabear_poseidon1_16(),
+     default_koalabear_poseidon1_16()
+ );
++ordinary_factory!(
++    KoalaBearD8Poseidon2BinaryConfig,
++    koala_bear_d8_poseidon2_binary,
++    KoalaBear,
++    BinomialExtensionField<KoalaBear, 8>,
++    Poseidon2KoalaBear<16>,
++    Poseidon2KoalaBear<16>,
++    16,
++    8,
++    16,
++    8,
++    8,
++    2,
++    SuiteIdV1::KoalaBearD8Poseidon2BinaryFri,
++    default_koalabear_poseidon2_16(),
++    default_koalabear_poseidon2_16()
++);
+ ordinary_factory!(
+     BabyBearD4Poseidon2QuaternaryConfig, baby_bear_d4_poseidon2_quaternary,
+     BabyBear, BinomialExtensionField<BabyBear, 4>, Poseidon2BabyBear<16>, Poseidon2BabyBear<32>,
+@@ -536,3 +553,68 @@ where
+         recursive,
+     ))
+ }
++
++pub type KoalaBearD8Poseidon2SaltedConfig<R> = BuiltinFriConfig<
++    StarkConfig<
++        SaltedPcs<
++            KoalaBear,
++            BinomialExtensionField<KoalaBear, 8>,
++            Poseidon2KoalaBear<16>,
++            R,
++            16,
++            8,
++            8,
++        >,
++        BinomialExtensionField<KoalaBear, 8>,
++        DuplexChallenger<KoalaBear, Poseidon2KoalaBear<16>, 16, 8>,
++    >,
++>;
++
++pub fn koala_bear_d8_poseidon2_salted<R>(
++    descriptor: &FriConfigV1,
++    limits: &VerifierLimits,
++    input_rng: R,
++    commit_rng: R,
++    codeword_rng: R,
++) -> Result<KoalaBearD8Poseidon2SaltedConfig<R>, BuiltinConfigError>
++where
++    R: CryptoRng + SeedableRng,
++{
++    validate_factory_descriptor(descriptor, limits, SuiteIdV1::KoalaBearD8Poseidon2SaltedFri)?;
++    let input_perm = default_koalabear_poseidon2_16();
++    let input_mmcs: SaltedMmcs<KoalaBear, Poseidon2KoalaBear<16>, R, 16, 8, 8> =
++        MerkleTreeHidingMmcs::new(
++            PaddingFreeSponge::new(input_perm.clone()),
++            TruncatedPermutation::new(input_perm),
++            descriptor.input_cap_height() as usize,
++            input_rng,
++        );
++    let commit_perm = default_koalabear_poseidon2_16();
++    let commit_mmcs: SaltedMmcs<KoalaBear, Poseidon2KoalaBear<16>, R, 16, 8, 8> =
++        MerkleTreeHidingMmcs::new(
++            PaddingFreeSponge::new(commit_perm.clone()),
++            TruncatedPermutation::new(commit_perm),
++            descriptor.commit_cap_height() as usize,
++            commit_rng,
++        );
++    let (fri_params, native, recursive) = checked_parameters(
++        descriptor,
++        limits,
++        SuiteIdV1::KoalaBearD8Poseidon2SaltedFri,
++        ExtensionMmcs::new(commit_mmcs),
++    )?;
++    let pcs = HidingFriPcs::new(
++        Radix2DitParallel::default(),
++        input_mmcs,
++        fri_params,
++        descriptor.num_random_codewords() as usize,
++        codeword_rng,
++    );
++    let config = StarkConfig::new(pcs, DuplexChallenger::new(default_koalabear_poseidon2_16()));
++    Ok(BuiltinFriConfig::new(
++        config,
++        *descriptor,
++        native,
++        recursive,
++    ))
++}
+diff --git a/recursion/src/builtin_config/fri/recursion.rs b/recursion/src/builtin_config/fri/recursion.rs
+index 882c5504..65c057d1 100644
+--- a/recursion/src/builtin_config/fri/recursion.rs
++++ b/recursion/src/builtin_config/fri/recursion.rs
+@@ -77,6 +77,34 @@ where
+     }
+ }
+ 
++// The KoalaBear degree-8 circuits use the same base-field Poseidon AIRs: each lane rides in the
++// constant coefficient of a degree-8 extension element.
++#[derive(Clone)]
++struct LiftPermToOctic<P, const WIDTH: usize> {
++    perm: P,
++}
++
++impl<P, const WIDTH: usize> LiftPermToOctic<P, WIDTH> {
++    const fn new(perm: P) -> Self {
++        Self { perm }
++    }
++}
++
++impl<P, const WIDTH: usize> Permutation<[BinomialExtensionField<KoalaBear, 8>; WIDTH]>
++    for LiftPermToOctic<P, WIDTH>
++where
++    P: Permutation<[KoalaBear; WIDTH]>,
++{
++    fn permute(
++        &self,
++        input: [BinomialExtensionField<KoalaBear, 8>; WIDTH],
++    ) -> [BinomialExtensionField<KoalaBear, 8>; WIDTH] {
++        let bases = core::array::from_fn(|i| input[i].as_basis_coefficients_slice()[0]);
++        let output = self.perm.permute(bases);
++        core::array::from_fn(|i| BinomialExtensionField::from(output[i]))
++    }
++}
++
+ macro_rules! opening_targets {
+     (ordinary, $field:ty, $challenge:ty, $digest:expr, $rec_ext:ident, $rec_mmcs:ty) => {
+         FriProofTargets<
+@@ -443,6 +471,33 @@ binary_fri!(
+     }
+ );
+ 
++binary_fri!(
++    koala_bear_d8_poseidon2_binary,
++    KoalaBearD8Poseidon2BinaryConfig,
++    KoalaBear,
++    BinomialExtensionField<KoalaBear, 8>,
++    Poseidon2KoalaBear<16>,
++    16,
++    8,
++    8,
++    Poseidon2Config::KOALA_BEAR_D1_W16,
++    default_koalabear_poseidon2_16(),
++    |circuit| {
++        circuit.enable_poseidon2_perm_base::<p3_poseidon2_circuit_air::KoalaBearD1Width16, _>(
++            generate_poseidon2_trace::<
++                BinomialExtensionField<KoalaBear, 8>,
++                p3_poseidon2_circuit_air::KoalaBearD1Width16,
++            >,
++            LiftPermToOctic::new(default_koalabear_poseidon2_16()),
++        );
++        circuit.enable_recompose::<KoalaBear>(
++            generate_recompose_trace::<KoalaBear, BinomialExtensionField<KoalaBear, 8>>,
++        );
++        circuit.set_recompose_coeff_ctl_for_decompose_links(true);
++        Ok(())
++    }
++);
++
+ binary_fri!(
+     koala_bear_d5_poseidon1_binary,
+     KoalaBearD5Poseidon1BinaryConfig,
+@@ -839,3 +894,165 @@ mod koala_bear_d4_poseidon2_salted {
+         }
+     }
+ }
++
++mod koala_bear_d8_poseidon2_salted {
++    use super::*;
++
++    type F = KoalaBear;
++    type Challenge = BinomialExtensionField<F, 8>;
++    type Perm = Poseidon2KoalaBear<16>;
++    type Challenger = DuplexChallenger<F, Perm, 16, 8>;
++    type NativeMmcs<R> = SaltedMmcs<F, Perm, R, 16, 8, 8>;
++    type PlainMmcs = OrdinaryMmcs<F, Perm, 16, 8, 8, 2>;
++    type NativePcs<R> = SaltedPcs<F, Challenge, Perm, R, 16, 8, 8>;
++    type CommitMmcs<R> = ExtensionMmcs<F, Challenge, NativeMmcs<R>>;
++    type RecHash = PaddingFreeSponge<Perm, 16, 8, 8>;
++    type RecCompress = TruncatedPermutation<Perm, 2, 8, 16>;
++    type RecMmcs<R> = RecValHidingMmcs<F, 8, 4, RecHash, RecCompress, R>;
++    type InputProof<R> = InputProofTargets<F, Challenge, RecMmcs<R>>;
++    type OpeningProof<R> = HidingFriProofTargets<
++        F,
++        Challenge,
++        RecExtensionValMmcs<F, Challenge, 8, RecMmcs<R>>,
++        InputProof<R>,
++        Witness<F>,
++    >;
++
++    impl<R> FriRecursionConfig for KoalaBearD8Poseidon2SaltedConfig<R>
++    where
++        R: CryptoRng + SeedableRng + Send + Sync + 'static,
++        NativePcs<R>: RecursivePcs<
++                Self,
++                InputProof<R>,
++                OpeningProof<R>,
++                MerkleCapTargets<F, 8>,
++                <NativePcs<R> as Pcs<Challenge, Challenger>>::Domain,
++                VerifierParams = crate::pcs::fri::FriVerifierParams,
++            >,
++    {
++        type Commitment = MerkleCapTargets<F, 8>;
++        type InputProof = InputProof<R>;
++        type OpeningProof = OpeningProof<R>;
++        type RawOpeningProof = <NativePcs<R> as Pcs<Challenge, Challenger>>::Proof;
++
++        const DIGEST_ELEMS: usize = 8;
++
++        fn native_fri_validation_params(&self) -> Option<crate::pcs::fri::NativeFriParams> {
++            Some(self.native_fri_params)
++        }
++
++        fn with_fri_opening_proof<'a, A, T>(
++            prev: &RecursionInput<'a, Self, A>,
++            f: impl FnOnce(&Self::RawOpeningProof) -> T,
++        ) -> T
++        where
++            A: RecursiveAir<Val<Self>, Self::Challenge, LogUpGadget>,
++        {
++            match prev {
++                RecursionInput::UniStark { proof, .. } => f(&proof.opening_proof),
++                RecursionInput::BatchStark { proof, .. } => f(&proof.proof.opening_proof),
++            }
++        }
++
++        fn prepare_circuit_for_verification(
++            &self,
++            circuit: &mut CircuitBuilder<Challenge>,
++        ) -> Result<(), VerificationError> {
++            circuit.enable_poseidon2_perm_base::<p3_poseidon2_circuit_air::KoalaBearD1Width16, _>(
++                generate_poseidon2_trace::<Challenge, p3_poseidon2_circuit_air::KoalaBearD1Width16>,
++                LiftPermToOctic::new(default_koalabear_poseidon2_16()),
++            );
++            circuit.enable_recompose::<F>(generate_recompose_trace::<F, Challenge>);
++            circuit.set_recompose_coeff_ctl_for_decompose_links(true);
++            Ok(())
++        }
++
++        fn pcs_verifier_params(
++            &self,
++        ) -> &<NativePcs<R> as RecursivePcs<
++            Self,
++            InputProof<R>,
++            OpeningProof<R>,
++            MerkleCapTargets<F, 8>,
++            <NativePcs<R> as Pcs<Challenge, Challenger>>::Domain,
++        >>::VerifierParams {
++            &self.fri_verifier_params
++        }
++
++        fn set_fri_private_data(
++            config: &Self,
++            runner: &mut CircuitRunner<'_, Challenge>,
++            op_ids: &[NonPrimitiveOpId],
++            opening_proof: &Self::RawOpeningProof,
++            transcript: OpeningTranscript<Self>,
++        ) -> Result<(), &'static str> {
++            let descriptor = config.descriptor();
++            let make_plain = |cap_height: usize| -> PlainMmcs {
++                let perm = default_koalabear_poseidon2_16();
++                MerkleTreeMmcs::new(
++                    PaddingFreeSponge::new(perm.clone()),
++                    TruncatedPermutation::new(perm),
++                    cap_height,
++                )
++            };
++            let make_hiding = |cap_height: usize| -> NativeMmcs<R> {
++                let perm = default_koalabear_poseidon2_16();
++                MerkleTreeHidingMmcs::new(
++                    PaddingFreeSponge::new(perm.clone()),
++                    TruncatedPermutation::new(perm),
++                    cap_height,
++                    // Verification only: this instance never commits or draws randomness.
++                    R::seed_from_u64(0),
++                )
++            };
++            let input_hiding_mmcs = make_hiding(descriptor.input_cap_height() as usize);
++            let commit_hiding_mmcs = make_hiding(descriptor.commit_cap_height() as usize);
++            let input_tree = make_plain(descriptor.input_cap_height() as usize);
++            let commit_tree = make_plain(descriptor.commit_cap_height() as usize);
++            let fri_params = FriParameters::<CommitMmcs<R>> {
++                max_log_arity: descriptor.max_log_arity() as usize,
++                log_blowup: descriptor.log_blowup() as usize,
++                log_final_poly_len: descriptor.log_final_poly_len() as usize,
++                num_queries: descriptor.num_queries() as usize,
++                batch_proof_of_work_bits: 0,
++                commit_proof_of_work_bits: descriptor.commit_pow_bits() as usize,
++                query_proof_of_work_bits: descriptor.query_pow_bits() as usize,
++                mmcs: ExtensionMmcs::new(commit_hiding_mmcs),
++            };
++            let OpeningTranscript {
++                mut challenger,
++                mut commitments_with_opening_points,
++            } = transcript;
++            merge_hiding_random_openings::<Self>(
++                &mut commitments_with_opening_points,
++                &opening_proof.0,
++            )
++            .map_err(|_| "Failed to merge hiding FRI random openings")?;
++            observe_opened_values::<Self>(
++                &mut challenger,
++                &commitments_with_opening_points,
++                fri_params.batch_proof_of_work_bits,
++            );
++            let claims: Vec<_> = commitments_with_opening_points
++                .into_iter()
++                .map(Into::into)
++                .collect();
++            let query_paths = restore_hiding_fri_query_paths(
++                &fri_params,
++                &input_hiding_mmcs,
++                &input_tree,
++                &commit_tree,
++                &opening_proof.1,
++                &mut challenger,
++                &claims,
++            )
++            .map_err(|_| "Failed to restore salted FRI query paths")?;
++            set_fri_mmcs_private_data::<F, Challenge, 8>(
++                runner,
++                op_ids,
++                &query_paths,
++                Poseidon2Config::KOALA_BEAR_D1_W16,
++            )
++        }
++    }
++}
+diff --git a/recursion/src/builtin_config/registry.rs b/recursion/src/builtin_config/registry.rs
+index 652a74ef..649a8b85 100644
+--- a/recursion/src/builtin_config/registry.rs
++++ b/recursion/src/builtin_config/registry.rs
+@@ -26,6 +26,7 @@ pub enum SuiteIdV1 {
+     GoldilocksD2Poseidon1BinaryFri = 0x0106,
+     KoalaBearD5Poseidon2BinaryFri = 0x0107,
+     KoalaBearD5Poseidon1BinaryFri = 0x0108,
++    KoalaBearD8Poseidon2BinaryFri = 0x0109,
+     BabyBearD4Poseidon2QuaternaryFri = 0x0201,
+     KoalaBearD4Poseidon2QuaternaryFri = 0x0202,
+     GoldilocksD2Poseidon2QuaternaryFri = 0x0203,
+@@ -37,12 +38,13 @@ pub enum SuiteIdV1 {
+     GoldilocksD2Poseidon2RandomCodewordFri = 0x0305,
+     GoldilocksD2Poseidon1RandomCodewordFri = 0x0306,
+     KoalaBearD4Poseidon2SaltedFri = 0x0401,
++    KoalaBearD8Poseidon2SaltedFri = 0x0402,
+     BabyBearD4Poseidon2Whir = 0x0501,
+     KoalaBearD4Poseidon2Whir = 0x0502,
+ }
+ 
+ impl SuiteIdV1 {
+-    pub const ALL: [Self; 21] = [
++    pub const ALL: [Self; 23] = [
+         Self::BabyBearD4Poseidon2BinaryFri,
+         Self::BabyBearD4Poseidon1BinaryFri,
+         Self::KoalaBearD4Poseidon2BinaryFri,
+@@ -51,6 +53,7 @@ impl SuiteIdV1 {
+         Self::GoldilocksD2Poseidon1BinaryFri,
+         Self::KoalaBearD5Poseidon2BinaryFri,
+         Self::KoalaBearD5Poseidon1BinaryFri,
++        Self::KoalaBearD8Poseidon2BinaryFri,
+         Self::BabyBearD4Poseidon2QuaternaryFri,
+         Self::KoalaBearD4Poseidon2QuaternaryFri,
+         Self::GoldilocksD2Poseidon2QuaternaryFri,
+@@ -62,6 +65,7 @@ impl SuiteIdV1 {
+         Self::GoldilocksD2Poseidon2RandomCodewordFri,
+         Self::GoldilocksD2Poseidon1RandomCodewordFri,
+         Self::KoalaBearD4Poseidon2SaltedFri,
++        Self::KoalaBearD8Poseidon2SaltedFri,
+         Self::BabyBearD4Poseidon2Whir,
+         Self::KoalaBearD4Poseidon2Whir,
+     ];
+@@ -80,6 +84,7 @@ impl SuiteIdV1 {
+             0x0106 => Self::GoldilocksD2Poseidon1BinaryFri,
+             0x0107 => Self::KoalaBearD5Poseidon2BinaryFri,
+             0x0108 => Self::KoalaBearD5Poseidon1BinaryFri,
++            0x0109 => Self::KoalaBearD8Poseidon2BinaryFri,
+             0x0201 => Self::BabyBearD4Poseidon2QuaternaryFri,
+             0x0202 => Self::KoalaBearD4Poseidon2QuaternaryFri,
+             0x0203 => Self::GoldilocksD2Poseidon2QuaternaryFri,
+@@ -91,6 +96,7 @@ impl SuiteIdV1 {
+             0x0305 => Self::GoldilocksD2Poseidon2RandomCodewordFri,
+             0x0306 => Self::GoldilocksD2Poseidon1RandomCodewordFri,
+             0x0401 => Self::KoalaBearD4Poseidon2SaltedFri,
++            0x0402 => Self::KoalaBearD8Poseidon2SaltedFri,
+             0x0501 => Self::BabyBearD4Poseidon2Whir,
+             0x0502 => Self::KoalaBearD4Poseidon2Whir,
+             _ => return Err(BuiltinConfigError::UnsupportedSuite(raw)),
+@@ -135,6 +141,9 @@ impl SuiteIdV1 {
+             Self::KoalaBearD5Poseidon1BinaryFri => {
+                 (KoalaBear, 5, Poseidon1, 16, 8, 16, 8, 2, Fri, 0)
+             }
++            Self::KoalaBearD8Poseidon2BinaryFri => {
++                (KoalaBear, 8, Poseidon2, 16, 8, 16, 8, 2, Fri, 0)
++            }
+             Self::BabyBearD4Poseidon2QuaternaryFri => {
+                 (BabyBear, 4, Poseidon2, 16, 8, 32, 24, 4, Fri, 0)
+             }
+@@ -222,6 +231,9 @@ impl SuiteIdV1 {
+             Self::KoalaBearD4Poseidon2SaltedFri => {
+                 (KoalaBear, 4, Poseidon2, 16, 8, 16, 8, 2, SaltedFri, 4)
+             }
++            Self::KoalaBearD8Poseidon2SaltedFri => {
++                (KoalaBear, 8, Poseidon2, 16, 8, 16, 8, 2, SaltedFri, 4)
++            }
+             Self::BabyBearD4Poseidon2Whir => (BabyBear, 4, Poseidon2, 16, 8, 16, 8, 2, Whir, 0),
+             Self::KoalaBearD4Poseidon2Whir => (KoalaBear, 4, Poseidon2, 16, 8, 16, 8, 2, Whir, 0),
+         };
+@@ -275,7 +287,9 @@ impl SuiteIdV1 {
+             Self::GoldilocksD2Poseidon2BinaryFri | Self::GoldilocksD2Poseidon2RandomCodewordFri => {
+                 PermConfig::poseidon2(P2::GOLDILOCKS_D2_W8)
+             }
+-            Self::KoalaBearD5Poseidon2BinaryFri => PermConfig::poseidon2(P2::KOALA_BEAR_D1_W16),
++            Self::KoalaBearD5Poseidon2BinaryFri
++            | Self::KoalaBearD8Poseidon2BinaryFri
++            | Self::KoalaBearD8Poseidon2SaltedFri => PermConfig::poseidon2(P2::KOALA_BEAR_D1_W16),
+         }
+     }
+ }
+diff --git a/recursion/src/lib.rs b/recursion/src/lib.rs
+index 67914300..d3bb5768 100644
+--- a/recursion/src/lib.rs
++++ b/recursion/src/lib.rs
+@@ -30,7 +30,7 @@ pub mod verifier;
+ pub use backend::fri::FriRecursionConfig;
+ /// FRI PCS backend for the unified recursion API. Use with [`prove_next_layer`] and a config implementing [`FriRecursionConfig`].
+ pub use backend::{
+-    FriRecursionBackend, FriRecursionBackendD5, FriRecursionBackendForExt,
++    FriRecursionBackend, FriRecursionBackendD5, FriRecursionBackendD8, FriRecursionBackendForExt,
+     replay_batch_layer_transcript, replay_recursion_input_transcript,
+ };
+ pub use challenger::{BinaryQueryContinuation, BinaryTower128Challenger, CircuitChallenger};
+diff --git a/recursion/src/prepared/input.rs b/recursion/src/prepared/input.rs
+index 1c858c87..9dc525f7 100644
+--- a/recursion/src/prepared/input.rs
++++ b/recursion/src/prepared/input.rs
+@@ -685,7 +685,7 @@ where
+                     proof.ext_degree
+                 )));
+             }
+-            if !matches!(proof.ext_degree, 1 | 2 | 4 | 5) {
++            if !matches!(proof.ext_degree, 1 | 2 | 4 | 5 | 8) {
+                 return Err(VerificationError::InvalidProofShape(format!(
+                     "unsupported batch proof ext_degree {}",
+                     proof.ext_degree
+@@ -717,6 +717,12 @@ where
+                     table_public_inputs,
+                     &non_primitive_provers,
+                 )?,
++                8 => reconstruct_and_validate_public_inputs::<SC, 8>(
++                    config,
++                    proof,
++                    table_public_inputs,
++                    &non_primitive_provers,
++                )?,
+                 degree => {
+                     return Err(VerificationError::InvalidProofShape(format!(
+                         "unsupported batch proof ext_degree {degree}"
 -- 
 2.34.1
 

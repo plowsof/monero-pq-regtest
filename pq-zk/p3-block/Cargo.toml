@@ -28,6 +28,10 @@ hex = "0.4"
 rayon = "1"
 bincode = { version = "2", features = ["serde"] }
 
+[features]
+# challenges from KoalaBear's degree-8 extension: 128 bits proven on every layer
+d8 = ["pq-p3-transfer/d8"]
+
 [profile.release]
 opt-level = 3
 
