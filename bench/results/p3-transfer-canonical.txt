@@ -1,0 +1,10 @@
+Dedicated transfer STARK in the canonical shape (4 input slots, 16 output slots, enable bits), 128 bits by the usual count
+Laptop Intel i5-10210U, 1 thread, 15 Dec 2026
+
+ 1 in ->  1 out  proof  185920 bytes  prove    904.2 ms  check  11.18 ms  (best of 3)
+ 1 in ->  2 out  proof  185246 bytes  prove    957.6 ms  check  11.21 ms  (best of 3)
+ 2 in ->  2 out  proof  183390 bytes  prove    919.4 ms  check  11.10 ms  (best of 3)
+ 4 in ->  2 out  proof  184958 bytes  prove    880.5 ms  check  11.00 ms  (best of 3)
+Peak RAM: 20,592 KB
+cargo test --release: 14 + 2 passed (incl. disabled slots that carry an amount, a key image, or a gap: refused)
+p3-block tests/block.rs: 1 passed (pin from other shapes and order = same verifier; changed, reordered, missing, duplicated, extra, forged count: refused)

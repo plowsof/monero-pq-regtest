@@ -27,9 +27,9 @@ TX_DAY, DAY_TODAY, NODE_NOW = 30347, 77.06e6, 299.2e9
 BLOCKS_DAY = 720
 # A 1 in -> 2 out transaction. Today: 1,507 bytes (regtest), check 13 ms, make 60 ms, 12 MB (pq-bench, laptop).
 TODAY_TX, TODAY_CHECK, TODAY_MAKE, TODAY_RAM = 1507, 0.013, 0.060, 12e6
-# Dedicated STARK, 128 bits proven (p3-transfer-128.txt, laptop, 1 thread, 1 in -> 2 out): 181,776 B proof, 0.742 s,
-# 10.5 ms, 73 MB; plus two ML-KEM-768 notes (2 x 1,176 B) and the statement kept with the outputs (232 B).
-PQ_PROOF, PQ_MAKE, PQ_CHECK, PQ_RAM = 181776, 0.742, 0.0105, 73e6
+# Dedicated STARK in the canonical shape (p3-transfer-canonical.txt, laptop, 1 thread, 1 in -> 2 out): 185,246 B proof,
+# 0.958 s, 11.2 ms, 21 MB; plus two ML-KEM-768 notes (2 x 1,176 B) and the statement kept with the outputs (232 B).
+PQ_PROOF, PQ_MAKE, PQ_CHECK, PQ_RAM = 185246, 0.958, 0.0112, 21e6
 NOTES, STATEMENT = 2352, 232
 EVERY_TX = PQ_PROOF + NOTES
 # Block proof at 128 bits (p3-block-128.txt): 347,186 bytes for 42 transfers; checked in 24.7 ms.
@@ -152,7 +152,7 @@ def chain_growth():
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year).", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.012, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. "
-             "PQ: 1 in -> 2 out, 128 bits; p3-transfer-128.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
+             "PQ: 1 in -> 2 out, 128 bits; p3-transfer-canonical.txt, p3-block-128.txt, p3-range.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)
@@ -170,8 +170,8 @@ def wallet():
              human_seconds),
             ("Size of the transaction sent", [(N_TODAY, TODAY_TX, TODAY), (N_PQ, EVERY_TX, EVERY)], human_bytes),
         ],
-        "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-128.txt (dedicated STARK, 128 "
-        "bits proven), scan.txt (ML-KEM-768).",
+        "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-canonical.txt (dedicated "
+        "STARK, canonical shape), scan.txt (ML-KEM-768).",
     )
 
 
@@ -260,13 +260,13 @@ def how_it_works():
 
     rows = [
         (31, EVERY, N_EVERY, [
-            ("Wallet", "makes a STARK proof\n182 KB, 0.74 s, laptop"),
-            ("Every node", "checks it as it relays\n10.5 ms"),
+            ("Wallet", "makes a STARK proof\n185 KB, 0.9 s, laptop"),
+            ("Every node", "checks it as it relays\n11 ms"),
             ("Miner", "puts the transactions\nin a block, as today"),
-        ], ("Chain keeps", "every proof:\n184 KB a transaction\n2.0 TB a year"), "none"),
+        ], ("Chain keeps", "every proof:\n188 KB a transaction\n2.1 TB a year"), "none"),
         (6, BLOCK, N_BLOCK, [
-            ("Wallet", "makes the same proof\n182 KB, 0.74 s, laptop"),
-            ("Every node", "checks it as it relays\n10.5 ms"),
+            ("Wallet", "makes the same proof\n185 KB, 0.9 s, laptop"),
+            ("Every node", "checks it as it relays\n11 ms"),
             ("Miner", "folds the block's 42 proofs\ninto one: 106 s, 36 cores"),
         ], ("Chain keeps", "one 347 KB block proof\n+ notes: 10.8 KB a tx\n120 GB a year"), "block"),
     ]
@@ -282,7 +282,7 @@ def how_it_works():
             "- no elliptic curves\n- zero-knowledge proofs,\n  ML-KEM-768 notes\n\nOnly what is stored differs.",
             fontsize=9.2, color=INK, va="top", linespacing=1.35)
     ax.text(97, 17.5, "Per block costs:\n\n- a server for the miner\n- more unaudited code\n- relay traffic unchanged\n"
-            "  (5.6 GB a day)\n- an old tx's own proof\n  is gone", fontsize=9.2, color=INK, va="top", linespacing=1.35)
+            "  (5.7 GB a day)\n- an old tx's own proof\n  is gone", fontsize=9.2, color=INK, va="top", linespacing=1.35)
     fig.text(0.012, 0.975, "How the two post-quantum designs handle a transaction", fontsize=13.5, fontweight="bold",
              va="top")
     fig.text(0.012, 0.93, "Today's volume: about 42 transactions a block. The block proof is checked in 25 ms and "
