@@ -65,7 +65,8 @@ pub fn inner_config() -> Inner {
 
 /// log blowup and queries, with 16 bits of grinding. At degree 4 each setting is 128 bits by the usual query count,
 /// less when strictly proven (bench/soundness.py: 74 bits for a folding layer, 67 for the root). At degree 8 they
-/// are proven: 128.7 bits for a folding layer of 2^16 rows, 131 for the root.
+/// are proven: 128.7 bits for a folding layer, 131 for the root. The query term sets both; the commit term is
+/// near 2^-160 at the 2^16 to 2^17 rows these layers have, so the rows do not change them.
 pub fn outer_config(log_blowup: u32, queries: u32) -> Outer {
     #[cfg(not(feature = "d8"))]
     let c = {
@@ -131,6 +132,17 @@ pub fn link(prev: &[F; CHAIN], statement: &[F]) -> [F; CHAIN] {
 /// The same, in a circuit: h_prev is a private input, the statement is the verified child statement.
 fn link_in_circuit(b: &mut CircuitBuilder<Challenge>, statement: &[Target]) -> Vec<Target> {
     let prev = b.alloc_private_inputs(CHAIN, "chain value before this transfer");
+    // At degree 8 the challenger hashes in the base field, so nothing else passes h_prev through the ALU, and the
+    // statement would export a private input no operation produces. (h_prev + 1) - 1 claims each one in an ALU row
+    // and exports the ALU result, the same value. (The builder folds x * 1 and x + 0 away, not this.)
+    #[cfg(feature = "d8")]
+    let prev: Vec<Target> = {
+        let one = b.define_const(Challenge::ONE);
+        prev.iter().map(|&p| {
+            let q = b.add(p, one);
+            b.sub(q, one)
+        }).collect()
+    };
     let mut c = circuit_challenger();
     RecursiveChallenger::<F, Challenge>::observe_slice(&mut c, b, &prev);
     let len = b.define_const(Challenge::from(F::from_usize(statement.len())));
@@ -314,11 +326,11 @@ pub fn prove_block_from_bundles(bundles: &[Node], log: &mut dyn FnMut(String)) -
         let mut next: Vec<Node> = level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?;
         next.extend(odd);
         level = next;
-        log(format!("folded to {}: {:.1?}", level.len(), t.elapsed()));
+        log(format!("folded to {}: {:.1?}{}", level.len(), t.elapsed(), rows(&level)));
     }
     let t = std::time::Instant::now();
     let root = shrink(&level.pop().unwrap())?;
-    log(format!("root re-proved small: {:.1?}", t.elapsed()));
+    log(format!("root re-proved small: {:.1?}{}", t.elapsed(), rows(core::slice::from_ref(&root))));
     Ok(root)
 }
 
@@ -381,7 +393,7 @@ pub fn prove_block_from(start: [F; CHAIN], leaves: &[Leaf], log: &mut dyn FnMut(
     } else {
         leaves.par_iter().zip(prevs.par_iter()).map(|(l, p)| chain_leaf(l, p)).collect::<Result<_, _>>()?
     };
-    log(format!("{} transfer proofs checked and chained: {:.1?}", leaves.len(), t.elapsed()));
+    log(format!("{} transfer proofs checked and chained: {:.1?}{}", leaves.len(), t.elapsed(), rows(&level)));
     while level.len() > 1 {
         let t = std::time::Instant::now();
         let odd = if level.len() % 2 == 1 { level.pop() } else { None };
@@ -392,11 +404,11 @@ pub fn prove_block_from(start: [F; CHAIN], leaves: &[Leaf], log: &mut dyn FnMut(
         };
         next.extend(odd);
         level = next;
-        log(format!("folded to {}: {:.1?}", level.len(), t.elapsed()));
+        log(format!("folded to {}: {:.1?}{}", level.len(), t.elapsed(), rows(&level)));
     }
     let t = std::time::Instant::now();
     let root = shrink(&level.pop().unwrap())?;
-    log(format!("root re-proved small: {:.1?}", t.elapsed()));
+    log(format!("root re-proved small: {:.1?}{}", t.elapsed(), rows(core::slice::from_ref(&root))));
     Ok(root)
 }
 
@@ -460,11 +472,11 @@ pub fn prove_range(blocks: Vec<Node>, log: &mut dyn FnMut(String)) -> Result<Nod
         let mut next: Vec<Node> = level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?;
         next.extend(odd);
         level = next;
-        log(format!("blocks folded to {}: {:.1?}", level.len(), t.elapsed()));
+        log(format!("blocks folded to {}: {:.1?}{}", level.len(), t.elapsed(), rows(&level)));
     }
     let t = std::time::Instant::now();
     let root = shrink(&level.pop().unwrap())?;
-    log(format!("range root re-proved small: {:.1?}", t.elapsed()));
+    log(format!("range root re-proved small: {:.1?}{}", t.elapsed(), rows(core::slice::from_ref(&root))));
     Ok(root)
 }
 
@@ -520,6 +532,15 @@ impl RangeAccumulator {
 #[doc(hidden)]
 pub fn fold_unchecked(a: &Node, b: &Node) -> Result<Node, E> {
     fold_nodes(a, b)
+}
+
+/// log2 of the tallest table's rows in a proof: the soundness figures in the docs hold up to a height.
+pub fn max_log_rows(n: &Node) -> usize {
+    n.proof.proof.degree_bits.iter().copied().max().unwrap_or(0)
+}
+
+fn rows(level: &[Node]) -> String {
+    format!(", tables up to 2^{} rows", level.iter().map(max_log_rows).max().unwrap_or(0))
 }
 
 pub fn proof_bytes(n: &Node) -> usize {

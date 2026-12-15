@@ -1,7 +1,7 @@
 From 4abc38eb1ef53550546224886c1fced48a6890af Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Mon, 14 Dec 2026 21:21:43 +0000
-Subject: [PATCH 1/2] Layers whose statement is derived from the child's
+Subject: [PATCH 1/3] Layers whose statement is derived from the child's
  verified statement
 
 ---
@@ -197,7 +197,7 @@ index fd61d101..812cc101 100644
 From d203568dd14b60697121b0de49e07d9c8ef178c8 Mon Sep 17 00:00:00 2001
 From: pq <pq@localhost>
 Date: Tue, 15 Dec 2026 04:53:39 +0000
-Subject: [PATCH 2/2] KoalaBear degree-8 recursion: base-field Poseidon2
+Subject: [PATCH 2/3] KoalaBear degree-8 recursion: base-field Poseidon2
  tables, backend and suites
 
 ---
@@ -1899,6 +1899,131 @@ index 1c858c87..9dc525f7 100644
                  degree => {
                      return Err(VerificationError::InvalidProofShape(format!(
                          "unsupported batch proof ext_degree {degree}"
+-- 
+2.34.1
+
+
+From 23881b7434ce513cd5eb77c14cd5156be5133864 Mon Sep 17 00:00:00 2001
+From: plowsof <plowsof@protonmail.com>
+Date: Tue, 15 Dec 2026 06:42:21 +0000
+Subject: [PATCH 3/3] Hiding MMCS with a D=1 permutation over a wider
+ extension: claim salts, embed siblings
+
+Salt limbs get an ALU row so the WitnessChecks bus has a creator for them, and Merkle siblings are embedded one base value per slot even when the digest width divides the extension degree (degree 8).
+---
+ recursion/src/pcs/mmcs.rs | 64 +++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 62 insertions(+), 2 deletions(-)
+
+diff --git a/recursion/src/pcs/mmcs.rs b/recursion/src/pcs/mmcs.rs
+index 3c9b2ca9..e9913487 100644
+--- a/recursion/src/pcs/mmcs.rs
++++ b/recursion/src/pcs/mmcs.rs
+@@ -448,6 +448,40 @@ where
+     )
+ }
+ 
++/// Salt limbs as the hash should take them. A D=1 permutation in an extension circuit absorbs each
++/// lifted base value as is, so nothing else would use a salt limb (a private input) in an ALU row
++/// and the `WitnessChecks` bus would have no creator for it. `(salt + 1) - 1` gives each limb that
++/// row and passes the same value on. (The builder folds `x * 1` and `x + 0` away, not this.) Wider
++/// permutations recompose the salt through the ALU already, so they get it unchanged.
++fn salts_for_hash<F, EF>(
++    circuit: &mut CircuitBuilder<EF>,
++    permutation_config: &PermConfig,
++    salts: Option<&[Vec<Target>]>,
++) -> Option<Vec<Vec<Target>>>
++where
++    F: Field,
++    EF: ExtensionField<F>,
++{
++    let salts = salts?;
++    if permutation_config.d() != 1 || <EF as BasedVectorSpace<F>>::DIMENSION == 1 {
++        return Some(salts.to_vec());
++    }
++    let one = circuit.define_const(EF::ONE);
++    Some(
++        salts
++            .iter()
++            .map(|salt| {
++                salt.iter()
++                    .map(|&limb| {
++                        let lifted = circuit.add(limb, one);
++                        circuit.sub(lifted, one)
++                    })
++                    .collect()
++            })
++            .collect(),
++    )
++}
++
+ #[expect(
+     clippy::too_many_arguments,
+     reason = "shared MMCS body adds caller-resolved policy"
+@@ -505,6 +539,8 @@ where
+     // Build digests for path_depth levels (the Merkle path below the cap) plus one
+     // extra level for matrices whose heights match the cap level. In the native MMCS,
+     // these cap-level rows are injected after the last sibling compression.
++    let salts_owned = salts_for_hash::<F, EF>(circuit, &permutation_config, salts);
++    let salts = salts_owned.as_deref();
+     let digest_levels = path_depth + 1;
+     let mut formatted_digests = vec![vec![]; digest_levels];
+     for (i, digest) in formatted_digests.iter_mut().enumerate() {
+@@ -601,6 +637,8 @@ where
+         .sorted_by_key(|(_, dims)| Reverse(dims.height))
+         .peekable();
+ 
++    let salts_owned = salts_for_hash::<F, EF>(circuit, &permutation_config, salts);
++    let salts = salts_owned.as_deref();
+     let digest_levels = path_depth + 1;
+     let mut formatted_digests = vec![vec![]; digest_levels];
+     for (i, digest) in formatted_digests.iter_mut().enumerate() {
+@@ -953,6 +991,28 @@ where
+         .collect()
+ }
+ 
++/// [`convert_merkle_proof_to_siblings`] for the permutation that will absorb the siblings. A D=1
++/// permutation in an extension circuit takes one lifted base value per slot, so the digest is
++/// embedded per element even when its width divides the extension degree (eight bases and an
++/// octic `EF` would otherwise pack into one limb).
++fn merkle_siblings_for<F, EF, const DIGEST_ELEMS: usize>(
++    opening_proof: &[[F; DIGEST_ELEMS]],
++    permutation_config: PermConfig,
++) -> Vec<Vec<EF>>
++where
++    F: Field,
++    EF: ExtensionField<F> + BasedVectorSpace<F>,
++{
++    if permutation_config.d() == 1 && EF::DIMENSION > 1 {
++        opening_proof
++            .iter()
++            .map(|digest| digest.iter().map(|&b| EF::from(b)).collect())
++            .collect()
++    } else {
++        convert_merkle_proof_to_siblings::<F, EF, DIGEST_ELEMS>(opening_proof)
++    }
++}
++
+ /// The Merkle authentication paths one FRI query needs, in the order the verifier circuit's MMCS
+ /// operations consume them.
+ ///
+@@ -1891,7 +1951,7 @@ where
+     F: Field,
+     EF: ExtensionField<F> + BasedVectorSpace<F>,
+ {
+-    for sibling in convert_merkle_proof_to_siblings::<F, EF, DIGEST_ELEMS>(path) {
++    for sibling in merkle_siblings_for::<F, EF, DIGEST_ELEMS>(path, permutation_config) {
+         if *op_idx >= op_ids.len() {
+             return Err("More siblings in proof than op_ids provided");
+         }
+@@ -2480,7 +2540,7 @@ where
+     F: Field,
+     EF: ExtensionField<F> + BasedVectorSpace<F>,
+ {
+-    let siblings = convert_merkle_proof_to_siblings::<F, EF, DIGEST_ELEMS>(opening_proof);
++    let siblings = merkle_siblings_for::<F, EF, DIGEST_ELEMS>(opening_proof, permutation_config);
+     let sibling_limb_len = siblings.first().map(Vec::len).unwrap_or(0);
+     let mut sibling_idx = 0usize;
+     while sibling_idx < siblings.len() {
 -- 
 2.34.1
 
