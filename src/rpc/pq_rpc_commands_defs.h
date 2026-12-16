@@ -203,6 +203,8 @@ namespace cryptonote
       uint64_t pq_used_key_images;
       uint64_t pq_transfers;
       std::string pq_root;
+      uint64_t pq_covered;
+      uint64_t log_bytes;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
@@ -221,6 +223,8 @@ namespace cryptonote
         KV_SERIALIZE(pq_used_key_images)
         KV_SERIALIZE(pq_transfers)
         KV_SERIALIZE(pq_root)
+        KV_SERIALIZE(pq_covered)
+        KV_SERIALIZE(log_bytes)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;
@@ -319,6 +323,38 @@ namespace cryptonote
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
         KV_SERIALIZE(results)
+        KV_SERIALIZE(verify_ms)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<response_t> response;
+  };
+
+  // a block proof (pq-block-aggregate) for transfers already merged: their own proofs are dropped
+  struct COMMAND_RPC_PQ_SUBMIT_COVER
+  {
+    struct request_t: public rpc_request_base
+    {
+      std::string proof;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_PARENT(rpc_request_base)
+        KV_SERIALIZE(proof)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<request_t> request;
+
+    struct response_t: public rpc_response_base
+    {
+      uint64_t covered;
+      uint64_t log_bytes_before;
+      uint64_t log_bytes_after;
+      uint64_t verify_ms;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_PARENT(rpc_response_base)
+        KV_SERIALIZE(covered)
+        KV_SERIALIZE(log_bytes_before)
+        KV_SERIALIZE(log_bytes_after)
         KV_SERIALIZE(verify_ms)
       END_KV_SERIALIZE_MAP()
     };

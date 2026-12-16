@@ -224,6 +224,35 @@ namespace cryptonote
     res.pq_used_key_images = info.pq_used_key_images;
     res.pq_transfers = info.pq_transfers;
     res.pq_root = info.pq_root;
+    res.pq_covered = info.pq_covered;
+    res.log_bytes = info.log_bytes;
+    res.status = CORE_RPC_STATUS_OK;
+    return true;
+  }
+
+  bool core_rpc_server::on_pq_submit_cover(const COMMAND_RPC_PQ_SUBMIT_COVER::request& req, COMMAND_RPC_PQ_SUBMIT_COVER::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    if (!pq_usable(m_core, m_pq, error_resp))
+      return false;
+    std::string bin;
+    if (req.proof.empty() || !epee::string_tools::parse_hexstr_to_binbuff(req.proof, bin))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = "proof must be the hex of a block proof";
+      return false;
+    }
+    pq_migration::cover_result result = {};
+    std::string error;
+    if (!m_pq->submit_cover(std::vector<std::uint8_t>(bin.begin(), bin.end()), result, error))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = error;
+      return false;
+    }
+    res.covered = result.covered;
+    res.log_bytes_before = result.log_bytes_before;
+    res.log_bytes_after = result.log_bytes_after;
+    res.verify_ms = result.verify_ms;
     res.status = CORE_RPC_STATUS_OK;
     return true;
   }

@@ -36,9 +36,25 @@ namespace
 {
   // the log file: every merge that was applied, in order, so the state comes back after a restart
 
-  const char log_magic[8] = {'P', 'Q', 'M', 'I', 'G', 'L', 'O', '3'};
-  // log records: a migration merge, a PQ merge (transfers), a rollback
-  const std::uint8_t record_migration = 0, record_pq = 1, record_rollback = 2;
+  const char log_magic[8] = {'P', 'Q', 'M', 'I', 'G', 'L', 'O', '4'};
+  // log records: a migration merge, a PQ merge (transfers), a rollback, a block proof that covers transfers
+  const std::uint8_t record_migration = 0, record_pq = 1, record_rollback = 2, record_cover = 3;
+
+  // a covered transfer keeps, in place of its proof, these 8 bytes and the Keccak of the block proof that covers it
+  const char cover_ref_magic[8] = {'P', 'Q', 'C', 'O', 'V', 'E', 'R', '1'};
+  const std::size_t cover_ref_size = sizeof(cover_ref_magic) + 32;
+
+  bool is_cover_ref(const std::vector<std::uint8_t>& proof)
+  {
+    return proof.size() == cover_ref_size && std::memcmp(proof.data(), cover_ref_magic, sizeof(cover_ref_magic)) == 0;
+  }
+
+  std::vector<std::uint8_t> make_cover_ref(const std::array<std::uint8_t, 32>& id)
+  {
+    std::vector<std::uint8_t> ref(cover_ref_magic, cover_ref_magic + sizeof(cover_ref_magic));
+    ref.insert(ref.end(), id.begin(), id.end());
+    return ref;
+  }
 
   void put_u64(std::string& out, std::uint64_t v)
   {
@@ -1144,11 +1160,17 @@ bool manager::transfer_hook(const PQState& state, const PQTransferTransaction& t
   manager* self = g_manager;
   if (!self || transfer.proof.empty())
     return false;
-  const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(transfer.proof.data()), transfer.proof.size()));
+  node32 id;
+  if (is_cover_ref(transfer.proof))
+    std::memcpy(id.data(), transfer.proof.data() + sizeof(cover_ref_magic), 32);
+  else
+    id = keccak_of(std::string(reinterpret_cast<const char*>(transfer.proof.data()), transfer.proof.size()));
   std::vector<proved_transfer> candidates;
   auto it = self->m_verified_transfers.find(id);
   if (it != self->m_verified_transfers.end())
     candidates = it->second;
+  else if (is_cover_ref(transfer.proof))
+    return false; // the block proof that covers it was not checked: never run pq-verify on a reference
   else
   {
     std::vector<MigrationProof::Statement> statements;
@@ -1548,6 +1570,221 @@ bool manager::submit_aggregate(const std::vector<std::uint8_t>& proof,
   return true;
 }
 
+bool manager::submit_cover(const std::vector<std::uint8_t>& proof, cover_result& result, std::string& error)
+{
+  std::lock_guard<std::mutex> guard(m_lock);
+  if (!prepare(error))
+    return false;
+  result = {};
+  if (proof.empty())
+  {
+    error = "empty proof";
+    return false;
+  }
+  const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()));
+  if (m_covers.count(id) != 0)
+  {
+    error = "this block proof covers its transfers already";
+    return false;
+  }
+  std::vector<std::string> lines;
+  bool aggregate = false;
+  if (!run_verifier_lines(proof, lines, aggregate, result.verify_ms, error))
+    return false;
+  if (!aggregate)
+  {
+    error = "not a block proof: a cover takes a proof made by pq-block-aggregate";
+    return false;
+  }
+  std::vector<proved_transfer> proved(lines.size());
+  for (std::size_t i = 0; i < lines.size(); ++i)
+    if (lines[i].compare(0, 4, "OKT ") != 0 || !parse_transfer_line(lines[i], proved[i]))
+    {
+      error = "a cover takes transfers only: " + lines[i].substr(0, 300);
+      return false;
+    }
+
+  // find each proved transfer in the state: the same key images, outputs, fee and notes, against a root the tree
+  // had before the transfer's own outputs were added
+  refresh_pq_tree(m_pq_state.outputs);
+  const auto same = [&](const proved_transfer& p, const PQTransferTransaction& t, std::uint64_t first) {
+    const auto root = m_pq_roots.find(p.pq_root);
+    if (root == m_pq_roots.end() || root->second > first)
+      return false;
+    if (p.fee != t.fee || p.key_images.size() != t.key_images.size() || p.outputs.size() != t.outputs.size())
+      return false;
+    for (std::size_t i = 0; i < p.key_images.size(); ++i)
+      if (t.key_images[i].bytes != std::vector<std::uint8_t>(p.key_images[i].begin(), p.key_images[i].end()))
+        return false;
+    for (std::size_t i = 0; i < p.outputs.size(); ++i)
+      if (t.outputs[i].owner_commitment.bytes != std::vector<std::uint8_t>(p.outputs[i].first.begin(), p.outputs[i].first.end())
+          || t.outputs[i].amount_commitment.bytes != std::vector<std::uint8_t>(p.outputs[i].second.begin(), p.outputs[i].second.end()))
+        return false;
+    return notes_hash(t.outputs) == p.notes_hash;
+  };
+  const std::size_t none = static_cast<std::size_t>(-1);
+  std::vector<std::pair<std::size_t, std::size_t>> where(proved.size(), {none, none});
+  std::uint64_t first = 0;
+  for (std::size_t m = 0; m < m_pq_state.applied_transactions.size(); ++m)
+    for (std::size_t k = 0; k < m_pq_state.applied_transactions[m].size(); ++k)
+    {
+      const PQTransaction& t = m_pq_state.applied_transactions[m][k];
+      if (t.type != PQTransactionType::transfer)
+      {
+        ++first; // a legacy mint adds one output
+        continue;
+      }
+      for (std::size_t i = 0; i < proved.size(); ++i)
+        if (where[i].first == none && same(proved[i], t.transfer, first))
+        {
+          where[i] = {m, k};
+          break;
+        }
+      first += t.transfer.outputs.size();
+    }
+  std::set<std::pair<std::size_t, std::size_t>> seen;
+  for (std::size_t i = 0; i < proved.size(); ++i)
+  {
+    if (where[i].first == none)
+    {
+      error = "transfer " + std::to_string(i) + " of the block proof is not in the PQ state, or differs from it";
+      return false;
+    }
+    if (!seen.insert(where[i]).second)
+    {
+      error = "the block proof states one transfer twice";
+      return false;
+    }
+    if (is_cover_ref(m_pq_state.applied_transactions[where[i].first][where[i].second].transfer.proof))
+    {
+      error = "transfer " + std::to_string(i) + " of the block proof is covered already";
+      return false;
+    }
+  }
+
+  std::map<std::vector<std::uint8_t>, std::vector<std::uint8_t>> refs;
+  const std::vector<std::uint8_t> ref = make_cover_ref(id);
+  for (const auto& w : where)
+    refs[m_pq_state.applied_transactions[w.first][w.second].transfer.key_images.front().bytes] = ref;
+  {
+    std::ifstream f(m_log_path, std::ios::binary | std::ios::ate);
+    result.log_bytes_before = f ? static_cast<std::uint64_t>(f.tellg()) : 0;
+  }
+  m_covers[id] = proof;
+  if (!rewrite_log(refs, error))
+  {
+    m_covers.erase(id);
+    return false;
+  }
+  m_verified_transfers[id] = proved;
+  for (const auto& w : where)
+    m_pq_state.applied_transactions[w.first][w.second].transfer.proof = ref;
+  result.covered = proved.size();
+  {
+    std::ifstream f(m_log_path, std::ios::binary | std::ios::ate);
+    result.log_bytes_after = f ? static_cast<std::uint64_t>(f.tellg()) : 0;
+  }
+  MGINFO("PQ: a block proof covers " << result.covered << " transfers; the log went from " << result.log_bytes_before
+         << " to " << result.log_bytes_after << " bytes");
+  return true;
+}
+
+bool manager::rewrite_log(const std::map<std::vector<std::uint8_t>, std::vector<std::uint8_t>>& refs, std::string& error)
+{
+  std::string data;
+  {
+    std::ifstream f(m_log_path, std::ios::binary);
+    if (f)
+      data.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  }
+  if (!data.empty() && (data.size() < sizeof(log_magic) || std::memcmp(data.data(), log_magic, sizeof(log_magic)) != 0))
+  {
+    error = m_log_path + " is not a PQ migration log";
+    return false;
+  }
+  std::string out(log_magic, sizeof(log_magic));
+  // block proofs first, so they are checked before the transfers that refer to them
+  for (const auto& cover : m_covers)
+  {
+    put_u8(out, record_cover);
+    put_bytes(out, cover.second);
+  }
+  reader r{data, data.empty() ? 0 : sizeof(log_magic), false};
+  while (r.pos < data.size())
+  {
+    const std::uint8_t kind = r.u8();
+    if (kind == record_cover)
+    {
+      std::vector<std::uint8_t> written_above;
+      r.bytes(written_above);
+      continue;
+    }
+    if (kind == record_rollback)
+    {
+      const std::uint8_t by_pq = r.u8();
+      const std::uint64_t merge_id = r.u64();
+      put_u8(out, kind);
+      put_u8(out, by_pq);
+      put_u64(out, merge_id);
+      continue;
+    }
+    if (kind != record_migration && kind != record_pq)
+    {
+      r.failed = true;
+      break;
+    }
+    const std::uint64_t count = r.u64();
+    if (r.failed || count > data.size())
+    {
+      r.failed = true;
+      break;
+    }
+    put_u8(out, kind);
+    put_u64(out, count);
+    for (std::uint64_t i = 0; i < count && !r.failed; ++i)
+    {
+      if (kind == record_migration)
+      {
+        MigrationTransaction t;
+        get_transaction(r, t);
+        put_transaction(out, t);
+        continue;
+      }
+      PQTransaction t;
+      get_pq_transaction(r, t);
+      if (t.type == PQTransactionType::transfer && !t.transfer.key_images.empty())
+      {
+        const auto ref = refs.find(t.transfer.key_images.front().bytes);
+        if (ref != refs.end())
+          t.transfer.proof = ref->second;
+      }
+      put_pq_transaction(out, t);
+    }
+  }
+  if (r.failed)
+  {
+    error = m_log_path + " is cut short or damaged";
+    return false;
+  }
+  const std::string next = m_log_path + ".new";
+  {
+    std::ofstream f(next, std::ios::binary | std::ios::trunc);
+    f.write(out.data(), out.size());
+    f.flush();
+    if (!f)
+    {
+      error = "cannot write " + next;
+      return false;
+    }
+  }
+  if (std::rename(next.c_str(), m_log_path.c_str()) != 0)
+  {
+    error = "cannot rename " + next + " over " + m_log_path;
+    return false;
+  }
+  return true;
+}
+
 bool manager::apply(const std::vector<MigrationTransaction>& transactions, bool write_log)
 {
   if (!apply_migration_transactions(m_legacy_state, m_migration_state, m_pq_state, transactions))
@@ -1616,6 +1853,19 @@ bool manager::load_log(std::string& error)
           break;
         applied = apply_pq(transactions, false);
       }
+    }
+    else if (kind == record_cover)
+    {
+      std::vector<std::uint8_t> proof;
+      r.bytes(proof);
+      if (r.failed)
+        break;
+      const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()));
+      std::vector<MigrationProof::Statement> statements;
+      std::vector<proved_transfer> transfers;
+      applied = verify_proof(proof, id, statements, transfers) && statements.empty() && !transfers.empty();
+      if (applied)
+        m_covers[id] = std::move(proof);
     }
     else if (kind == record_rollback)
     {
@@ -1942,6 +2192,15 @@ bool manager::get_info(info& result, std::string& error)
   result.pq_merges = m_pq_state.applied_transactions.size();
   result.pq_used_key_images = m_pq_state.used_key_images.size();
   result.pq_transfers = m_pq_transfers;
+  result.pq_covered = 0;
+  for (const std::vector<PQTransaction>& merge : m_pq_state.applied_transactions)
+    for (const PQTransaction& t : merge)
+      if (t.type == PQTransactionType::transfer && is_cover_ref(t.transfer.proof))
+        ++result.pq_covered;
+  {
+    std::ifstream f(m_log_path, std::ios::binary | std::ios::ate);
+    result.log_bytes = f ? static_cast<std::uint64_t>(f.tellg()) : 0;
+  }
   refresh_pq_tree(m_pq_state.outputs);
   frontier<pq48> tree;
   for (const pq48& leaf : m_pq_leaves)

@@ -166,6 +166,7 @@ namespace cryptonote
         MAP_JON_RPC_WE_IF("pq_migration_info",      on_pq_migration_info,          COMMAND_RPC_PQ_MIGRATION_INFO, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_submit_transfer",     on_pq_submit_transfer,         COMMAND_RPC_PQ_SUBMIT_TRANSFER, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_submit_aggregate",    on_pq_submit_aggregate,        COMMAND_RPC_PQ_SUBMIT_AGGREGATE, !m_restricted)
+        MAP_JON_RPC_WE_IF("pq_submit_cover",        on_pq_submit_cover,            COMMAND_RPC_PQ_SUBMIT_COVER, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_get_outputs",         on_pq_get_outputs,             COMMAND_RPC_PQ_GET_OUTPUTS, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_key_images_spent",    on_pq_key_images_spent,        COMMAND_RPC_PQ_KEY_IMAGES_SPENT, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_rollback",            on_pq_rollback,                COMMAND_RPC_PQ_ROLLBACK, !m_restricted)
@@ -260,6 +261,7 @@ namespace cryptonote
     bool on_pq_migration_info(const COMMAND_RPC_PQ_MIGRATION_INFO::request& req, COMMAND_RPC_PQ_MIGRATION_INFO::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_submit_transfer(const COMMAND_RPC_PQ_SUBMIT_TRANSFER::request& req, COMMAND_RPC_PQ_SUBMIT_TRANSFER::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_submit_aggregate(const COMMAND_RPC_PQ_SUBMIT_AGGREGATE::request& req, COMMAND_RPC_PQ_SUBMIT_AGGREGATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
+    bool on_pq_submit_cover(const COMMAND_RPC_PQ_SUBMIT_COVER::request& req, COMMAND_RPC_PQ_SUBMIT_COVER::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_get_outputs(const COMMAND_RPC_PQ_GET_OUTPUTS::request& req, COMMAND_RPC_PQ_GET_OUTPUTS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_key_images_spent(const COMMAND_RPC_PQ_KEY_IMAGES_SPENT::request& req, COMMAND_RPC_PQ_KEY_IMAGES_SPENT::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_rollback(const COMMAND_RPC_PQ_ROLLBACK::request& req, COMMAND_RPC_PQ_ROLLBACK::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);

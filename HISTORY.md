@@ -186,3 +186,40 @@ round 5: [bench/results/round5-full.txt](bench/results/round5-full.txt), the ful
 the dedicated STARK and checked by monerod (2 transfers, a replay, a changed note, a rollback, a restart): all passed.
 A transfer proof took 0.1 s on that box; SP1 migrations took as long as in round 4.
 
+## Degree 4 against degree 8
+
+Measured before the wider (12-element) digest; the final figures are in [BENCHMARKS.md](BENCHMARKS.md).
+
+The transaction proof at degree 8, measured ([p3-transfer-d8.txt](bench/results/p3-transfer-d8.txt), laptop, one
+thread, 1 in -> 2 out):
+
+| | degree 4 (today) | degree 8 |
+|---|---|---|
+| proven soundness | 83 bits | **131 bits** |
+| proof | 183 KB | 228 KB (+25%) |
+| make | 0.88 s | 1.15 s (+30%) |
+| check | 11 ms | 14 ms |
+| peak RAM | 21 MB | 24 MB |
+
+Measured on one rented server, both degrees on the same box ([p3-block-d4-vs-d8.txt](bench/results/p3-block-d4-vs-d8.txt),
+AMD EPYC 7502, 32 cores, 64 threads):
+
+| block proof | degree 4 (today) | degree 8 |
+|---|---|---|
+| proven soundness (weakest layer) | 67 bits | **128.7 bits** |
+| proof, 2 / 4 / 8 transactions | 350 / 351 / 356 KB | 525 / 528 / 531 KB (+50%) |
+| made in, 2 / 4 / 8 transactions | 10.7 / 18.6 / 32.2 s | 21.5 / 37.0 / 63.8 s (about 2x) |
+| check (block of 4, whole program) | 20-30 ms | 30-40 ms |
+| peak RAM, 4 / 8 transactions | 2.8 / 5.4 GB | 5.2 / 10.1 GB (about 2x) |
+| making the pinned verifier | 19 s | 37 s |
+| block test (changed statement refused) | passes | passes |
+
+Degree 8 doubles the proving time and memory and makes the block proof half as big again; it is still one proof of
+about half a megabyte per block, checked in tens of milliseconds. On the laptop (2 threads) a block of 4 took 280 s.
+
+## The canonical shape, measured at degree 4
+
+Measured with the canonical shape ([round8-full.txt](bench/results/round8-full.txt), a 22-core Xeon E5-2696 v4,
+44 threads): a block proof of 42 transactions is 341,586 bytes (347,186 before), folded in 154 s with 20.6 GB, and
+checked in 33 ms. In the full regtest test, monerod checked a block proof of 2 transactions in **38 ms**, against
+11.5 s before, when it had to make the verifier first; the verifier for 2 transactions was made ahead of time.

@@ -137,6 +137,18 @@ namespace pq_migration
     std::uint64_t pq_used_key_images;
     std::uint64_t pq_transfers;
     std::string pq_root;
+    // transfers whose own proof was dropped for a block proof, and the size of the log on disk
+    std::uint64_t pq_covered;
+    std::uint64_t log_bytes;
+  };
+
+  // pq_submit_cover: a block proof for transfers already in the PQ state
+  struct cover_result
+  {
+    std::uint64_t covered;
+    std::uint64_t log_bytes_before;
+    std::uint64_t log_bytes_after;
+    std::uint64_t verify_ms;
   };
 
   class manager
@@ -159,6 +171,9 @@ namespace pq_migration
     bool submit_aggregate(const std::vector<std::uint8_t>& proof,
                           const std::vector<std::vector<std::vector<std::uint8_t>>>& notes,
                           std::vector<aggregate_item>& items, std::uint64_t& verify_ms, std::string& error);
+    // a block proof (pq-block-aggregate) for transfers already in the PQ state: each of them must match a transfer
+    // there exactly; their own proofs are then dropped, and the block proof is checked in their place from now on
+    bool submit_cover(const std::vector<std::uint8_t>& proof, cover_result& result, std::string& error);
     bool get_outputs(std::uint64_t start, std::uint64_t count, std::vector<pq_output_entry>& outputs,
                      std::uint64_t& total, std::string& error);
     bool key_images_spent(const std::vector<std::string>& key_images, std::vector<bool>& spent, std::string& error);
@@ -177,6 +192,9 @@ namespace pq_migration
     bool apply_pq(const std::vector<PQHF16::PQTransaction>& transactions, bool write_log);
     bool apply_rollback(bool by_pq_merge, std::uint64_t merge_id, bool write_log);
     void write_log_record(std::uint8_t kind, const std::string& payload);
+    // the log again, block proofs first, with each covered transfer's proof replaced by a reference to its block
+    // proof (by the first key image of the transfer); written next to it, then renamed over it
+    bool rewrite_log(const std::map<std::vector<std::uint8_t>, std::vector<std::uint8_t>>& refs, std::string& error);
     void refresh_frozen();
     // the Merkle tree of PQ outputs, brought in line with these outputs (a prefix-extension of the last call, or rebuilt)
     void refresh_pq_tree(const std::vector<PQHF16::PQOwnedOutput>& outputs);
@@ -234,6 +252,8 @@ namespace pq_migration
     std::map<pq48, std::uint64_t> m_pq_roots;
     // transfers pq-verify proved, by Keccak of the proof bytes (an aggregate proves several)
     std::map<std::array<std::uint8_t, 32>, std::vector<proved_transfer>> m_verified_transfers;
+    // block proofs that replaced transfers' own proofs, by Keccak of the proof bytes
+    std::map<std::array<std::uint8_t, 32>, std::vector<std::uint8_t>> m_covers;
     std::uint64_t m_pq_transfers;
     std::uint64_t m_last_verify_ms;
 
