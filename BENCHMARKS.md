@@ -249,7 +249,8 @@ fits on a desktop; a server is only faster at making the block proofs.
 | on chain per transaction | 18.8 KB | 1.5 KB (the notes and statement; the proofs are about 24 bytes) |
 | chain growth a year | 208 GB | 17 GB, about 60% of today's 28 GB, computed |
 | full node in 5 years | 1.3 TB | 384 GB, computed |
-| to keep the πday up to date | - | one fold per new block: 9.4 s on average on an 80-thread server, measured over a full day; 11.6 s and 3.7 GB on a laptop, 2 threads (before the wider digest); anyone can do it, not only miners |
+| first, make each block's proof | 368 s for 42 transactions on a 72-thread server: more than a block time, so it is split across machines or mempool bundles (see "Which parts need several machines") | the same: a πday is made from the block proofs |
+| then, add it to the πday | - | one fold per new block: 9.4 s on average on an 80-thread server, measured over a full day; 11.6 s and 3.7 GB on a laptop, 2 threads (before the wider digest); anyone can do it, not only miners |
 | sync one year: checks | 263,000 block proofs | 365 πday proofs (40 ms each) |
 
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
