@@ -10,12 +10,11 @@ a miner, a cryptographer and a developer.
 - **PQ, one proof per block**: wallets make the same proof and nodes check it when it is relayed. The block producer
   then folds all of a block's proofs into one block proof, and only that one is kept on the chain.
 - **PQ, one proof per day**: as one proof per block, and each day's block proofs are then folded into one range
-  proof; nodes keep only that. Each block is still proven and checked as it arrives. The best of the four on size: chain growth about today's.
+  proof; nodes keep only that. Each block is still proven and checked as it arrives. The best of the four on size: chain growth below today's.
   Proposed as a later step in Ethereum's EIP-8288 ([see below](#from-lean-ethereum-one-proof-a-day-and-bundles-in-the-mempool)).
 
-All PQ designs are hash-based (Poseidon2 STARKs, no trusted setup), set for 128 bits by the usual count of FRI
-queries; strictly proven, that is only 67 to 83 bits (see the cryptographer table), less than Monero
-today. Volume is today's mainnet: 30,347 transactions a day, about 42 a block, held flat. A PQ transaction here is
+All PQ designs are hash-based (Poseidon2 STARKs, no trusted setup), proven to 128 bits or more on every layer (BCIKS20 in the
+Johnson regime, with a degree-8 extension field and 12-element Poseidon2 digests; see the cryptographer table). Volume is today's mainnet: 30,347 transactions a day, about 42 a block, held flat. A PQ transaction here is
 1 in -> 2 out. Every figure is measured (laptop: Intel i5-10210U, one thread; server: rented 36-core Xeon
 E5-2697 v4), or computed from measured sizes and times where it says "computed". Sources: [bench/results/](bench/results/);
 charts: [bench/charts.py](bench/charts.py). Earlier stages (SP1, 100-bit settings, rounds 1-5): [HISTORY.md](HISTORY.md).
@@ -289,7 +288,7 @@ checkpoints, so a real sync today is much faster than 40 h.
 | | Monero today | PQ (all designs) |
 |---|---|---|
 | hardness assumption | discrete log on Ed25519: broken by Shor's algorithm | collision resistance of Poseidon2 (proofs); Module-LWE (ML-KEM-768, notes) |
-| soundness | about 128 bits classical, none against a quantum computer | 128 bits by the usual count (FRI queries at the Johnson bound: blowup 16, 56 queries, 16 bits of grinding). **Strictly proven (BCIKS20, which adds a term for the field size): 83 bits for a transaction proof, 74 for a folding layer, 67 for the root layer.** The field (KoalaBear^4, about 2^124) is too small. **Fixed with a degree-8 field (about 2^248): 128.7 to 131 bits proven on every layer, and every proof (transaction, block, range, bundles) runs with it (see "Getting to 128 bits proven" below)** |
+| soundness | about 128 bits classical, none against a quantum computer | **128.7 to 131 bits proven on every layer** (BCIKS20 in the Johnson regime, with a degree-8 field, about 2^248, and 16 bits of grinding), and every proof (transaction, block, πday, bundles) runs with it; see "Getting to 128 bits proven" below. With the earlier degree-4 field (about 2^124) the same query counts proved only 67 to 83 bits |
 | bound used | - | the Johnson regime; not the conjectured "up to capacity" bound, refuted in ePrint 2025/2046 and 2026/782. The proven figures above are computed in [bench/results/soundness.txt](bench/results/soundness.txt) |
 | hash output | - | 12 KoalaBear elements (372 bits, 48 bytes) everywhere: the relation (width-32 Poseidon2), the STARK commitments, every recursion layer and the block chain (width-24 Poseidon2). About 186 bits of classical collision resistance by the generic bound, so the limit is Poseidon2's own 128-bit design target, not the digest; 124 bits quantum (BHT, which needs 2^124 quantum memory; NIST counts SHA-256 collisions as 128). It was 8 elements (124 bits classical), as in the #167 sketch |
 | zero-knowledge | ring signature (16 members) + RingCT | full: hiding FRI (salted Merkle commitments, random trace padding) on each transaction proof |
