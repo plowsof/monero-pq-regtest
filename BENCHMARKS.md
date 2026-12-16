@@ -250,6 +250,21 @@ fits on a desktop; a server is only faster at making the block proofs.
 | then, add it to the πday | - | 9.4 s a block on a server, 11.6 s and 3.7 GB on a laptop; anyone can do it |
 | sync one year: checks | 263,000 block proofs | 365 πday proofs (40 ms each) |
 
+Why a day: a longer period saves almost nothing on the chain (a πday is 723 KB whatever it covers: 6-month proofs
+would save about 263 MB a year) and costs every node disk while it waits, since block proofs are only dropped when
+the period's proof covers them. Computed at today's volume:
+
+| period | held until it is covered (block proofs made) | if nobody makes block proofs (transactions' own proofs) |
+|---|---|---|
+| **a day** | **about 520 MB** | about 8.8 GB |
+| a month | about 16 GB | about 260 GB |
+| 6 months | about 95 GB | about 1.6 TB |
+
+A longer period also loses more if its prover fails, needs a few more levels of recursion (about 17 instead of 10),
+and makes the per-block-size verifier unworkable. For a faster sync than 365 checks a year, day proofs can later be
+folded into a proof per year (365 folds, about an hour of work a year), while nodes still drop block proofs daily.
+Not built.
+
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
 1 in -> 2 out transaction; each extra output adds 11 bytes of notes, and each extra recipient a 1,155-byte ciphertext and header.
 
