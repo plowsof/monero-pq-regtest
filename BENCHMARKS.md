@@ -197,6 +197,32 @@ same question open. Options for MRL, none built here:
 
 Mining itself is unchanged in all of them: RandomX on a CPU with 2 GB. Proving is a separate role.
 
+**Which parts need several machines, and how others split proving.** Only one step is too big for one box:
+
+| step | who | split across machines? | at today's volume |
+|---|---|---|---|
+| transfer proof | the sender's wallet | no need: 1.0 s on a laptop | one per wallet |
+| block proof | anyone | yes, three ways: blocks are independent (each needs only the previous block's chain end, which any node computes); within a block, folding is a tree whose pairs are independent; and mempool bundles split it among relays | about 4 servers like ours taking turns on blocks, or 4 bundle makers and the miner |
+| adding it to the day's proof | anyone | no need: 9.4 s a block on one machine, a desktop with 3.7 GB | one machine |
+| checking | every node | no need: 40-54 ms a proof | - |
+
+Coordinating them needs no trust: a proof checks itself, so a wrong one is refused in 54 ms and costs its maker the
+work. What has to be agreed is who does which part, and who pays. Other projects that already split proving among
+independent provers (none of them ported here; vendor figures as reported):
+
+| project | how work is shared out | how provers are paid | fits Monero? |
+|---|---|---|---|
+| [Mina](https://docs.minaprotocol.com/mina-protocol/snark-workers) ([snarketplace](https://minaprotocol.com/blog/what-are-snark-workers-and-the-snarketplace)) | anyone runs a SNARK worker and proves pending transactions; a block producer must include proofs for as many transactions as it adds | block producers buy the cheapest proofs peer to peer; the protocol sets no price | the closest match, but it makes block producers buy proofs, so it changes mining |
+| [Aztec](https://docs.aztec.network/network/testnet/concepts/architecture/proving-coordination) | the proposers of the next epoch accept binding quotes to prove the last one; the prover has until the end of the next epoch. A [later proposal](https://forum.aztec.network/t/update-on-proving-coordination/7938) lets anyone submit proofs, several per epoch | quote price; in the proposal, rewards split among everyone who proves in time | close: proofs lag by an epoch, as πday lags by a day |
+| [Succinct Prover Network](https://docs.succinct.xyz/docs/protocol/spn/auction) | requests go to a reverse auction among provers; [stake](https://docs.succinct.xyz/docs/protocol/spn/staking) limits how many auctions a prover joins | the lowest bid, in its token | a general market; Monero would be one customer |
+| [Boundless](https://docs.boundless.network/developers/proof-lifecycle) (RISC Zero) | requestors post jobs; provers lock slashable collateral and claim them | paid when the proof checks, in proportion to the proven cycles | the same |
+| Ethereum [real-time proving](https://blog.ethereum.org/2025/07/10/realtime-proving) | one operator splits each 12-second block across a GPU cluster: [SP1 Hypercube](https://blog.succinct.xyz/real-time-proving-16-gpus/) reports 99.7% of blocks under 12 s on 16 RTX 5090s | not a market: shows the split inside one cluster | shows GPUs could replace our 4 CPU servers; nothing here runs on a GPU |
+| [EIP-8288](https://eips.ethereum.org/EIPS/eip-8288) mempool aggregation | nodes fold the transactions they hold and relay the bundles | not specified | built here: the bundles above |
+
+For Monero the nearest fit is the Aztec style: proofs lag the chain, anyone may submit one, and nothing waits for
+it. A block's pairs could also be shared out the way P2Pool shares out mining, on a sidechain, with no coordinator.
+Neither is built.
+
 Both use the same parameters as the rest of this page:
 
 **One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
