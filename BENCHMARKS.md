@@ -59,8 +59,8 @@ proof systems this PoC chose. "Proof in every transaction" is the simplest; the 
 | on chain per transaction | 1.5 KB | 186 KB | 9.6 KB | **1.4 KB**, computed (notes and statement; the proofs are about 11 bytes) |
 | chain growth a year | 28 GB | 2.1 TB | 107 GB, computed | **16 GB**, computed |
 | a wallet makes a transaction in | **0.06 s** | 0.9 s | 0.9 s | 0.9 s |
-| a node checks | 13 ms a transaction | **11 ms** a transaction | 11 ms a relayed transaction; 25-33 ms a block, with the verifier for its number of transactions, made once ahead of time | the same as it happens; a new node syncing checks one range proof a day (18 ms each) |
-| sync one year: proofs to check | 11.1 million transactions | 11.1 million proofs | 263,000 block proofs | **365 range proofs** |
+| a node checks | 13 ms a transaction | **11 ms** a transaction | 11 ms a relayed transaction; 25-33 ms a block, with the verifier for its number of transactions, made once ahead of time | the same as it happens; a new node syncing checks one πday a day (18 ms each) |
+| sync one year: proofs to check | 11.1 million transactions | 11.1 million proofs | 263,000 block proofs | **365 πday proofs** |
 | the miner's extra work per block | **none** | **none** | about 2 minutes on a 36-core server | the same, plus about 3 s on a 72-thread server to fold the block into the day's proof (anyone can do this, not only the miner) |
 | code to trust | today's | + a STARK prover (unaudited) | + a recursion library (unaudited, patched) | the same as one proof per block |
 | runs in monerod | yes | yes, end to end on regtest | the block proof is submitted and checked through monerod (RPC); not yet part of the block format | built and tested in the prover library (a full day: 720 blocks into one proof); not in monerod yet |
@@ -72,12 +72,12 @@ chain would grow about 70 times faster than today.
 proving on a server, adds a second, larger body of unaudited code, and means an old transaction's own proof can no
 longer be re-checked, only its block's proof (which proves the same thing).
 
-**One proof per day** (each block still proven on arrival, one range proof a day kept) brings chain growth below today's (16 GB a year against 28 GB) for little extra
+**One proof per day** (each block still proven on arrival, one πday a day kept) brings chain growth below today's (16 GB a year against 28 GB) for little extra
 work, and a new node checks 365 proofs for a year of history instead of 263,000. What is left on the chain is each
 transaction's public data, mostly its ML-KEM notes; the proofs are about 11 bytes a transaction. EIP-8288 keeps
 its block proofs out of the block body partly to leave room for exactly this ("proofs covering a range of blocks");
 Mina, Celo Plumo and Scroll build proofs over many blocks in other settings (citations below). Still to do: one
-fixed verifier for every range proof, folding only blocks deep enough not
+fixed verifier for every πday, folding only blocks deep enough not
 to be reorganised, and a place for it in monerod.
 
 ![How the two PQ designs handle a transaction](bench/charts/how-it-works.png)
@@ -94,7 +94,7 @@ mentioned there, in its reason for keeping the proof out of the block body:
 > changes to how proofs are aggregated, such as proofs covering a range of blocks, without changing the block body
 > format. ([EIP-8288](https://eips.ethereum.org/EIPS/eip-8288#why-recursive-starks), Rationale, "Why recursive STARKs?")
 
-The range proof here is our build of that idea. Others have built proofs over many blocks, none of them
+The day proof here, πday, is our build of that idea. Others have built proofs over many blocks, none of them
 post-quantum or for a private coin's transactions:
 
 - [Mina](https://minaprotocol.com/blog/22kb-sized-blockchain-a-technical-reference): the whole chain, genesis to
@@ -120,9 +120,10 @@ proof here, the proofs travel beside the block, and a server-class prover makes 
 keeps a proof in every transaction and adds an optional aggregate πagg, folded "together with the previous aggregated
 proof", that "can lag behind the chain tip"; new nodes check the latest πagg and the transaction proofs after it.
 Lean Ethereum does not do this: its recursion aggregates the signatures of one slot, not history. The one-proof-a-day
-design is πagg with two choices made:
+design is πagg with two choices made. We call its proofs πblock (one block's transactions) and πday (720 blocks,
+folded from that day's πblock proofs); π is the usual symbol for a proof, as in πagg:
 
-| | πagg (#167) | one proof per day (here) |
+| | πagg (#167) | πday (here) |
 |---|---|---|
 | depth of recursion | unbounded: each πagg folds the previous one. krado-dev (#167): "Unbounded recursion is a heuristic assumption for us too" | bounded: each day is its own proof, folded as a balanced tree, so about 20 layers from a transaction proof to the day's proof (about 8 within a block of 42, 10 for 720 blocks, a few to close); a year is 365 proofs, not one chain of them |
 | transaction proofs once covered | not said | dropped: only the day's proof is kept |
@@ -194,8 +195,8 @@ Mining itself is unchanged in all of them: RandomX on a CPU with 2 GB. Proving i
 Both use the same parameters as the rest of this page:
 
 **One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
-ended, so block proofs in a row fold into one proof for the whole range. A range proof is the same size whatever
-it covers, so one a day replaces 720 block proofs. Nodes keep a block's proof only until a range proof covers it.
+ended, so block proofs in a row fold into one proof for the whole range. A πday is the same size whatever
+it covers, so one a day replaces 720 block proofs. Nodes keep a block's proof only until a πday covers it.
 
 A full day, measured ([p3-range-720.txt](bench/results/p3-range-720.txt), a 72-thread Xeon E5-2697 v4 server, blocks
 of 2 transactions): 720 blocks folded into one proof of **346 KB**, replacing 248 MB of block proofs, and checked in
@@ -204,13 +205,13 @@ the day's proof was finished in 15 s. Peak memory 21.5 GB. Before folding, a blo
 out of order are refused; the circuit itself refuses blocks whose chains do not join; the finished proof refuses a
 block left out, a block twice, blocks swapped, another start and a forged count.
 
-| | one proof per block | + one range proof a day |
+| | one proof per block | + one πday a day |
 |---|---|---|
 | on chain per transaction | 9.6 KB | 1.4 KB (the notes and statement; the proofs are about 11 bytes) |
 | chain growth a year | 107 GB | 16 GB, about half of today's 28 GB, computed |
 | full node in 5 years | 834 GB | 378 GB, computed |
-| to keep the range proof up to date | - | one fold per new block: 2.8 s on average on a 72-thread server, measured over a full day; anyone can do it, not only miners |
-| sync one year: checks | 263,000 block proofs | 365 range proofs (18 ms each) |
+| to keep the πday up to date | - | one fold per new block: 2.8 s on average on a 72-thread server, measured over a full day; anyone can do it, not only miners |
+| sync one year: checks | 263,000 block proofs | 365 πday proofs (18 ms each) |
 
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
 1 in -> 2 out transaction; each extra output adds 11 bytes of notes, and each extra recipient a 1,155-byte ciphertext and header.
@@ -345,8 +346,8 @@ AMD EPYC 7502, 32 cores, 64 threads):
 Degree 8 doubles the proving time and memory and makes the block proof half as big again; it is still one proof of
 about half a megabyte per block, checked in tens of milliseconds. On the laptop (2 threads) a block of 4 took 280 s.
 
-Range proofs and bundles work at degree 8 too ([p3-range-bundles-d8.txt](bench/results/p3-range-bundles-d8.txt),
-laptop, 2 threads): a range proof over 3 blocks is 524 KB, checked in 36 ms, and refuses a block left out, a block
+Day proofs (πday) and bundles work at degree 8 too ([p3-range-bundles-d8.txt](bench/results/p3-range-bundles-d8.txt),
+laptop, 2 threads): a πday-style proof over 3 blocks is 524 KB, checked in 36 ms, and refuses a block left out, a block
 twice, blocks swapped or out of order, another start and a forged count; a block from 2 bundles is 521 KB, checked
 in 63 ms, and refuses the bundles in another order. So every proof in the design can now be made at 128 bits proven.
 
@@ -375,7 +376,7 @@ takes 25-33 ms. Before this, every new mix of shapes needed a new verifier, whic
 The canonical shape costs little: 185 KB and 0.9 s per transaction instead of 182 KB and 0.74 s, because 4 inputs
 and 16 outputs fit in the 256 rows every proof uses anyway. A transaction with more than 4 inputs is split in two.
 Ethereum goes further with one verifier for every aggregate (`AGGREGATED_VK` in EIP-8288); the recursion library used
-here has no such mode. Range proofs and mempool bundles still need the same work: their verifiers depend on the
+here has no such mode. Day proofs and mempool bundles still need the same work: their verifiers depend on the
 numbers of transactions in each block or bundle.
 
 Measured with the canonical shape ([round8-full.txt](bench/results/round8-full.txt), a 22-core Xeon E5-2696 v4,
