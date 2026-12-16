@@ -28,21 +28,23 @@ TX_DAY, DAY_TODAY, NODE_NOW = 30347, 77.06e6, 299.2e9
 BLOCKS_DAY = 720
 # A 1 in -> 2 out transaction. Today: 1,507 bytes (regtest), check 13 ms, make 60 ms, 12 MB (pq-bench, laptop).
 TODAY_TX, TODAY_CHECK, TODAY_MAKE, TODAY_RAM = 1507, 0.013, 0.060, 12e6
-# Dedicated STARK in the canonical shape (p3-transfer-canonical.txt, laptop, 1 thread, 1 in -> 2 out): 185,246 B proof,
-# 0.958 s, 11.2 ms, 21 MB; plus the notes (notes.txt: one X-Wing ciphertext, an address tag, 11 bytes an output: 1,158 B for
-# 2 outputs) and the statement kept with the outputs (232 B).
-PQ_PROOF, PQ_MAKE, PQ_CHECK, PQ_RAM = 185246, 0.958, 0.0112, 21e6
-NOTES, STATEMENT = 1158, 232
+# Dedicated STARK, degree 8, 12-element digests (p3-transfer-wide.txt, laptop, 1 thread, 1 in -> 2 out): 287,526 B proof
+# (mean of 3), 0.995 s, 14.7 ms, 28 MB; plus the notes (notes.txt: one X-Wing ciphertext, an address tag, 11 bytes an
+# output: 1,158 B for 2 outputs) and the statement kept with the outputs (344 B: six 48-byte values, the fee, the root).
+PQ_PROOF, PQ_MAKE, PQ_CHECK, PQ_RAM = 287526, 0.995, 0.0147, 28e6
+NOTES, STATEMENT = 1158, 344
 EVERY_TX = PQ_PROOF + NOTES
-# Block proof at 128 bits (p3-block-128.txt): 347,186 bytes for 42 transfers; checked in 24.7 ms.
-BLOCK_PROOF, BLOCK_CHECK = 347186, 0.0247
+# Block proof, degree 8, 12-element digests (p3-block42-bundles-wide.txt): 727,964 bytes for 42 transfers; checked in 53.9 ms.
+BLOCK_PROOF, BLOCK_CHECK = 727964, 0.0539
 BLOCK_TX = BLOCK_PROOF / (TX_DAY / BLOCKS_DAY) + NOTES + STATEMENT
 # Scanning (laptop, 1 thread): today 135 us for a 2-output transaction that is not ours (scan.txt); PQ 64 us
 # (notes.txt: one X25519 for the view tags, and the self view tags).
 TODAY_SCAN, PQ_SCAN = 135.3e-6, 64.5e-6
-# Block producer, 42 transfers (p3-block-128.txt, 36-core Xeon E5-2697 v4): 106 s with pairs in parallel; folding as
-# they arrive: 199.6 s spread before the last transfer, 19.9 s after it.
-FOLD_PARALLEL, FOLD_TAIL, FOLD_BEFORE = 106.2, 19.9, 199.6
+# Block producer, 42 transfers (p3-block42-bundles-wide.txt, 36-core Xeon E5-2697 v4): 368 s with pairs in parallel;
+# folding as they arrive: 647.1 s spread before the last transfer, 64.1 s after it.
+FOLD_PARALLEL, FOLD_TAIL, FOLD_BEFORE = 368.1, 64.1, 647.1
+# From 4 bundles of 10 made in parallel by others: 115 s a bundle (slowest 120.0 s), then 58.9 s for the miner.
+BUNDLE_MAKE, BUNDLE_MINER = 115.2, 58.9
 BLOCK_TIME = 120.0
 NET = 100e6 / 8  # 100 Mbit/s, bytes a second
 
@@ -54,12 +56,12 @@ def per_year(tx_bytes, block_bytes=0):
 YEAR_TODAY = DAY_TODAY * 365
 YEAR_EVERY = per_year(EVERY_TX)
 YEAR_BLOCK = per_year(NOTES + STATEMENT, BLOCK_PROOF)
-# One range proof a day replacing the day's block proofs (p3-range.txt: 340,370 bytes for 16 blocks, size flat).
-RANGE_PROOF = 340370
+# One πday a day replacing the day's block proofs (p3-range-720-wide.txt: 723,260 bytes for 720 blocks).
+RANGE_PROOF = 723260
 YEAR_RANGE = per_year(NOTES + STATEMENT) + 365 * RANGE_PROOF
 RANGE_TX = YEAR_RANGE / (TX_DAY * 365)
 YEAR_80K = per_year(80e3)  # what-if: a whole transaction of 80 KB, proof in every transaction
-RANGE_CHECK = 0.0180  # p3-range-720.txt, server, a full day
+RANGE_CHECK = 0.0400  # p3-range-720-wide.txt, server, a full day
 
 
 def human_bytes(b):
@@ -156,7 +158,7 @@ def chain_growth():
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year). One proof per day: blocks still proven and\nchecked as they arrive, one proof a day kept. A proof in every tx folded daily gives the same line.", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB.\n"
-             "PQ: 1 in -> 2 out, notes 1,158 B (notes.txt); p3-transfer-canonical.txt, p3-block-128.txt, p3-range-720.txt.", fontsize=8.5, color=TEXT2)
+             "PQ: 1 in -> 2 out, notes 1,158 B (notes.txt); p3-transfer-wide.txt, p3-block42-bundles-wide.txt, p3-range-720-wide.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)
@@ -174,8 +176,8 @@ def wallet():
              human_seconds),
             ("Size of the transaction sent", [(N_TODAY, TODAY_TX, TODAY), (N_PQ, EVERY_TX, EVERY)], human_bytes),
         ],
-        "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-canonical.txt\n"
-        "(dedicated STARK, canonical shape), notes.txt (X-Wing, one ciphertext a transaction).",
+        "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-wide.txt\n"
+        "(dedicated STARK, degree 8, 12-element digests), notes.txt (X-Wing, one ciphertext a transaction).",
     )
 
 
@@ -183,7 +185,8 @@ def node():
     sync = lambda year_bytes, check_s: year_bytes / NET + check_s  # noqa: E731
     panels(
         "node.png",
-        "Node: chain growth 70x today with a proof in every transaction, 4x per block, 1x per day",
+        f"Node: chain growth against today: {YEAR_EVERY / YEAR_TODAY:.0f}x, {YEAR_BLOCK / YEAR_TODAY:.0f}x per block, "
+        f"{YEAR_RANGE / YEAR_TODAY:.1f}x per day",
         "Today's volume: 30,347 transactions a day, 42 a block",
         [
             ("On chain per transaction", [(N_TODAY, TODAY_TX, TODAY), (N_EVERY, EVERY_TX, EVERY),
@@ -210,17 +213,19 @@ def miner():
         ("Fold 42 proofs once the block is full", FOLD_PARALLEL),
         ("Fold as transactions arrive: work before the last one", FOLD_BEFORE),
         ("Fold as transactions arrive: left after the last one", FOLD_TAIL),
+        ("4 bundles of 10, made by others in parallel: each", BUNDLE_MAKE),
+        ("4 bundles of 10: the miner's work", BUNDLE_MINER),
     ]
-    fig, ax = plt.subplots(figsize=(9.6, 3.6), dpi=150)
+    fig, ax = plt.subplots(figsize=(9.6, 4.4), dpi=150)
     ys = list(range(len(rows)))[::-1]
     for y, (label, v) in zip(ys, rows):
         ax.barh(y, v, height=0.5, color=BLOCK, zorder=2)
-        ax.text(v + 3, y, human_seconds(v), va="center", fontsize=10.5, fontweight="bold", color=INK)
+        ax.text(v + 8, y, f"{v:,.0f} s", va="center", fontsize=10.5, fontweight="bold", color=INK)
     ax.axvline(BLOCK_TIME, color=INK, lw=1.2, ls=(0, (4, 3)), zorder=3)
-    ax.text(BLOCK_TIME + 2, len(rows) - 0.45, "block time, 2 min", fontsize=9.5, color=INK, va="bottom")
+    ax.text(BLOCK_TIME + 6, len(rows) - 0.45, "block time, 2 min", fontsize=9.5, color=INK, va="bottom")
     ax.set_yticks(ys)
     ax.set_yticklabels([r[0] for r in rows], fontsize=10.5)
-    ax.set_xlim(0, 240)
+    ax.set_xlim(0, 760)
     ax.set_ylim(-0.6, len(rows) - 0.1)
     ax.set_xlabel("seconds", color=TEXT2, fontsize=9.5)
     style(ax)
@@ -228,10 +233,11 @@ def miner():
              fontweight="bold", va="top")
     fig.text(0.012, 0.88, "A 42-transaction block on a rented 36-core server (about $0.14 an hour); "
              "proof-of-work is unchanged", fontsize=10, color=TEXT2, va="top")
-    fig.text(0.012, 0.012, "p3-block-128.txt, Xeon E5-2697 v4. Folding as they arrive spends 200 s per 120 s block: "
-             "this server cannot keep up that way; one 1.7x faster can.",
+    fig.text(0.012, 0.012, f"p3-block42-bundles-wide.txt, Xeon E5-2697 v4. One server folding alone spends "
+             f"{FOLD_BEFORE:.0f} s per 120 s block and cannot keep up;\nbundles of 10 folded by relays in parallel fit: "
+             f"{BUNDLE_MAKE:.0f} s each, then {BUNDLE_MINER:.0f} s for the miner.",
              fontsize=8.5, color=TEXT2)
-    fig.tight_layout(rect=(0, 0.06, 1, 0.84))
+    fig.tight_layout(rect=(0, 0.09, 1, 0.86))
     fig.savefig(os.path.join(OUT, "miner.png"), facecolor="white")
     plt.close(fig)
 
@@ -266,15 +272,15 @@ def how_it_works():
 
     rows = [
         (31, EVERY, N_EVERY, [
-            ("Wallet", "makes a STARK proof\n185 KB, 0.9 s, laptop"),
-            ("Every node", "checks it as it relays\n11 ms"),
+            ("Wallet", f"makes a STARK proof\n{human_bytes(PQ_PROOF)}, {PQ_MAKE:.1f} s, laptop"),
+            ("Every node", f"checks it as it relays\n{human_seconds(PQ_CHECK)}"),
             ("Miner", "puts the transactions\nin a block, as today"),
-        ], ("Chain keeps", "every proof:\n186 KB a transaction\n2.1 TB a year"), "none"),
+        ], ("Chain keeps", f"every proof:\n{human_bytes(EVERY_TX)} a transaction\n{human_bytes(YEAR_EVERY)} a year"), "none"),
         (6, BLOCK, N_BLOCK, [
-            ("Wallet", "makes the same proof\n185 KB, 0.9 s, laptop"),
-            ("Every node", "checks it as it relays\n11 ms"),
-            ("Miner", "folds the block's 42 proofs\ninto one: 106 s, 36 cores"),
-        ], ("Chain keeps", "one 347 KB block proof\n+ notes: 9.6 KB a tx\n107 GB a year"), "block"),
+            ("Wallet", f"makes the same proof\n{human_bytes(PQ_PROOF)}, {PQ_MAKE:.1f} s, laptop"),
+            ("Every node", f"checks it as it relays\n{human_seconds(PQ_CHECK)}"),
+            ("Miner", f"folds the block's 42 proofs\ninto one: {BUNDLE_MINER:.0f} s from\n4 bundles, 36 cores"),
+        ], ("Chain keeps", f"one {human_bytes(BLOCK_PROOF)} block proof\n+ notes: {human_bytes(BLOCK_TX)} a tx\n{human_bytes(YEAR_BLOCK)} a year"), "block"),
     ]
     for y, colour, name, steps, keep, _ in rows:
         ax.text(1, y + 14.5, name, fontsize=12, fontweight="bold", color=colour, va="bottom")
@@ -284,14 +290,14 @@ def how_it_works():
         for x in xs:
             arrow(x + 19.6, x + 23.4, y + 6)
         box(70.4, y, 21, 12, keep[0], keep[1], colour, fill="#f4f8fd" if colour == BLOCK else "#f1faf6")
-    ax.text(97, 46, "Same PQ protection in both:\n\n- every transaction proven\n  by a hash-based STARK,\n  128 bits by query count;\n  proven at degree 8\n  (sizes +25-50%)\n"
+    ax.text(97, 46, "Same PQ protection in both:\n\n- every transaction proven\n  by a hash-based STARK,\n  128 bits proven on\n  every layer\n  (degree 8, 12-element\n  digests)\n"
             "- no elliptic curves\n- zero-knowledge proofs,\n  ML-KEM-768 notes\n\nOnly what is stored differs.",
             fontsize=9.2, color=INK, va="top", linespacing=1.35)
     ax.text(97, 17.5, "Per block costs:\n\n- a server for the miner\n- more unaudited code\n- relay traffic unchanged\n"
-            "  (5.7 GB a day)\n- an old tx's own proof\n  is gone", fontsize=9.2, color=INK, va="top", linespacing=1.35)
+            f"  ({human_bytes(TX_DAY * EVERY_TX)} a day)\n- an old tx's own proof\n  is gone", fontsize=9.2, color=INK, va="top", linespacing=1.35)
     fig.text(0.012, 0.975, "How the two post-quantum designs handle a transaction", fontsize=13.5, fontweight="bold",
              va="top")
-    fig.text(0.012, 0.93, "Today's volume: about 42 transactions a block. The block proof is checked in 25 ms and "
+    fig.text(0.012, 0.93, f"Today's volume: about 42 transactions a block. The block proof is checked in {human_seconds(BLOCK_CHECK)} and "
              "only fits that block's exact transactions.", fontsize=10, color=TEXT2, va="top")
     fig.subplots_adjust(left=0.01, right=0.99, top=0.88, bottom=0.01)
     fig.savefig(os.path.join(OUT, "how-it-works.png"), facecolor="white")

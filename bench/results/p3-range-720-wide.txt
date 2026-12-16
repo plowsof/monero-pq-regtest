@@ -1,0 +1,13 @@
+πday: one proof for 720 blocks (a full day) of 2 transfers each, degree 8 (128 bits proven), 12-element digests
+vast.ai box: 2x Xeon E5-2673 v4 (80 threads), 251 GB; 16 Dec 2026; commit 2725f96; RANGE_BATCH=8 examples/range 720 2
+
+== range 720 blocks of 2 transfers
+refused before folding: a block left out, a block twice, blocks out of order
+refused in the circuit: blocks whose chains do not join (the prover returned an error: StateTransition(DiscontinuousState { coefficient: 0 }); 146.3ms)
+refused by the range proof: a block left out, a block twice, blocks swapped, another start, a forged count
+range proof: 723260 bytes for 720 blocks (1440 transfers), replacing 519556734 bytes of block proofs; check 40.0ms
+making the block proofs: 14409.3s (20.01s a block); folding each new block in: 9.38s on average, 108.5s at most; after the last block: 52.5s; total 21221.0s
+wall_21222.27_s_peak_58447896_KB
+EXIT=0
+
+Before the wider digest (p3-range-720.txt, 72-thread server): 340370 bytes, check 18 ms, 2.8 s a fold on average.
