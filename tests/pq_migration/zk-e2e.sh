@@ -328,7 +328,7 @@ NOTE_BYTES=$(grep -o 'note_bytes [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{
   echo
   echo "Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path"
   echo "(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key"
-  echo "images and the amount balance. A transfer output has a $(( 1088 + 72 + 16 ))-byte ML-KEM-768 note for its owner;"
+  echo "images and the amount balance. A transfer carries one X-Wing ciphertext and 11 bytes per output (1,158 bytes for 2 outputs);"
   echo "a migration output has a 40-byte self-note (the default wallet's two: ${NOTE_BYTES} bytes), bound by the proof."
   echo "monerod checks a proof by running pq-verify (program start and check, verifying key cached): ${VERIFY_MS} ms."
   echo "Restart with $ZK_BEFORE migrations and $TX_BEFORE transfers in the log, all proofs checked again: ${replay_ms} ms."
