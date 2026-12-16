@@ -318,7 +318,12 @@ if [ -x "$ZK/pq-block-aggregate" ] && [ -x "$ZK/pq-block-verify" ]; then
   R=$(dfile "$DATA/cover.req")
   [ "$(jq '.result.covered' <<<"$R")" = 2 ] || { echo "$R" | head -c 800; fail "the cover was refused"; }
   LOG_BEFORE=$(jq '.result.log_bytes_before' <<<"$R"); LOG_AFTER=$(jq '.result.log_bytes_after' <<<"$R")
-  [ "$LOG_AFTER" -lt "$LOG_BEFORE" ] || fail "the log did not shrink: $LOG_BEFORE -> $LOG_AFTER bytes"
+  # each transfer's own proof leaves the log and a 40-byte reference takes its place; the block proof is kept once
+  # (a record: 1 byte of kind, 8 of length). With 2 transfers the block proof is the bigger: it pays from 3 on.
+  P1=$(jq '.params.proof | length / 2' "$DATA/cov1.req"); P2=$(jq '.params.proof | length / 2' "$DATA/cov2.req")
+  PB=$(jq '.params.proof | length / 2' "$DATA/cov.req")
+  WANT=$(( LOG_BEFORE - (P1 - 40) - (P2 - 40) + 9 + PB ))
+  [ "$LOG_AFTER" = "$WANT" ] || fail "the log is $LOG_AFTER bytes after the cover, not $WANT: the transfers' own proofs were not dropped"
   COVERED=$(jq '.result.pq_covered' <<<"$(d pq_migration_info '{}')")
   [ "$COVERED" = 2 ] || fail "pq_covered is $COVERED, not 2"
   [ "$(bal alice)" = "$A3" ] && [ "$(bal carol)" = "$C1" ] || fail "balances after the cover"
@@ -327,7 +332,7 @@ if [ -x "$ZK/pq-block-aggregate" ] && [ -x "$ZK/pq-block-verify" ]; then
   jq -c '{jsonrpc:"2.0",id:0,method:"pq_submit_cover",params:{proof:.params.proof}}' "$DATA/tx2.req" > "$DATA/cover-single.req"
   R=$(dfile "$DATA/cover-single.req")
   jq -e '.error.message | test("not a block proof")' <<<"$R" >/dev/null || { echo "$R" | head -c 500; fail "a transfer proof was taken as a cover"; }
-  ok "pruning: a block proof covers 2 transfers merged alone; the log went from $LOG_BEFORE to $LOG_AFTER bytes; the same cover again and a transfer proof as a cover refused"
+  ok "pruning: a block proof ($PB bytes) covers 2 transfers merged alone; their own proofs ($P1 + $P2 bytes) left the log; the same cover again and a transfer proof as a cover refused; covered transfers checked against the block proof after the restart"
 else
   echo "skip: block proof (pq-block-aggregate and pq-block-verify not in $ZK)"
 fi
