@@ -43,7 +43,7 @@ TODAY_SCAN, PQ_SCAN = 135.3e-6, 64.5e-6
 # Block producer, 42 transfers (p3-block42-bundles-wide.txt, 36-core Xeon E5-2697 v4): 368 s with pairs in parallel;
 # folding as they arrive: 647.1 s spread before the last transfer, 64.1 s after it.
 FOLD_PARALLEL, FOLD_TAIL, FOLD_BEFORE = 368.1, 64.1, 647.1
-# From 4 bundles of 10 made in parallel by others: 115 s a bundle (slowest 120.0 s), then 58.9 s for the miner.
+# From 4 bundles of 10 made in parallel by others: 115 s a bundle (slowest 120.0 s), then 58.9 s to join them.
 BUNDLE_MAKE, BUNDLE_MINER = 115.2, 58.9
 BLOCK_TIME = 120.0
 NET = 100e6 / 8  # 100 Mbit/s, bytes a second
@@ -214,7 +214,7 @@ def miner():
         ("Fold as transactions arrive: work before the last one", FOLD_BEFORE),
         ("Fold as transactions arrive: left after the last one", FOLD_TAIL),
         ("4 bundles of 10, made by others in parallel: each", BUNDLE_MAKE),
-        ("4 bundles of 10: the miner's work", BUNDLE_MINER),
+        ("4 bundles of 10: joining them", BUNDLE_MINER),
     ]
     fig, ax = plt.subplots(figsize=(9.6, 4.4), dpi=150)
     ys = list(range(len(rows)))[::-1]
@@ -229,13 +229,13 @@ def miner():
     ax.set_ylim(-0.6, len(rows) - 0.1)
     ax.set_xlabel("seconds", color=TEXT2, fontsize=9.5)
     style(ax)
-    fig.text(0.012, 0.97, "Miner: the work one proof per block adds (none in the other designs)", fontsize=13.5,
+    fig.text(0.012, 0.97, "Prover: the work one proof per block adds (mining is unchanged)", fontsize=13.5,
              fontweight="bold", va="top")
     fig.text(0.012, 0.88, "A 42-transaction block on a rented 36-core server (about $0.14 an hour); "
              "proof-of-work is unchanged", fontsize=10, color=TEXT2, va="top")
     fig.text(0.012, 0.012, f"p3-block42-bundles-wide.txt, Xeon E5-2697 v4. One server folding alone spends "
              f"{FOLD_BEFORE:.0f} s per 120 s block and cannot keep up;\nbundles of 10 folded by relays in parallel fit: "
-             f"{BUNDLE_MAKE:.0f} s each, then {BUNDLE_MINER:.0f} s for the miner.",
+             f"{BUNDLE_MAKE:.0f} s each, then {BUNDLE_MINER:.0f} s to join them.",
              fontsize=8.5, color=TEXT2)
     fig.tight_layout(rect=(0, 0.09, 1, 0.86))
     fig.savefig(os.path.join(OUT, "miner.png"), facecolor="white")
@@ -279,7 +279,7 @@ def how_it_works():
         (6, BLOCK, N_BLOCK, [
             ("Wallet", f"makes the same proof\n{human_bytes(PQ_PROOF)}, {PQ_MAKE:.1f} s, laptop"),
             ("Every node", f"checks it as it relays\n{human_seconds(PQ_CHECK)}"),
-            ("Miner", f"folds the block's 42 proofs\ninto one: {BUNDLE_MINER:.0f} s from\n4 bundles, 36 cores"),
+            ("Prover (anyone)", f"folds the block's 42 proofs\ninto one: {BUNDLE_MINER:.0f} s from\n4 bundles, 36 cores"),
         ], ("Chain keeps", f"one {human_bytes(BLOCK_PROOF)} block proof\n+ notes: {human_bytes(BLOCK_TX)} a tx\n{human_bytes(YEAR_BLOCK)} a year"), "block"),
     ]
     for y, colour, name, steps, keep, _ in rows:
@@ -293,7 +293,7 @@ def how_it_works():
     ax.text(97, 46, "Same PQ protection in both:\n\n- every transaction proven\n  by a hash-based STARK,\n  128 bits proven on\n  every layer\n  (degree 8, 12-element\n  digests)\n"
             "- no elliptic curves\n- zero-knowledge proofs,\n  ML-KEM-768 notes\n\nOnly what is stored differs.",
             fontsize=9.2, color=INK, va="top", linespacing=1.35)
-    ax.text(97, 17.5, "Per block costs:\n\n- a server for the miner\n- more unaudited code\n- relay traffic unchanged\n"
+    ax.text(97, 17.5, "Per block costs:\n\n- servers for provers\n  (mining unchanged)\n- more unaudited code\n- relay traffic unchanged\n"
             f"  ({human_bytes(TX_DAY * EVERY_TX)} a day)\n- an old tx's own proof\n  is gone", fontsize=9.2, color=INK, va="top", linespacing=1.35)
     fig.text(0.012, 0.975, "How the two post-quantum designs handle a transaction", fontsize=13.5, fontweight="bold",
              va="top")
