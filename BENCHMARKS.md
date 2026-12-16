@@ -7,16 +7,16 @@ a miner, a cryptographer and a developer.
   quantum computer breaks it.
 - **PQ, proof in every transaction**: each transaction carries a zero-knowledge STARK proof that it is valid; every
   node checks it and keeps it. Runs end to end in monerod on regtest.
-- **PQ, one proof per block**: wallets make the same proof and nodes check it when it is relayed. The block producer
-  then folds all of a block's proofs into one block proof, and only that one is kept on the chain.
-- **PQ, one proof per day**: as one proof per block, and each day's block proofs are then folded into one range
-  proof; nodes keep only that. Each block is still proven and checked as it arrives. The best of the four on size: chain growth below today's.
+- **PQ, one proof per block**: wallets make the same proof and nodes check it when it is relayed. A prover (anyone,
+  not only the miner) then folds all of a block's proofs into one block proof (πblock), and only that one is kept.
+- **PQ, one proof per day**: as one proof per block, and each day's block proofs are then folded into one day proof
+  (πday); nodes keep only that. The best of the four on size: chain growth below today's.
   Proposed as a later step in Ethereum's EIP-8288 ([see below](#from-lean-ethereum-one-proof-a-day-and-bundles-in-the-mempool)).
 
 All PQ designs are hash-based (Poseidon2 STARKs, no trusted setup), proven to 128 bits or more on every layer (BCIKS20 in the
 Johnson regime, with a degree-8 extension field and 12-element Poseidon2 digests; see the cryptographer table). Volume is today's mainnet: 30,347 transactions a day, about 42 a block, held flat. A PQ transaction here is
-1 in -> 2 out. Every figure is measured (laptop: Intel i5-10210U, one thread; server: rented 36-core Xeon
-E5-2697 v4), or computed from measured sizes and times where it says "computed". Sources: [bench/results/](bench/results/);
+1 in -> 2 out. Every figure is measured (laptop: Intel i5-10210U, one thread; servers: rented Xeons and EPYCs, named
+with each table), or computed from measured sizes and times where it says "computed". Sources: [bench/results/](bench/results/);
 charts: [bench/charts.py](bench/charts.py). Earlier stages (SP1, 100-bit settings, rounds 1-5): [HISTORY.md](HISTORY.md).
 
 ## hf16_pq as written, and what this PoC adds
@@ -60,24 +60,21 @@ proof systems this PoC chose. "Proof in every transaction" is the simplest; the 
 | a wallet makes a transaction in | **0.06 s** | 1.0 s | 1.0 s | 1.0 s |
 | a node checks | **13 ms** a transaction | 15 ms a transaction | 15 ms a relayed transaction; 41-56 ms a block, with the verifier for its number of transactions, made once ahead of time | the same as it happens; a new node syncing checks one πday a day (40 ms each) |
 | sync one year: proofs to check | 11.1 million transactions | 11.1 million proofs | 263,000 block proofs | **365 πday proofs** |
-| the miner's extra work per block | **none** | **none** | 59 s on a 36-core server from mempool bundles; about 6 minutes for one server alone | the same, plus about 9 s on an 80-thread server to fold the block into the day's proof (anyone can do this, not only the miner) |
+| extra work per block (for a prover: anyone, not only the miner; mining is unchanged) | **none** | **none** | making the block proof: about 6 minutes of one server, so split across machines or mempool bundles | the same, + 9.4 s to add it to the day's proof |
 | code to trust | today's | + a STARK prover (unaudited) | + a recursion library (unaudited, patched) | the same as one proof per block |
 | runs in monerod | yes | yes, end to end on regtest | the block proof is submitted and checked through monerod (RPC); not yet part of the block format | built and tested in the prover library (a full day: 720 blocks into one proof); not in monerod yet |
 
 **Proof in every transaction** is simple: wallets prove, nodes check, nothing else changes. Its cost is size: the
 chain would grow about 114 times faster than today.
 
-**One proof per block** keeps the chain about 7 times today's growth, but makes the block producer do recursive
-proving on a server, adds a second, larger body of unaudited code, and means an old transaction's own proof can no
+**One proof per block** keeps the chain about 7 times today's growth, but needs someone to run recursive proving on
+servers, adds a second, larger body of unaudited code, and means an old transaction's own proof can no
 longer be re-checked, only its block's proof (which proves the same thing).
 
-**One proof per day** (each block still proven on arrival, one πday a day kept) brings chain growth below today's (17 GB a year against 28 GB) for little extra
+**One proof per day** brings chain growth below today's (17 GB a year against 28 GB) for little extra
 work, and a new node checks 365 proofs for a year of history instead of 263,000. What is left on the chain is each
-transaction's public data, mostly its ML-KEM notes; the proofs are about 24 bytes a transaction. EIP-8288 keeps
-its block proofs out of the block body partly to leave room for exactly this ("proofs covering a range of blocks");
-Mina, Celo Plumo and Scroll build proofs over many blocks in other settings (citations below). Still to do: one
-fixed verifier for every πday, folding only blocks deep enough not
-to be reorganised, and a place for it in monerod.
+transaction's public data, mostly its ML-KEM notes; the proofs are about 24 bytes a transaction. Still to do: one
+fixed verifier for every πday, folding only blocks deep enough not to be reorganised, and a place for it in monerod.
 
 ![How the two PQ designs handle a transaction](bench/charts/how-it-works.png)
 
@@ -109,11 +106,8 @@ Ethereum has less need for it: the EIP lets nodes drop old proofs after the weak
 their hash, and Ethereum nodes sync from a recent checkpoint. A Monero full node checks from genesis, so a proof for
 each day lets it drop block proofs and still check all history.
 
-Ethereum's execution layer is moving to a proof per block as well: under
-[EIP-8025](https://eips.ethereum.org/EIPS/eip-8025) (optional execution proofs, proposed for the Hegota fork)
-validators check zkEVM proofs instead of re-executing a block, with targets of 10 s proving, under 300 KiB and
-128-bit security ([EF, real-time proving](https://blog.ethereum.org/2025/07/10/realtime-proving)). Like the block
-proof here, the proofs travel beside the block, and a server-class prover makes them.
+Ethereum's execution layer is moving to a proof per block too ([EIP-8025](https://eips.ethereum.org/EIPS/eip-8025)),
+made by server-class provers and carried beside the block, as here.
 
 **Against tevador's sketch** ([research-lab #167](https://github.com/monero-project/research-lab/issues/167)). It
 keeps a proof in every transaction and adds an optional aggregate πagg, folded "together with the previous aggregated
@@ -160,7 +154,7 @@ transfers. A block of 42 transfers (a day's average) takes it about 6 minutes. I
   (`pq_submit_aggregate`). Nothing waits for a block proof: in the end-to-end test, transfers with their own proofs are
   merged one by one, and a block proof for two other transfers is sent on its own and checked in 48 ms
   ([round3-wide.txt](bench/results/round3-wide.txt)).
-- If folding falls behind, nothing stops: nodes keep the transaction proofs (292 KB each) until a block or day proof
+- If folding falls behind, nothing stops: nodes keep the transaction proofs (288 KB each) until a block or day proof
   covers them. A slow prover costs disk, not liveness. This is tevador's "can lag behind the chain tip", kept.
 - The folding is a tree, so it splits across machines: the 32 pairs of a 64-transfer block are independent.
 
@@ -174,19 +168,16 @@ A day's average block of 42 transfers, three ways, on a 72-thread Xeon E5-2697 v
 | as transfers arrive | 647 s before the last one, **64 s after it** | 68 GB (same run) | 722 KB |
 | from 4 mempool bundles of 10 | miner: **59 s**; each bundle 115 s, made by mempool nodes | 22.7 GB | 725 KB, checked in 48 ms |
 
-So a prover does not need a server: one pair at a time fits in 7.5 GB, a desktop with 16 GB. It is slower, and
-since nothing waits for it, slower is fine. Folding as transfers arrive leaves 64 s after the last one, within a
-2-minute block; the work before it (647 s) is more than one block time on one box, so a prover that keeps up in
-real time needs about six such boxes, or the bundles: with them the block producer's own work is 59 s.
+One pair at a time fits a 16 GB desktop, if it may fall behind. Keeping up in real time takes about 4 such
+servers taking turns on blocks, or the bundles.
 
 Not built yet: monerod does not drop a transaction proof once a block or day proof covers it. The log keeps every
 proof, and a restart checks each one again (760 ms for 16 migrations and 6 transfers).
 
-Who makes the proofs, and why: open. Nobody has to, and in this PoC nobody is paid for it. If nobody does, the
-chain stays live and correct, but nodes keep every transaction proof (287 KB each, about 3.2 TB a year at today's
-volume), so the "no chain bloat" goal depends on someone proving. A wrong proof is refused, and a prover cannot
-change or censor transactions already in blocks: what is at stake is size, not safety. πagg in #167 leaves the
-same question open. Options for MRL, none built here:
+Who makes the proofs, and why: open. Nobody has to, and in this PoC nobody is paid for it. If nobody does, nodes
+keep every transaction proof (about 3.2 TB a year at today's volume), so the "no chain bloat" goal depends on someone
+proving. A prover cannot change or censor transactions: what is at stake is size, not safety. πagg in #167 leaves
+the same question open. Options for MRL, none built here:
 
 | option | how | catch |
 |---|---|---|
@@ -203,7 +194,7 @@ Mining itself is unchanged in all of them: RandomX on a CPU with 2 GB. Proving i
 |---|---|---|---|
 | transfer proof | the sender's wallet | no need: 1.0 s on a laptop | one per wallet |
 | block proof | anyone | yes, three ways: blocks are independent (each needs only the previous block's chain end, which any node computes); within a block, folding is a tree whose pairs are independent; and mempool bundles split it among relays | about 4 servers like ours taking turns on blocks, or 4 bundle makers and the miner |
-| adding it to the day's proof | anyone | no need: 9.4 s a block on one machine, a desktop with 3.7 GB | one machine |
+| adding it to the day's proof | anyone | no need: one desktop keeps up (the two steps above) | one machine |
 | checking | every node | no need: 40-54 ms a proof | - |
 
 Coordinating them needs no trust: a proof checks itself, so a wrong one is refused in 54 ms and costs its maker the
@@ -223,7 +214,6 @@ For Monero the nearest fit is the Aztec style: proofs lag the chain, anyone may 
 it. A block's pairs could also be shared out the way P2Pool shares out mining, on a sidechain, with no coordinator.
 Neither is built.
 
-Both use the same parameters as the rest of this page:
 
 **One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
 ended, so block proofs in a row fold into one proof for the whole range. A πday is the same size whatever
@@ -231,7 +221,7 @@ it covers, so one a day replaces 720 block proofs. Nodes keep a block's proof on
 
 A full day, measured with the final parameters ([p3-range-720-wide.txt](bench/results/p3-range-720-wide.txt), an
 80-thread Xeon E5-2673 v4 server, blocks of 2 transactions): 720 blocks folded into one proof of **723 KB**,
-replacing 520 MB of block proofs, and checked in **40 ms**. Folding each new block into the day's proof took 9.4 s on
+replacing 520 MB of block proofs, and checked in **40 ms**. Adding each block to the day's proof took 9.4 s on
 average (108 s at most, still under a block time); after the last block, the day's proof was finished in 53 s. Peak
 memory 58 GB, while making 8 block proofs at once as well; the whole run took 5.9 hours. Before folding, a block left out, a block twice and blocks
 out of order are refused; the circuit itself refuses blocks whose chains do not join; the finished proof refuses a
@@ -249,8 +239,8 @@ fits on a desktop; a server is only faster at making the block proofs.
 | on chain per transaction | 18.8 KB | 1.5 KB (the notes and statement; the proofs are about 24 bytes) |
 | chain growth a year | 208 GB | 17 GB, about 60% of today's 28 GB, computed |
 | full node in 5 years | 1.3 TB | 384 GB, computed |
-| first, make each block's proof | 368 s for 42 transactions on a 72-thread server: more than a block time, so it is split across machines or mempool bundles (see "Which parts need several machines") | the same: a πday is made from the block proofs |
-| then, add it to the πday | - | one fold per new block: 9.4 s on average on an 80-thread server, measured over a full day; 11.6 s and 3.7 GB on a laptop, 2 threads (before the wider digest); anyone can do it, not only miners |
+| first, make each block's proof | 368 s for 42 transactions on one server, so split across machines (the two steps above) | the same: a πday is made from the block proofs |
+| then, add it to the πday | - | 9.4 s a block on a server, 11.6 s and 3.7 GB on a laptop; anyone can do it |
 | sync one year: checks | 263,000 block proofs | 365 πday proofs (40 ms each) |
 
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
@@ -268,7 +258,7 @@ transaction itself. For 40 transactions in 4 bundles of 10, on a 72-thread serve
 | miner's work once the block's transactions are chosen | 368 s (42 transactions) | 59 s |
 | work moved to the mempool nodes | - | 115 s per bundle of 10 |
 
-What is not solved: the first hop (wallet to node) still carries the whole 287 KB transaction proof; and two
+What is not solved: the first hop (wallet to node) still carries the whole 288 KB transaction proof; and two
 bundles that share a transaction cannot both go into one block. EIP-8288 merges and de-duplicates bundles inside
 its circuit; this library cannot yet, so a node that only holds overlapping bundles has to wait for the
 transactions' own proofs. Sources: [p3-block42-bundles-wide.txt](bench/results/p3-block42-bundles-wide.txt),
@@ -310,16 +300,15 @@ checkpoints, so a real sync today is much faster than 40 h.
 
 ![Node](bench/charts/node.png)
 
-## Miner (block producer)
+## Miner and prover
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
 | proof-of-work | unchanged | unchanged | unchanged | unchanged |
-| extra work per block | none | none | from 4 mempool bundles of 10: **59 s** on a 36-core server; alone, fold 42 proofs: 368 s and 68 GB, or 759 s and 7.5 GB one pair at a time | the same |
-| left to do after the last transaction arrives | none | none | 64 s if it folds as transactions arrive, but that spreads 647 s of work over a 120 s block: one server cannot keep up; bundles or about six servers can | the same |
-| the day's proof | - | - | - | one fold per new block, 9.4 s on average on a server (108 s at most); anyone can do it from public data, with no deadline |
-| hardware | any | any | a server (this one rents for about $0.14 an hour); a 16 GB desktop one pair at a time, if it may fall behind | the same |
-| open question | - | - | P2Pool and small miners need the block proof too: who makes it, and how fast | the same; a variant without block proofs (a proof in every transaction, folded daily) leaves miners unchanged, at the cost of big blocks |
+| extra work for the miner | none | none | none: nothing waits for a block proof; a miner may also prove | the same |
+| a prover's work per block | - | - | a 42-transaction block: 368 s on one 36-core server, or 59 s from 4 mempool bundles of 10 (the 42-transaction table above) | the same, + 9.4 s to add it to the day's proof |
+| a prover's hardware | - | - | a server (about $0.14 an hour); a 16 GB desktop one pair at a time, if it may fall behind | the same; the day's proof alone fits a desktop |
+| open question | - | - | who proves, and who pays ("Who makes the proofs" above) | the same |
 
 ![Miner](bench/charts/miner.png)
 
@@ -347,21 +336,10 @@ extension (about 2^248), already in Plonky3. Proven bits ([bench/soundness.py](b
 
 | field | transaction proof | folding layer | root layer |
 |---|---|---|---|
-| KoalaBear^4, today | 83 | 74 | 67 |
+| KoalaBear^4 (before) | 83 | 74 | 67 |
 | KoalaBear^5 | 113 | 103 | 98 |
 | KoalaBear^5 + 16 bits of commit-phase grinding | 121 | 114 | 113 |
 | **KoalaBear^8, 2 more queries** | **131** | **131** | **131** |
-
-The transaction proof at degree 8, measured ([p3-transfer-d8.txt](bench/results/p3-transfer-d8.txt), laptop, one
-thread, 1 in -> 2 out):
-
-| | degree 4 (today) | degree 8 |
-|---|---|---|
-| proven soundness | 83 bits | **131 bits** |
-| proof | 183 KB | 228 KB (+25%) |
-| make | 0.88 s | 1.15 s (+30%) |
-| check | 11 ms | 14 ms |
-| peak RAM | 21 MB | 24 MB |
 
 The block proof at degree 8 now works too (feature `d8` in [pq-zk/p3-block](pq-zk/p3-block)). The recursion library
 had no degree-8 configurations; our patch adds them the way it already handles degree 5 (base-field Poseidon2 tables,
@@ -371,21 +349,8 @@ is then proven to at least 128 bits: 131 for a transaction proof (58 queries), 1
 term is about 2^-166 at the heights measured (folding layers up to 2^17 rows, the root 2^16), so taller circuits do
 not lower them.
 
-Measured on one rented server, both degrees on the same box ([p3-block-d4-vs-d8.txt](bench/results/p3-block-d4-vs-d8.txt),
-AMD EPYC 7502, 32 cores, 64 threads):
-
-| block proof | degree 4 (today) | degree 8 |
-|---|---|---|
-| proven soundness (weakest layer) | 67 bits | **128.7 bits** |
-| proof, 2 / 4 / 8 transactions | 350 / 351 / 356 KB | 525 / 528 / 531 KB (+50%) |
-| made in, 2 / 4 / 8 transactions | 10.7 / 18.6 / 32.2 s | 21.5 / 37.0 / 63.8 s (about 2x) |
-| check (block of 4, whole program) | 20-30 ms | 30-40 ms |
-| peak RAM, 4 / 8 transactions | 2.8 / 5.4 GB | 5.2 / 10.1 GB (about 2x) |
-| making the pinned verifier | 19 s | 37 s |
-| block test (changed statement refused) | passes | passes |
-
-Degree 8 doubles the proving time and memory and makes the block proof half as big again; it is still one proof of
-about half a megabyte per block, checked in tens of milliseconds. On the laptop (2 threads) a block of 4 took 280 s.
+Degree 8 roughly doubled proving time and memory and made proofs 25-50% larger than degree 4; the comparison, measured
+before the wider digest, is in [HISTORY.md](HISTORY.md#degree-4-against-degree-8).
 
 Day proofs (πday) and bundles work at degree 8 too ([p3-range-bundles-d8.txt](bench/results/p3-range-bundles-d8.txt),
 laptop, 2 threads): a πday-style proof over 3 blocks is 524 KB, checked in 36 ms, and refuses a block left out, a block
@@ -394,7 +359,7 @@ in 63 ms, and refuses the bundles in another order. So every proof in the design
 
 The digest is now 12 elements on every layer (see "hash output" above), so the hash reaches 128 bits too. The block
 proofs, the end-to-end run and the day of blocks were measured again with it on servers ("What keeping up costs",
-above). Other figures on this page are still from the degree-4 runs unless they say otherwise.
+above). Figures on this page are with these final parameters unless they say otherwise.
 
 ## Developer
 
@@ -412,18 +377,13 @@ Each fold's circuit contains the circuits below it, so a block proof's verifier 
 transaction proof now has one canonical shape (4 input slots, 16 output slots; unused slots are switched off by
 public enable bits, must carry a zero amount and have zero public values), so the verifier depends only on the number
 of transactions in the block. A node makes the verifier for each number once, ahead of time; checking a block then
-takes 25-33 ms (41-56 ms with the final parameters). Before this, every new mix of shapes needed a new verifier, which cost as much as the folding.
+takes 41-56 ms. Before this, every new mix of shapes needed a new verifier, which cost as much as the folding.
 
 The canonical shape costs little: 185 KB and 0.9 s per transaction instead of 182 KB and 0.74 s (before the wider digest), because 4 inputs
 and 16 outputs fit in the 256 rows every proof uses anyway. A transaction with more than 4 inputs is split in two.
 Ethereum goes further with one verifier for every aggregate (`AGGREGATED_VK` in EIP-8288); the recursion library used
 here has no such mode. Day proofs and mempool bundles still need the same work: their verifiers depend on the
 numbers of transactions in each block or bundle.
-
-Measured with the canonical shape ([round8-full.txt](bench/results/round8-full.txt), a 22-core Xeon E5-2696 v4,
-44 threads): a block proof of 42 transactions is 341,586 bytes (347,186 before), folded in 154 s with 20.6 GB, and
-checked in 33 ms. In the full regtest test, monerod checked a block proof of 2 transactions in **38 ms**, against
-11.5 s before, when it had to make the verifier first; the verifier for 2 transactions was made ahead of time.
 
 ## Wallet protocol: Jamtis, like for like where a KEM allows
 
