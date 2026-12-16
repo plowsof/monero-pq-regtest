@@ -32,3 +32,6 @@ debug = false
 
 [features]
 d8 = []
+# a bigger blowup and fewer queries: still 128 proven bits at degree 8 (bench/soundness.py), smaller proofs
+blowup64 = ["d8"]
+blowup256 = ["d8"]

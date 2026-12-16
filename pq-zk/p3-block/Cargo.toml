@@ -31,6 +31,8 @@ bincode = { version = "2", features = ["serde"] }
 [features]
 # challenges from KoalaBear's degree-8 extension: 128 bits proven on every layer
 d8 = ["pq-p3-transfer/d8"]
+blowup64 = ["d8", "pq-p3-transfer/blowup64"]
+blowup256 = ["d8", "pq-p3-transfer/blowup256"]
 
 [profile.release]
 opt-level = 3
