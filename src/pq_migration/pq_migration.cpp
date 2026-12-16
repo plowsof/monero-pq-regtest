@@ -1293,8 +1293,8 @@ bool manager::key_images_spent(const std::vector<std::string>& key_images, std::
     used.insert(k.bytes);
   for (const std::string& hex : key_images)
   {
-    node32 k;
-    if (!parse_key32(hex, k))
+    pq48 k;
+    if (!parse_key(hex, k))
     {
       error = "bad key image: " + hex;
       return false;
