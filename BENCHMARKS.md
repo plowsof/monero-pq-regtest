@@ -130,6 +130,37 @@ design is πagg with two choices made:
 | sync a year | the latest πagg, then the proofs after it | 365 proofs (18 ms each), then the proofs after the last |
 | if folding falls behind | nodes keep the transaction proofs | the same |
 
+**What keeping up costs, at mainnet volume.** Measured with the final parameters: degree 8 (128 bits proven on every
+layer) and 12-element digests everywhere ([p3-block-wide.txt](bench/results/p3-block-wide.txt); a 40-thread Xeon
+E5-2673 v4 from 2016, 251 GB, rented on vast.ai at $0.161/h):
+
+| transfers in the block | block proof | folding | check | peak RAM |
+|---|---|---|---|---|
+| 2 | 722 KB | 30 s | 41 ms | 6.9 GB |
+| 8 | 732 KB | 85 s | 51 ms | 16.8 GB |
+| 32 | 727 KB | 272 s | 41 ms | 64 GB |
+| 64 | 719 KB | 513 s | 44 ms | 74 GB |
+
+Folding costs about 8 s per transfer on this box, whatever the block size. Mainnet carried 30,347 transactions a
+day over the last 30 days, so the block proofs of a day take about 67 box-hours: three such boxes running all day,
+or about $11 a day at this price. That is per day for the whole network, not per node, and anyone can do it, not only
+miners. krado-dev's estimate in #167 was 98 to 584 box-hours per epoch for recursion.
+
+One box cannot fold a block of 42 transfers (a day's average) within the 2 minutes before the next one: it needs
+about 340 s. It
+does not have to:
+
+- monerod takes a transfer with its own proof (`pq_submit_transfer`) and a block or aggregate proof separately
+  (`pq_submit_aggregate`). Nothing waits for a block proof: in the end-to-end test, transfers with their own proofs are
+  merged one by one, and a block proof for two other transfers is sent on its own and checked in 48 ms
+  ([round3-wide.txt](bench/results/round3-wide.txt)).
+- If folding falls behind, nothing stops: nodes keep the transaction proofs (292 KB each) until a block or day proof
+  covers them. A slow prover costs disk, not liveness. This is tevador's "can lag behind the chain tip", kept.
+- The folding is a tree, so it splits across machines: the 32 pairs of a 64-transfer block are independent.
+
+Not built yet: monerod does not drop a transaction proof once a block or day proof covers it. The log keeps every
+proof, and a restart checks each one again (760 ms for 16 migrations and 6 transfers).
+
 Both use the same parameters as the rest of this page:
 
 **One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
@@ -288,8 +319,9 @@ laptop, 2 threads): a range proof over 3 blocks is 524 KB, checked in 36 ms, and
 twice, blocks swapped or out of order, another start and a forged count; a block from 2 bundles is 521 KB, checked
 in 63 ms, and refuses the bundles in another order. So every proof in the design can now be made at 128 bits proven.
 
-Still to do: a wider Poseidon2 digest (8 elements, about 124 bits of collision resistance) to reach 128 there too,
-and server measurements of range proofs at degree 8. Every other figure on this page is at degree 4.
+The digest is now 12 elements on every layer (see "hash output" above), so the hash reaches 128 bits too. The block
+proofs, the end-to-end run and the day of blocks were measured again with it on servers ("What keeping up costs",
+above). Other figures on this page are still from the degree-4 runs unless they say otherwise.
 
 ## Developer
 
@@ -334,6 +366,7 @@ from it. It also takes the post-quantum ideas of the older Jamtis-PQ draft
 |---|---|---|
 | key tiers: Master, ViewAll, ViewReceived, FindReceived, AddrGen | the same tiers, the same tree (kps, Kps, svb, sgp, kgi from sgp and Kps, svr, sfr, dfr, sga, sct, self key) | like for like. The circuit proves the address key `H(kps, kgi)` and key images `H(kgi, leaf index)`, so ViewAll (svb) sees spends and only kps spends |
 | hash: Blake2b, personalization "Monero", output length per use (H3 to H64) | the same | like for like (Poseidon2 inside the proofs) |
+| spend keys: `kps = KeyDeriveW(H48(...))`, `kgi` likewise: 48 bytes from Blake2b, reduced mod the Helios-383 order q, then used as curve scalars (`Kps = kps T`, `Ks = kgi G + Kps`) | `kps` and `kgi` are the same 48 bytes from H48, read as 12 KoalaBear elements and used inside the STARK: address key `H(kps, kgi)`, key image `H(kgi, index)` | like for like up to the last step: the same derivation and size, then hashes in the proof instead of Helios-383 points, which a quantum computer would break |
 | key exchange: M-383 Diffie-Hellman | X-Wing: X25519 + ML-KEM-768 | **differs**: a post-quantum design needs a post-quantum key exchange. ML-KEM is a NIST standard and fast; X25519 has the view-tag role M-383 has. If MRL picks another KEM, only this module changes |
 | one ephemeral key for a 2-output transaction, change found with an internal key | one ciphertext per recipient, change found with the self key | like for like |
 | mandatory change: every transaction has a change output, of zero if needed | the same | like for like: no transaction shows it has no change |
@@ -346,6 +379,12 @@ from it. It also takes the post-quantum ideas of the older Jamtis-PQ draft
 | address: `xmr1` + network, 128-bit checksum (22 characters), payload in Monero base58 (8 bytes to 11 characters); 247 characters | `xmrq` + network, the same checksum and base58; **1,787 characters** | like for like, but `q` instead of version `1` so a Jamtis wallet refuses it; the 1,184-byte ML-KEM key makes it long |
 | unlinkable addresses (rerandomized keys), Janus protection | no: a KEM key cannot be rerandomized, so a wallet's addresses share keys and can be linked; Janus protection then has nothing to keep apart | **cannot with a KEM**. tevador's stage-3 sketch ([#167](https://github.com/monero-project/research-lab/issues/167)) has the same limit |
 | an address generator that cannot decrypt | yes: AddrGen holds sga and the public keys only | like for like |
+
+Order of forks, open for MRL: the migration proof here proves ownership of today's Ed25519 outputs. If FCMP++ with
+Jamtis-383 (Helios-383) comes first, the outputs to migrate become Helios-383 outputs, and the migration circuit has
+to prove 383-bit curve operations (`Kps = kps T`, `Ks = kgi G + Kps`) instead. That is more work per proof, not
+measured. Since `kgi` plays the same role in both designs, tying a Helios-383 output to its new PQ address key
+looks direct; this has not been checked in detail.
 
 Sizes and times ([notes.txt](bench/results/notes.txt), laptop, one thread):
 
