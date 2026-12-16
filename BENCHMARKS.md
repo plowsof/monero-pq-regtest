@@ -158,6 +158,21 @@ does not have to:
   covers them. A slow prover costs disk, not liveness. This is tevador's "can lag behind the chain tip", kept.
 - The folding is a tree, so it splits across machines: the 32 pairs of a 64-transfer block are independent.
 
+A day's average block of 42 transfers, three ways, on a 72-thread Xeon E5-2697 v4 (251 GB, $0.135/h)
+([p3-block42-bundles-wide.txt](bench/results/p3-block42-bundles-wide.txt)):
+
+| how | folding | peak RAM | block proof |
+|---|---|---|---|
+| pairs in parallel, once the block is full | 368 s | 68 GB | 722 KB, checked in 56 ms |
+| one pair at a time | 759 s | **7.5 GB** | 728 KB, checked in 54 ms |
+| as transfers arrive | 647 s before the last one, **64 s after it** | 68 GB (same run) | 722 KB |
+| from 4 mempool bundles of 10 | miner: **59 s**; each bundle 115 s, made by mempool nodes | 22.7 GB | 725 KB, checked in 48 ms |
+
+So a prover does not need a server: one pair at a time fits in 7.5 GB, a desktop with 16 GB. It is slower, and
+since nothing waits for it, slower is fine. Folding as transfers arrive leaves 64 s after the last one, within a
+2-minute block; the work before it (647 s) is more than one block time on one box, so a prover that keeps up in
+real time needs about six such boxes, or the bundles: with them the block producer's own work is 59 s.
+
 Not built yet: monerod does not drop a transaction proof once a block or day proof covers it. The log keeps every
 proof, and a restart checks each one again (760 ms for 16 migrations and 6 transfers).
 
@@ -202,16 +217,17 @@ Today's figure is mainnet's average transaction (2.5 KB, many with more than two
 
 **Bundles in the mempool (from EIP-8288).** Nodes fold the transactions they hold into bundles and relay one bundle proof instead
 of every transaction proof. The miner then links the bundles into the block proof instead of folding every
-transaction itself. For 40 transactions in 4 bundles of 10, on a 36-core server:
+transaction itself. For 40 transactions in 4 bundles of 10, on a 72-thread server, with the final parameters
+([p3-block42-bundles-wide.txt](bench/results/p3-block42-bundles-wide.txt)):
 
 | | from each transaction proof | from bundles |
 |---|---|---|
-| proofs each node downloads | 7.1 MB | 1.4 MB |
-| relay traffic a day, every node | 5.7 GB | about 1.1 GB, computed (bundles of 10) |
-| miner's work once the block's transactions are chosen | 106 s (42 transactions) | 17 s |
-| work moved to the mempool nodes | - | 31 s per bundle of 10 |
+| proofs each node downloads | 11.5 MB | 2.9 MB |
+| relay traffic a day, every node | 8.7 GB | about 2.2 GB, computed (bundles of 10) |
+| miner's work once the block's transactions are chosen | 368 s (42 transactions) | 59 s |
+| work moved to the mempool nodes | - | 115 s per bundle of 10 |
 
-What is not solved: the first hop (wallet to node) still carries the whole 185 KB transaction proof; and two
+What is not solved: the first hop (wallet to node) still carries the whole 287 KB transaction proof; and two
 bundles that share a transaction cannot both go into one block. EIP-8288 merges and de-duplicates bundles inside
 its circuit; this library cannot yet, so a node that only holds overlapping bundles has to wait for the
 transactions' own proofs. Sources: [p3-range.txt](bench/results/p3-range.txt), [p3-range-720.txt](bench/results/p3-range-720.txt),
