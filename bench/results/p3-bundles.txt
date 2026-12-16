@@ -1,0 +1,28 @@
+Mempool bundles: block proof linked from bundle proofs (128 bits)
+
+Laptop Intel i5-10210U, RAYON_NUM_THREADS=2, 15 Dec 2026: examples/bundles 2 2
+bundle 0: 2 transfers, proof 338482 bytes, 76.3s
+bundle 1: 2 transfers, proof 345266 bytes, 82.7s
+  2 bundles linked: 13.1s
+  folded to 1: 28.0s
+  root re-proved small: 49.4s
+block proof from 2 bundles: 348050 bytes; miner's work 90.4s; check 22.0ms
+relayed: 683748 bytes of bundle proofs instead of 713724 bytes of transfer proofs
+refused for bundles in another order
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 4:11.43
+	Maximum resident set size (kbytes): 2113616
+
+Server: Xeon E5-2697 v4 (36 cores, 72 threads, 251 GB), 15 Dec 2026: examples/bundles 4 10
+bundle 0: 10 transfers, proof 344208 bytes, 31.4s
+bundle 1: 10 transfers, proof 344400 bytes, 31.9s
+bundle 2: 10 transfers, proof 344560 bytes, 31.4s
+bundle 3: 10 transfers, proof 336464 bytes, 32.1s
+  4 bundles linked: 2.1s
+  folded to 2: 5.8s
+  folded to 1: 4.4s
+  root re-proved small: 4.6s
+block proof from 4 bundles: 340496 bytes; miner's work 16.9s; check 22.4ms
+relayed: 1369632 bytes of bundle proofs instead of 7129781 bytes of transfer proofs
+refused for bundles in another order
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 2:29.59
+	Maximum resident set size (kbytes): 8231788

@@ -1,15 +1,18 @@
-//! Poseidon2 over KoalaBear (p = 2^31 - 2^24 + 1), width 24, as Plonky3 defines it (p3-koala-bear 0.8.0), with no
+//! Poseidon2 over KoalaBear (p = 2^31 - 2^24 + 1), width 32, as Plonky3 defines it (p3-koala-bear 0.9.0), with no
 //! dependencies, for the SP1 guest, the wallet and the tests. The daemon has the same in C++
 //! (src/pq_migration/poseidon2.h); both are checked against Plonky3 in pq-zk/p3-transfer/tests.
 //!
-//! The PQ hashes of the transfer side: `H(tag; a, b, c)` = the first 8 elements of Poseidon2(a || b || c || tag),
-//! where a and b are digests (8 elements) and c holds up to 7 more elements. A digest is 32 bytes on the wire: 8
-//! little-endian u32, each below p.
+//! The PQ hashes of the transfer side: `H(tag; a, b, c)` = the first 12 elements of Poseidon2(a || b || c || tag),
+//! where a and b are digests (12 elements) and c holds up to 7 more elements. A digest is 372 bits, so finding a
+//! collision by brute force takes about 2^186 work: the permutation's 128-bit design is the limit, not the digest.
+//! On the wire a digest is 48 bytes: 12 little-endian u32, each below p.
 
 use crate::poseidon2_constants::{DIAG, P, RC_FINAL, RC_INITIAL, RC_INTERNAL};
 
-pub const WIDTH: usize = 24;
-pub type Digest = [u32; 8];
+pub const WIDTH: usize = 32;
+pub const DIGEST: usize = 12;
+pub const BYTES: usize = 4 * DIGEST;
+pub type Digest = [u32; DIGEST];
 
 pub const TAG_APK: u32 = 1;
 pub const TAG_OWNER: u32 = 2;
@@ -91,15 +94,15 @@ pub fn permute(s: &mut [u32; WIDTH]) {
 
 pub fn hash(tag: u32, a: &Digest, b: &Digest, c: &[u32; 7]) -> Digest {
     let mut s = [0u32; WIDTH];
-    s[..8].copy_from_slice(a);
-    s[8..16].copy_from_slice(b);
-    s[16..23].copy_from_slice(c);
-    s[23] = tag;
+    s[..12].copy_from_slice(a);
+    s[12..24].copy_from_slice(b);
+    s[24..31].copy_from_slice(c);
+    s[31] = tag;
     permute(&mut s);
-    s[..8].try_into().unwrap()
+    s[..12].try_into().unwrap()
 }
 
-const Z: Digest = [0; 8];
+const Z: Digest = [0; DIGEST];
 const Z7: [u32; 7] = [0; 7];
 
 /// The 64-bit amount as four 16-bit limbs.
@@ -111,8 +114,9 @@ pub fn limbs(amount: u64) -> [u32; 7] {
     c
 }
 
-pub fn apk(k: &Digest) -> Digest {
-    hash(TAG_APK, k, &Z, &Z7)
+/// The address key: from the prove-spend key kps and the generate-image key kgi (Jamtis's two spend-side keys).
+pub fn apk(kps: &Digest, kgi: &Digest) -> Digest {
+    hash(TAG_APK, kps, kgi, &Z7)
 }
 pub fn owner_commitment(apk: &Digest, rho: &Digest) -> Digest {
     hash(TAG_OWNER, apk, rho, &Z7)
@@ -126,7 +130,8 @@ pub fn leaf(owner: &Digest, amount_c: &Digest) -> Digest {
 pub fn node(left: &Digest, right: &Digest) -> Digest {
     hash(TAG_NODE, left, right, &Z7)
 }
-/// One key image per output: the leaf index (below 2^32) fixes the output, `k` the owner.
+/// One key image per output: the leaf index (below 2^32) fixes the output, the generate-image key kgi the owner.
+/// kgi alone makes key images, so a view-all wallet sees spends; spending also needs kps.
 pub fn key_image(k: &Digest, index: u32) -> Digest {
     let mut c = Z7;
     c[0] = index & 0xffff;
@@ -134,8 +139,8 @@ pub fn key_image(k: &Digest, index: u32) -> Digest {
     hash(TAG_KEY_IMAGE, k, &Z, &c)
 }
 
-/// 32 bytes on the wire to a digest: 8 little-endian u32, each below p (None otherwise).
-pub fn from_bytes(b: &[u8; 32]) -> Option<Digest> {
+/// 48 bytes on the wire to a digest: 12 little-endian u32, each below p (None otherwise).
+pub fn from_bytes(b: &[u8; BYTES]) -> Option<Digest> {
     let mut d = Z;
     for (i, x) in d.iter_mut().enumerate() {
         *x = u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
@@ -146,17 +151,17 @@ pub fn from_bytes(b: &[u8; 32]) -> Option<Digest> {
     Some(d)
 }
 
-pub fn to_bytes(d: &Digest) -> [u8; 32] {
-    let mut b = [0u8; 32];
+pub fn to_bytes(d: &Digest) -> [u8; BYTES] {
+    let mut b = [0u8; BYTES];
     for (i, x) in d.iter().enumerate() {
         b[4 * i..4 * i + 4].copy_from_slice(&x.to_le_bytes());
     }
     b
 }
 
-/// A digest from 32 random bytes (a spend key, rho, a blinding factor): each u32 reduced mod p. Almost uniform:
-/// p is close to 2^31, so the bias of one element is below 2^-6, and a digest keeps about 247 bits.
-pub fn from_random(b: &[u8; 32]) -> Digest {
+/// A digest from 48 random bytes (a spend key, rho, a blinding factor): each u32 reduced mod p. Almost uniform:
+/// p is close to 2^31, so the bias of one element is below 2^-6, and a digest keeps about 371 bits.
+pub fn from_random(b: &[u8; BYTES]) -> Digest {
     let mut d = Z;
     for (i, x) in d.iter_mut().enumerate() {
         *x = u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap()) % P;
@@ -180,7 +185,7 @@ mod tests {
 
     #[test]
     fn bytes_round_trip() {
-        let d: Digest = [1, 2, 3, P - 1, 0, 7, 8, 9];
+        let d: Digest = [1, 2, 3, P - 1, 0, 7, 8, 9, 10, 11, 12, 13];
         assert_eq!(from_bytes(&to_bytes(&d)), Some(d));
         let mut b = to_bytes(&d);
         b[12..16].copy_from_slice(&P.to_le_bytes());
@@ -189,7 +194,7 @@ mod tests {
 
     #[test]
     fn domains_differ() {
-        let k: Digest = [5; 8];
-        assert_ne!(apk(&k), key_image(&k, 0));
+        let k: Digest = [5; DIGEST];
+        assert_ne!(apk(&k, &k), key_image(&k, 0));
     }
 }

@@ -1,0 +1,15 @@
+pq-kem-bench 3000, laptop (Intel i5-10210U), one thread, medians, 2026-12-15 (notes: Jamtis-383 layout, median of 3 runs)
+ML-KEM for PQ output notes, 3000 runs, medians, one thread
+kem           NIST  ek bytes  ct bytes    note B   address B  keygen us    make us    read us   scan 1k ms
+ML-KEM-512       1       800       768       856         836       17.5       19.7       16.9         16.9
+ML-KEM-768       3      1184      1088      1176        1220       24.9       30.2       19.8         19.8
+ML-KEM-1024      5      1568      1568      1656        1604       36.1       40.2       24.3         24.3
+
+Notes as pq-wallet writes them (pq_zk_tools::jamtis): X-Wing (ML-KEM-768 + X25519) once per transfer,
+a 16-byte encrypted address tag (AES-128 of the 16-byte index), then a 3-byte view tag and 8-byte amount an output
+2-output transfer (payment + change): notes [1147, 11] = 1158 bytes (one ML-KEM note an output: 2 x 1176 = 2352)
+address: 1765 characters
+make the notes: 114.0 us
+find-received check of a transfer (view tags only): 61.9 us
+scan a transfer that is not ours (view tags + self view tags): 64.5 us
+scan a transfer that pays us (decapsulate, open, decrypt the address tag): 91.1 us

@@ -1,0 +1,46 @@
+42-transfer block (serial and streamed) and a block from 4 bundles of 10, degree 8, 12-element digests, 2026-12-16
+Server: 72 threads, Intel Xeon E5-2697 v4 @ 2.30GHz, 251 GB (vast.ai).
+
+== 42 transfers, one pair at a time (FOLD_SERIAL)
+42 transfer proofs, 12113861 bytes: 6.7s
+  42 transfer proofs checked and chained: 80.1s, tables up to 2^15 rows
+  folded to 21: 325.2s, tables up to 2^18 rows
+  folded to 11: 170.2s, tables up to 2^18 rows
+  folded to 6: 87.5s, tables up to 2^18 rows
+  folded to 3: 52.6s, tables up to 2^18 rows
+  folded to 2: 14.8s, tables up to 2^18 rows
+  folded to 1: 12.9s, tables up to 2^18 rows
+  root re-proved small: 15.6s, tables up to 2^17 rows
+block proof: 727964 bytes for 42 transfers; folding 759.1s; check 53.9ms
+  parts: stark 727682 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 734440
+refused for a changed statement
+wall_766.08_s_peak_7470692_KB
+== 42 transfers, pairs in parallel, then as they arrive (STREAM)
+42 transfer proofs, 12065381 bytes: 5.7s
+  42 transfer proofs checked and chained: 34.1s, tables up to 2^15 rows
+  folded to 21: 142.1s, tables up to 2^18 rows
+  folded to 11: 69.6s, tables up to 2^18 rows
+  folded to 6: 37.4s, tables up to 2^18 rows
+  folded to 3: 25.4s, tables up to 2^18 rows
+  folded to 2: 18.5s, tables up to 2^18 rows
+  folded to 1: 18.3s, tables up to 2^18 rows
+  root re-proved small: 22.6s, tables up to 2^17 rows
+block proof: 722204 bytes for 42 transfers; folding 368.1s; check 55.8ms
+  parts: stark 721922 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 728680
+refused for a changed statement
+while arriving: 647.1s of folding before the last transfer, 64.1s after it; 722348 bytes
+wall_1086.10_s_peak_68278352_KB
+== 4 bundles of 10
+bundle 0: 10 transfers, proof 721244 bytes, 115.2s
+bundle 1: 10 transfers, proof 723980 bytes, 120.0s
+bundle 2: 10 transfers, proof 729164 bytes, 114.7s
+bundle 3: 10 transfers, proof 719372 bytes, 114.8s
+  4 bundles linked: 8.8s
+  folded to 2: 20.2s, tables up to 2^18 rows
+  folded to 1: 13.6s, tables up to 2^18 rows
+  root re-proved small: 16.3s, tables up to 2^17 rows
+block proof from 4 bundles: 725324 bytes; miner's work 58.9s; check 48.1ms
+relayed: 2893760 bytes of bundle proofs instead of 11519575 bytes of transfer proofs
+refused for bundles in another order
+wall_530.85_s_peak_22700888_KB
+

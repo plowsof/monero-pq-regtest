@@ -1,17 +1,19 @@
 //! Notes for outputs a wallet pays to itself (migrations): no KEM is needed, because the payer is the owner.
 //! The note is the legacy key image (public anyway) and the amount under a one-time pad; rho and the amount
-//! randomness come from the PQ spend key k and that key image, so the wallet finds and opens the output by hashing.
-//!   rho = H("pq_self_rho" || k || ki), r = H("pq_self_r" || k || ki), note = ki || amount XOR H("pq_self_amount" || k || ki)[..8]
-use crate::keccak;
+//! randomness come from the wallet's self key k (a view secret, not the spend key) and that key image, so the wallet
+//! finds and opens the output by hashing.
+//!   rho = H48("pq_self_rho" || k || ki), r = H48("pq_self_r" || k || ki), note = ki || amount XOR H("pq_self_amount" || k || ki)[..8]
+//! (H48: [crate::keccak48], 48 bytes like every PQ value; the legacy key image ki stays 32 bytes)
+use crate::{keccak, keccak48, Pq};
 
 pub const LEN: usize = 40;
 
-pub fn rho(k: &[u8; 32], ki: &[u8; 32]) -> [u8; 32] {
-    keccak(&[b"pq_self_rho", k, ki])
+pub fn rho(k: &[u8; 32], ki: &[u8; 32]) -> Pq {
+    keccak48(&[b"pq_self_rho", k, ki])
 }
 
-pub fn randomness(k: &[u8; 32], ki: &[u8; 32]) -> [u8; 32] {
-    keccak(&[b"pq_self_r", k, ki])
+pub fn randomness(k: &[u8; 32], ki: &[u8; 32]) -> Pq {
+    keccak48(&[b"pq_self_r", k, ki])
 }
 
 fn pad(k: &[u8; 32], ki: &[u8; 32]) -> [u8; 8] {
@@ -60,11 +62,11 @@ mod tests {
         let item = |b: u8| PublicValues {
             legacy_root: [1; 32],
             statement_key_image: [b; 32],
-            pq_owner_commitment: [b + 1; 32],
-            pq_amount_commitment: [b + 2; 32],
+            pq_owner_commitment: [b + 1; 48],
+            pq_amount_commitment: [b + 2; 48],
             path: 2,
         };
-        let p = BatchPublic { legacy_root: [1; 32], notes_hash: [5; 32], items: vec![item(10), item(20)] };
+        let p = BatchPublic { legacy_root: [1; 32], notes_hash: [5; 48], items: vec![item(10), item(20)] };
         assert_eq!(BatchPublic::from_bytes(&p.to_bytes()), Some(p.clone()));
         assert_eq!(BatchPublic::from_bytes(&p.to_bytes()[..100]), None);
     }
@@ -75,8 +77,8 @@ mod tests {
         let item = PublicValues {
             legacy_root: [1; 32],
             statement_key_image: [2; 32],
-            pq_owner_commitment: [3; 32],
-            pq_amount_commitment: [4; 32],
+            pq_owner_commitment: [3; 48],
+            pq_amount_commitment: [4; 48],
             path: 1,
         };
         let one = GuestPublic::Migration(item).to_bytes();

@@ -1,0 +1,154 @@
+Block proofs: dedicated transfer proofs checked in recursive circuits that hash each statement into a chain; links folded
+with the state-transition fold; root re-proved at blowup 16. Statement [h_0, h_n, n]. Plonky3-recursion rev 3a69ba61
++ patches/plonky3-recursion.patch. 100 bits proven per layer. Folding runs one circuit at a time (no parallel pairs yet).
+vast box: Xeon Gold 6152, 88 threads, 125 GB; 14 Dec 2026
+
+== 2
+2 transfer proofs, 258856 bytes: 140.7ms
+  2 transfer proofs checked and chained: 1.2s
+  folded to 1: 3.3s
+  root re-proved small: 3.2s
+block proof: 259203 bytes for 2 transfers; folding 7.7s; check 15.0ms
+  parts: stark 258963 | non-primitive tables 150 (3 entries, 17 public values) | rest (common data, sizes) 90 | artifact 263928
+  table 5: 2^0 rows, width 17, permutation 72
+refused for a changed statement
+peak 1273404 KB, 7.96 s
+== 4
+4 transfer proofs, 509280 bytes: 297.1ms
+  4 transfer proofs checked and chained: 2.3s
+  folded to 2: 5.9s
+  folded to 1: 2.8s
+  root re-proved small: 2.8s
+block proof: 255715 bytes for 4 transfers; folding 13.8s; check 14.7ms
+  parts: stark 255475 | non-primitive tables 150 (3 entries, 17 public values) | rest (common data, sizes) 90 | artifact 260440
+  table 5: 2^0 rows, width 17, permutation 72
+refused for a changed statement
+peak 1312560 KB, 14.21 s
+== 8
+8 transfer proofs, 1026880 bytes: 928.7ms
+  8 transfer proofs checked and chained: 5.0s
+  folded to 4: 11.5s
+  folded to 2: 5.9s
+  folded to 1: 2.8s
+  root re-proved small: 2.8s
+block proof: 254819 bytes for 8 transfers; folding 28.1s; check 14.7ms
+  parts: stark 254579 | non-primitive tables 150 (3 entries, 17 public values) | rest (common data, sizes) 90 | artifact 259544
+  table 5: 2^0 rows, width 17, permutation 72
+refused for a changed statement
+peak 1316776 KB, 29.07 s
+== 16
+16 transfer proofs, 2041760 bytes: 1.3s
+  16 transfer proofs checked and chained: 9.6s
+  folded to 8: 22.9s
+  folded to 4: 11.5s
+  folded to 2: 5.6s
+  folded to 1: 2.7s
+  root re-proved small: 2.8s
+block proof: 251139 bytes for 16 transfers; folding 55.1s; check 14.4ms
+  parts: stark 250899 | non-primitive tables 150 (3 entries, 17 public values) | rest (common data, sizes) 90 | artifact 255864
+  table 5: 2^0 rows, width 17, permutation 72
+refused for a changed statement
+peak 1378708 KB, 56.48 s
+== 42
+42 transfer proofs, 5408776 bytes: 4.7s
+  42 transfer proofs checked and chained: 26.0s
+  folded to 21: 59.4s
+  folded to 11: 28.5s
+  folded to 6: 14.2s
+  folded to 3: 8.3s
+  folded to 2: 2.8s
+  folded to 1: 2.9s
+  root re-proved small: 2.8s
+block proof: 252355 bytes for 42 transfers; folding 145.0s; check 14.8ms
+  parts: stark 252115 | non-primitive tables 150 (3 entries, 17 public values) | rest (common data, sizes) 90 | artifact 257080
+  table 5: 2^0 rows, width 17, permutation 72
+refused for a changed statement
+peak 1425380 KB, 149.77 s
+== test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.62s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+peak 1475092 KB, 54.08 s
+DONE
+
+Before the chain (every transfer statement in the root, same box type), see git history of this file:
+2: 420 KB, 4: 565 KB, 8: 889 KB, 16: 1.5 MB, 42: 3.5 MB (238 s, 26 GB)
+
+== Parallel folding and folding while transfers arrive: vast box, Xeon E5-2695 v4, 36 threads, 62 GB; 14 Dec 2026
+(FOLD_SERIAL=1: one circuit at a time; STREAM=1: Accumulator, a transfer folded as it arrives)
+== 8 one at a time
+peak 1363184 KB, 36.20 s
+8 transfer proofs, 1026496 bytes: 650.8ms
+  8 transfer proofs checked and chained: 5.8s
+  folded to 4: 14.4s
+  folded to 2: 7.4s
+  folded to 1: 3.6s
+  root re-proved small: 4.3s
+block proof: 253283 bytes for 8 transfers; folding 35.5s; check 15.0ms
+refused for a changed statement
+== 8 parallel, then while arriving
+peak 3621260 KB, 59.66 s
+8 transfer proofs, 1028128 bytes: 655.5ms
+  8 transfer proofs checked and chained: 3.2s
+  folded to 4: 9.1s
+  folded to 2: 5.2s
+  folded to 1: 3.6s
+  root re-proved small: 4.2s
+block proof: 255843 bytes for 8 transfers; folding 25.3s; check 15.3ms
+refused for a changed statement
+while arriving: 18.0s of folding before the last transfer, 15.5s after it; 248707 bytes
+== 16 one at a time
+peak 1406948 KB, 70.40 s
+16 transfer proofs, 2056288 bytes: 1.5s
+  16 transfer proofs checked and chained: 11.0s
+  folded to 8: 28.2s
+  folded to 4: 14.5s
+  folded to 2: 7.2s
+  folded to 1: 3.6s
+  root re-proved small: 4.3s
+block proof: 253187 bytes for 16 transfers; folding 68.8s; check 15.6ms
+refused for a changed statement
+== 16 parallel, then while arriving
+peak 6749744 KB, 113.27 s
+16 transfer proofs, 2047744 bytes: 1.5s
+  16 transfer proofs checked and chained: 6.1s
+  folded to 8: 16.8s
+  folded to 4: 8.9s
+  folded to 2: 5.2s
+  folded to 1: 3.6s
+  root re-proved small: 4.4s
+block proof: 255459 bytes for 16 transfers; folding 45.0s; check 15.2ms
+refused for a changed statement
+while arriving: 47.4s of folding before the last transfer, 19.1s after it; 251363 bytes
+== 42 one at a time
+peak 1528896 KB, 183.99 s
+42 transfer proofs, 5389128 bytes: 4.4s
+  42 transfer proofs checked and chained: 29.8s
+  folded to 21: 74.5s
+  folded to 11: 35.8s
+  folded to 6: 17.6s
+  folded to 3: 10.4s
+  folded to 2: 3.6s
+  folded to 1: 3.6s
+  root re-proved small: 4.3s
+block proof: 255267 bytes for 42 transfers; folding 179.5s; check 15.7ms
+refused for a changed statement
+== 42 parallel, then while arriving
+peak 16148112 KB, 287.13 s
+42 transfer proofs, 5372808 bytes: 4.5s
+  42 transfer proofs checked and chained: 15.4s
+  folded to 21: 43.0s
+  folded to 11: 20.9s
+  folded to 6: 11.0s
+  folded to 3: 7.2s
+  folded to 2: 3.7s
+  folded to 1: 3.6s
+  root re-proved small: 4.3s
+block proof: 256227 bytes for 42 transfers; folding 108.9s; check 15.8ms
+refused for a changed statement
+while arriving: 158.0s of folding before the last transfer, 15.3s after it; 256931 bytes
+test (tests/block.rs): ok, 1 passed

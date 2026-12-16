@@ -1,9 +1,9 @@
-// Poseidon2 over KoalaBear (p = 2^31 - 2^24 + 1), width 24, as Plonky3 defines it: the hash of the PQ output tree
+// Poseidon2 over KoalaBear (p = 2^31 - 2^24 + 1), width 32, as Plonky3 defines it: the hash of the PQ output tree
 // and of the PQ commitments. The same as pq-zk/relation/src/poseidon2.rs, which is checked against Plonky3; this copy
 // is checked against that one's test vectors (self_test, at daemon start).
 //
-// H(tag; a, b, c) = the first 8 elements of Poseidon2(a || b || c || tag). A digest is 32 bytes: 8 little-endian u32,
-// each below p.
+// H(tag; a, b, c) = the first 12 elements of Poseidon2(a || b || c || tag). A digest is 48 bytes: 12 little-endian
+// u32, each below p.
 #pragma once
 
 #include <array>
@@ -14,8 +14,11 @@
 
 namespace pq_poseidon2
 {
-typedef std::array<std::uint32_t, 24> state;
-typedef std::array<std::uint32_t, 8> digest;
+constexpr std::size_t WIDTH = 32;
+constexpr std::size_t DIGEST = 12;
+constexpr std::size_t BYTES = 4 * DIGEST;
+typedef std::array<std::uint32_t, WIDTH> state;
+typedef std::array<std::uint32_t, DIGEST> digest;
 
 enum : std::uint32_t
 {
@@ -57,12 +60,12 @@ inline void m4(std::uint32_t* x)
 
 inline void external_layer(state& s)
 {
-  for (std::size_t i = 0; i < 24; i += 4)
+  for (std::size_t i = 0; i < WIDTH; i += 4)
     m4(&s[i]);
   std::uint32_t sums[4] = {0, 0, 0, 0};
-  for (std::size_t i = 0; i < 24; ++i)
+  for (std::size_t i = 0; i < WIDTH; ++i)
     sums[i % 4] = add(sums[i % 4], s[i]);
-  for (std::size_t i = 0; i < 24; ++i)
+  for (std::size_t i = 0; i < WIDTH; ++i)
     s[i] = add(s[i], sums[i % 4]);
 }
 
@@ -71,7 +74,7 @@ inline void internal_layer(state& s)
   std::uint32_t sum = 0;
   for (std::uint32_t x : s)
     sum = add(sum, x);
-  for (std::size_t i = 0; i < 24; ++i)
+  for (std::size_t i = 0; i < WIDTH; ++i)
     s[i] = add(sum, mul(DIAG[i], s[i]));
 }
 
@@ -81,7 +84,7 @@ inline void permute(state& s)
   external_layer(s);
   for (const auto& rc : RC_INITIAL)
   {
-    for (std::size_t i = 0; i < 24; ++i)
+    for (std::size_t i = 0; i < WIDTH; ++i)
       s[i] = cube(add(s[i], rc[i]));
     external_layer(s);
   }
@@ -92,7 +95,7 @@ inline void permute(state& s)
   }
   for (const auto& rc : RC_FINAL)
   {
-    for (std::size_t i = 0; i < 24; ++i)
+    for (std::size_t i = 0; i < WIDTH; ++i)
       s[i] = cube(add(s[i], rc[i]));
     external_layer(s);
   }
@@ -101,25 +104,25 @@ inline void permute(state& s)
 inline digest hash(std::uint32_t tag, const digest& a, const digest& b, const std::uint32_t c[7])
 {
   state s{};
-  for (std::size_t i = 0; i < 8; ++i)
+  for (std::size_t i = 0; i < DIGEST; ++i)
   {
     s[i] = a[i];
-    s[8 + i] = b[i];
+    s[DIGEST + i] = b[i];
   }
   for (std::size_t i = 0; i < 7; ++i)
-    s[16 + i] = c[i];
-  s[23] = tag;
+    s[2 * DIGEST + i] = c[i];
+  s[WIDTH - 1] = tag;
   permute(s);
   digest d;
-  for (std::size_t i = 0; i < 8; ++i)
+  for (std::size_t i = 0; i < DIGEST; ++i)
     d[i] = s[i];
   return d;
 }
 
-// 32 bytes to a digest: false unless every little-endian u32 is below p
+// 48 bytes to a digest: false unless every little-endian u32 is below p
 inline bool from_bytes(const std::uint8_t* b, digest& d)
 {
-  for (std::size_t i = 0; i < 8; ++i)
+  for (std::size_t i = 0; i < DIGEST; ++i)
   {
     d[i] = std::uint32_t(b[4 * i]) | std::uint32_t(b[4 * i + 1]) << 8 | std::uint32_t(b[4 * i + 2]) << 16
          | std::uint32_t(b[4 * i + 3]) << 24;
@@ -129,10 +132,10 @@ inline bool from_bytes(const std::uint8_t* b, digest& d)
   return true;
 }
 
-inline std::array<std::uint8_t, 32> to_bytes(const digest& d)
+inline std::array<std::uint8_t, BYTES> to_bytes(const digest& d)
 {
-  std::array<std::uint8_t, 32> b;
-  for (std::size_t i = 0; i < 8; ++i)
+  std::array<std::uint8_t, BYTES> b;
+  for (std::size_t i = 0; i < DIGEST; ++i)
     for (std::size_t j = 0; j < 4; ++j)
       b[4 * i + j] = std::uint8_t(d[i] >> (8 * j));
   return b;
@@ -157,31 +160,31 @@ inline digest amount_commitment(std::uint64_t amount, const digest& r)
   return hash(TAG_AMOUNT, r, digest{}, c);
 }
 
-// 32 bytes as 8 little-endian u32, each taken mod p (the convention of pq-zk/relation/src/transfer.rs for every
-// 32-byte value; the hash's own outputs are below p and pass unchanged)
+// 48 bytes as 12 little-endian u32, each taken mod p (the convention of pq-zk/relation/src/transfer.rs for every
+// PQ value; the hash's own outputs are below p and pass unchanged)
 inline digest from_random(const std::uint8_t* b)
 {
   digest d;
-  for (std::size_t i = 0; i < 8; ++i)
+  for (std::size_t i = 0; i < DIGEST; ++i)
     d[i] = (std::uint32_t(b[4 * i]) | std::uint32_t(b[4 * i + 1]) << 8 | std::uint32_t(b[4 * i + 2]) << 16
             | std::uint32_t(b[4 * i + 3]) << 24) % P;
   return d;
 }
 
 // byte forms, as the daemon stores commitments and tree nodes
-typedef std::array<std::uint8_t, 32> bytes32;
+typedef std::array<std::uint8_t, BYTES> bytes48;
 
-inline bytes32 amount_commitment_bytes(std::uint64_t amount, const std::uint8_t* r)
+inline bytes48 amount_commitment_bytes(std::uint64_t amount, const std::uint8_t* r)
 {
   return to_bytes(amount_commitment(amount, from_random(r)));
 }
 
-inline bytes32 leaf_bytes(const std::uint8_t* owner, const std::uint8_t* amount_commitment)
+inline bytes48 leaf_bytes(const std::uint8_t* owner, const std::uint8_t* amount_commitment)
 {
   return to_bytes(leaf(from_random(owner), from_random(amount_commitment)));
 }
 
-inline bytes32 node_bytes(const bytes32& left, const bytes32& right)
+inline bytes48 node_bytes(const bytes48& left, const bytes48& right)
 {
   return to_bytes(node(from_random(left.data()), from_random(right.data())));
 }
@@ -190,25 +193,29 @@ inline bytes32 node_bytes(const bytes32& left, const bytes32& right)
 inline bool self_test()
 {
   state s;
-  for (std::size_t i = 0; i < 24; ++i)
+  for (std::size_t i = 0; i < WIDTH; ++i)
     s[i] = std::uint32_t(std::uint64_t(i) * 0x01010101u % P);
   permute(s);
-  const digest want_permute = {0x79a2cdae, 0x17822a2e, 0x549a886b, 0x54263421,
-                               0x5d7a3f81, 0x6476622b, 0x1683ddf4, 0x3abd2264};
+  const digest want_permute = {0x4c3cbd13, 0x0a1016d4, 0x2eaaebad, 0x72f41407,
+                               0x41a21bc0, 0x3fc354bb, 0x109c18ce, 0x06c04df3,
+                               0x0d65e71c, 0x5be8624a, 0x0ffcf517, 0x587bb53a};
   digest z{};
   for (int h = 0; h < 32; ++h)
     z = node(z, z);
-  const digest want_zero32 = {0x5169c7e0, 0x32dc8ae2, 0x729b8e1e, 0x3ad43309,
-                              0x7a7da7d0, 0x751d68f9, 0x16340a0a, 0x51bb0ecd};
+  const digest want_zero32 = {0x636e2159, 0x5dc1713f, 0x6b3918c0, 0x600a8f0b,
+                              0x066e8334, 0x42f254b5, 0x1363be9b, 0x2aa9f38f,
+                              0x62eb4585, 0x60cb95ad, 0x55fc8681, 0x09c11a44};
   digest one, two, three;
   one.fill(1);
   two.fill(2);
   three.fill(3);
-  const digest want_leaf = {0x5d1c835e, 0x13856a6c, 0x242af752, 0x62fec96c,
-                            0x39770aac, 0x77dce87f, 0x72b9e80b, 0x652b642c};
-  const digest want_amount = {0x2de30417, 0x57b38657, 0x4ec36bb6, 0x37d26bea,
-                              0x499cc565, 0x2fb809c7, 0x085eae24, 0x6db85ab6};
-  for (std::size_t i = 0; i < 8; ++i)
+  const digest want_leaf = {0x545131bc, 0x536004ea, 0x7c599916, 0x22030d4e,
+                            0x5f364292, 0x24702cde, 0x79846938, 0x4c9a3658,
+                            0x2d95f76a, 0x36856299, 0x494ed75e, 0x04a8788a};
+  const digest want_amount = {0x03173f07, 0x246e9a16, 0x4b59ec53, 0x4313975a,
+                              0x35ae617f, 0x1d4d7ca9, 0x765d4e6e, 0x44a6744f,
+                              0x1d9e9dc4, 0x71dea6f4, 0x4fffec42, 0x62025940};
+  for (std::size_t i = 0; i < DIGEST; ++i)
     if (s[i] != want_permute[i])
       return false;
   return z == want_zero32 && leaf(one, two) == want_leaf && amount_commitment(5000000000000ull, three) == want_amount;

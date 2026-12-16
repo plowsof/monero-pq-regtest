@@ -282,6 +282,32 @@ R=$(dfile "$DATA/agg.req")
 [ "$(jq -c '[.result.results[0].accepted, .result.results[1].accepted]' <<<"$R")" = '[true,false]' ] || { echo "$R" | head -c 800; fail "aggregate after rollback"; }
 [ "$(bal carol)" = $(( C0 + 3000000000000 )) ] || fail "Carol after the rollback and the aggregate again"
 ok "the aggregate again: refused; after a rollback, a changed note refuses only that transfer; the rest stands"
+
+# one proof per block with the dedicated STARK: two dedicated transfers to Carol, saved, then folded into one block
+# proof (pq-block-aggregate, Plonky3 recursion) and sent as an aggregate; monerod checks it with pq-verify, which
+# hands block proofs to pq-block-verify. Skipped when the block tools are not built.
+A3=$(bal alice); B3=$(bal bob); C1=$(bal carol)
+if [ -x "$ZK/pq-block-aggregate" ] && [ -x "$ZK/pq-block-verify" ]; then
+  echo "proving 2 dedicated transfers for one block proof..."
+  timed blk_tx1 pqw alice transfer "$CAROL" 500000000000 --save-request "$DATA/blk1.req" --no-submit
+  timed blk_tx2 pqw bob transfer "$CAROL" 700000000000 --save-request "$DATA/blk2.req" --no-submit
+  # a node makes the verifier for blocks of 2 transfers ahead of time; pq-block-verify never makes one itself
+  timed blk_pin "$ZK/pq-block-verify" --make-pin 2 >/dev/null || fail "cannot make the pin for 2 transfers"
+  echo "folding them into one block proof..."
+  timed blk "$ZK/pq-block-aggregate" "$DATA/blk.req" "$DATA/blk1.req" "$DATA/blk2.req"
+  BLK=$(cat "$DATA/blk.out")
+  R=$(dfile "$DATA/blk.req")
+  [ "$(jq '[.result.results[] | select(.accepted)] | length' <<<"$R")" = 2 ] || { echo "$R" | head -c 800; fail "block proof refused"; }
+  BLK_VERIFY_MS=$(jq '.result.verify_ms' <<<"$R")
+  [ "$(bal carol)" = $(( C1 + 1200000000000 )) ] || fail "Carol did not receive the transfers of the block proof"
+  [ "$(bal alice)" = $(( A3 - 500000000000 )) ] && [ "$(bal bob)" = $(( B3 - 700000000000 )) ] || fail "payers after the block proof"
+  R=$(dfile "$DATA/blk.req")
+  [ "$(jq '[.result.results[] | select(.accepted)] | length' <<<"$R")" = 0 ] || fail "a replayed block proof was accepted"
+  ok "one block proof for 2 dedicated transfers ($(g block_proof_bytes "$BLK" | awk '{print $1}') bytes, folded in $(g prove_ms "$BLK") ms): accepted, checked by monerod in ${BLK_VERIFY_MS} ms; replay refused"
+  A3=$(( A3 - 500000000000 )); B3=$(( B3 - 700000000000 )); C1=$(( C1 + 1200000000000 ))
+else
+  echo "skip: block proof (pq-block-aggregate and pq-block-verify not in $ZK)"
+fi
 I=$(d pq_migration_info '{}')
 ZK_BEFORE=$(jq '.result.zk_migrations' <<<"$I")
 TX_BEFORE=$(jq '.result.pq_transfers' <<<"$I")
@@ -293,7 +319,7 @@ t=$(date +%s%N)
 I=$(d pq_migration_info '{}')
 replay_ms=$(( ($(date +%s%N) - t) / 1000000 ))
 [ "$(jq '.result.zk_migrations' <<<"$I")" = "$ZK_BEFORE" ] && [ "$(jq '.result.pq_transfers' <<<"$I")" = "$TX_BEFORE" ] || { echo "$I"; fail "replay"; }
-[ "$(bal alice)" = $(( A2 - 1000000000000 )) ] && [ "$(bal carol)" = $(( C0 + 3000000000000 )) ] || fail "balances after the restart"
+[ "$(bal alice)" = "$A3" ] && [ "$(bal carol)" = "$C1" ] || fail "balances after the restart"
 ok "restart: $ZK_BEFORE migrations, $TX_BEFORE transfers, an aggregate and rollbacks replayed; every proof verified again in ${replay_ms} ms"
 
 VERIFY_MS=$(grep -o 'daemon_verify_ms [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{print $2}')
@@ -302,7 +328,7 @@ NOTE_BYTES=$(grep -o 'note_bytes [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{
   echo
   echo "Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path"
   echo "(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key"
-  echo "images and the amount balance. A transfer output has a $(( 1088 + 72 + 16 ))-byte ML-KEM-768 note for its owner;"
+  echo "images and the amount balance. A transfer carries one X-Wing ciphertext and 11 bytes per output (1,158 bytes for 2 outputs);"
   echo "a migration output has a 40-byte self-note (the default wallet's two: ${NOTE_BYTES} bytes), bound by the proof."
   echo "monerod checks a proof by running pq-verify (program start and check, verifying key cached): ${VERIFY_MS} ms."
   echo "Restart with $ZK_BEFORE migrations and $TX_BEFORE transfers in the log, all proofs checked again: ${replay_ms} ms."

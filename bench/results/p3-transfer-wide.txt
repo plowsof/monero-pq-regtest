@@ -1,0 +1,9 @@
+Dedicated transfer STARK, 1 in -> 2 out, degree 8 (128 bits proven), 12-element digests, width-32 Poseidon2 relation
+Laptop Intel i5-10210U, 1 thread (RAYON_NUM_THREADS=1), 16 Dec 2026, example bits128 with --features d8
+
+58 queries: 286741 bytes, prove 1048 ms, check 14.84 ms
+58 queries: 287413 bytes, prove 934 ms, check 14.55 ms
+58 queries: 288423 bytes, prove 1003 ms, check 14.71 ms
+peak 28316 KB
+
+Before the wider digest (p3-transfer-canonical.txt, degree 4): 185246 bytes, 957.6 ms, 11.21 ms, 20.6 MB.

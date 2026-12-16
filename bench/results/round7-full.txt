@@ -1,0 +1,52 @@
+Full regtest test (tests/pq_migration/zk-e2e.sh) at 128 bits proven, with a block proof through monerod; branch v0.3-block 7dd2353
+vast box: Xeon E5-2697 v4, 72 threads, 251 GB; 00:29:59-01:04:16 UTC, 15 Dec 2026
+The block proof's first check includes making the pinned verifier for its shapes.
+
+ok: regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme
+ok: transparent pq_migrate refused (--pq-require-zk)
+ok: every seed scheme of equation 8 holds in the guest
+ok: path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK
+ok: path 3: polyseed (PBKDF2-HMAC-SHA256) and cake (secp256k1) seeds migrated by STARK
+ok: paths 2 and 1: waiting, then migrated after the delay
+ok: 8 legacy outputs migrated by one STARK
+ok: legacy spend of migrated outputs rejected
+ok: PQ transfer 1: Alice paid Bob 4 XMR; both wallets found their outputs by the notes
+ok: PQ transfer 2: Bob paid Alice 1 XMR
+ok: the same transfer again: refused (a key image is used already: 5c68a74af8b...)
+ok: rollback of the last PQ merge: transfer 2 undone, the wallet rescans
+ok: the transfer with a changed note: refused
+ok: transfer 2 submitted again after the rollback: accepted
+ok: one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs
+ok: the aggregate again: refused; after a rollback, a changed note refuses only that transfer; the rest stands
+ok: one block proof for 2 dedicated transfers (348872 bytes, folded in 10373 ms): accepted, checked by monerod in 11518 ms; replay refused
+ok: restart: 16 migrations, 6 transfers, an aggregate and rollbacks replayed; every proof verified again in 1002 ms
+EXIT=0
+
+PQ proof of concept with SP1 STARK proofs (compressed), 2026-12-15, 72 CPUs, 251 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB proof (zstd)    raw bytes
+path 3 seed, polyseed, coinbase (execute only)   14450358     24968         -        -            -            -
+path 3 seed, cake, coinbase (execute only)       684365     24115         -        -            -            -
+path 3 seed, trezor, coinbase (execute only)     658546     24306         -        -            -            -
+path 3 seed, mymonero, coinbase (execute only)     645525     24166         -        -            -            -
+path 3 seed, ledger, coinbase (execute only)     645473     23939         -        -            -            -
+path 3 seed (default wallet), RingCT, 2 in one proof    1427681         -     150.4     28.4       795378      1272832
+path 3 seed, polyseed, coinbase, 1 in one proof   14455707         -     313.4     69.4       805410      1272735
+path 3 seed, cake, coinbase, 1 in one proof      689714         -     180.7     26.4       795912      1272735
+path 2 spend + view key, 1 in one proof          643376         -     141.1     28.6       800159      1272735
+path 1 spend key, 1 in one proof                 647147         -     141.9     27.1       776393      1272735
+path 2 spend + view key, 8 in one proof         5090422         -     192.2     35.0       798718      1273414
+PQ transfer, 1 in -> 2 out                            0         -       0.1      0.0       177358       177358
+PQ transfer, 1 in -> 2 out                            0         -       0.1      0.0       181008       181008
+aggregate: 2 transfers + 1 migration proof      1456624         -     129.8     23.8       789668      1273351
+
+Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path
+(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key
+images and the amount balance. A transfer output has a 1176-byte ML-KEM-768 note for its owner;
+a migration output has a 40-byte self-note (the default wallet's two: 80 bytes), bound by the proof.
+monerod checks a proof by running pq-verify (program start and check, verifying key cached): 26476 ms.
+Restart with 16 migrations and 6 transfers in the log, all proofs checked again: 1002 ms.
+Aggregate: one proof checks 3 proofs (2 transfers, 1 migration of 2 outputs) inside SP1. The 3 proofs were
+2386501 bytes together; the aggregate is 789668 bytes. monerod checks it in 90 ms.
+For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms
+to make and 10-13 ms to check (pq-bench, one thread).

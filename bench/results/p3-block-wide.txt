@@ -1,0 +1,52 @@
+Block proofs at degree 8 with 12-element digests (width-24 Poseidon2 in the recursion, width-32 in the relation), 2026-12-16
+Server: 40 threads, Intel Xeon E5-2673 v4 @ 2.30GHz, 251 GB (vast.ai). Branch wide-digest.
+
+== block of 2
+2 transfer proofs, 573262 bytes: 314.0ms
+  2 transfer proofs checked and chained: 2.5s, tables up to 2^15 rows
+  folded to 1: 12.5s, tables up to 2^18 rows
+  root re-proved small: 14.6s, tables up to 2^17 rows
+block proof: 722060 bytes for 2 transfers; folding 29.7s; check 41.4ms
+  parts: stark 721778 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 728536
+refused for a changed statement
+wall_30.26_s_peak_6919324_KB
+== block of 8
+8 transfer proofs, 2307784 bytes: 1.1s
+  8 transfer proofs checked and chained: 7.5s, tables up to 2^15 rows
+  folded to 4: 31.6s, tables up to 2^18 rows
+  folded to 2: 18.6s, tables up to 2^18 rows
+  folded to 1: 12.4s, tables up to 2^18 rows
+  root re-proved small: 14.7s, tables up to 2^17 rows
+block proof: 732092 bytes for 8 transfers; folding 84.8s; check 51.1ms
+  parts: stark 731810 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 738568
+refused for a changed statement
+wall_86.28_s_peak_16836996_KB
+== block of 32
+32 transfer proofs, 9205216 bytes: 4.1s
+  32 transfer proofs checked and chained: 28.3s, tables up to 2^15 rows
+  folded to 16: 109.9s, tables up to 2^18 rows
+  folded to 8: 56.4s, tables up to 2^18 rows
+  folded to 4: 31.3s, tables up to 2^18 rows
+  folded to 2: 19.3s, tables up to 2^18 rows
+  folded to 1: 12.3s, tables up to 2^18 rows
+  root re-proved small: 14.6s, tables up to 2^17 rows
+block proof: 726812 bytes for 32 transfers; folding 272.1s; check 41.3ms
+  parts: stark 726530 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 733288
+refused for a changed statement
+wall_277.14_s_peak_64095072_KB
+== block of 64
+64 transfer proofs, 18381198 bytes: 8.2s
+  64 transfer proofs checked and chained: 52.1s, tables up to 2^15 rows
+  folded to 32: 216.8s, tables up to 2^18 rows
+  folded to 16: 109.7s, tables up to 2^18 rows
+  folded to 8: 57.2s, tables up to 2^18 rows
+  folded to 4: 31.2s, tables up to 2^18 rows
+  folded to 2: 18.9s, tables up to 2^18 rows
+  folded to 1: 12.3s, tables up to 2^18 rows
+  root re-proved small: 15.2s, tables up to 2^17 rows
+block proof: 718508 bytes for 64 transfers; folding 513.4s; check 44.1ms
+  parts: stark 718226 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 724984
+refused for a changed statement
+wall_523.09_s_peak_73670932_KB
+
+Tests on the same box: relation 9 passed; p3-transfer (d8) 15 passed; p3-block (d8) lib and block test passed (block test 120 s, 7.5 GB peak).

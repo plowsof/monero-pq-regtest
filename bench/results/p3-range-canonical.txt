@@ -1,0 +1,10 @@
+Laptop Intel i5-10210U, RAYON_NUM_THREADS=2, 15 Dec 2026: RANGE_BATCH=3 examples/range 3 1 (blocks folded as they arrive)
+
+refused before folding: a block left out, a block twice, blocks out of order
+refused in the circuit: blocks whose chains do not join (the prover returned an error; 86.8ms)
+blocks 0-2 proved (3 at once): 193.0s
+refused by the range proof: a block left out, a block twice, blocks swapped, another start, a forged count
+range proof: 340144 bytes for 3 blocks (3 transfers), replacing 1019184 bytes of block proofs; check 30.3ms
+making the block proofs: 176.2s (58.73s a block); folding each new block in: 5.58s on average, 16.7s at most; after the last block: 78.0s; total 271.0s
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 4:31.10
+	Maximum resident set size (kbytes): 3738232

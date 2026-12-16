@@ -8,54 +8,25 @@ built into the daemon, so it can be tried on a local regtest chain.
 
 ## Post-quantum vs today's Monero
 
-All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md).
+All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md). In short, for today's volume (about 42 transactions a
+block), with a PQ transaction of 1 input and 2 outputs:
 
-The PQ sizes and times below are those of SP1, a general zkVM, whose proofs are about 1.27 MB whatever they prove.
-A STARK made only for a transfer ([pq-zk/p3-transfer](pq-zk/p3-transfer), zero-knowledge, 100 bits proven) is
-128 KB, proved in 0.38 s and checked in 7.7 ms on a laptop (round 5); see
-[BENCHMARKS.md](BENCHMARKS.md#read-this-first-these-are-sp1-numbers-not-the-floor-for-post-quantum-monero).
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
+|---|---|---|---|---|
+| on chain per transaction | 1.5 KB | 289 KB | 18.8 KB | **1.5 KB** |
+| chain growth a year | 28 GB | 3.2 TB | 208 GB | **17 GB** |
+| a wallet makes a transaction in | **0.06 s** | 1.0 s | 1.0 s | 1.0 s |
+| a node checks | **13 ms** a transaction | 15 ms a transaction | 54 ms a block | 54 ms a block; 40 ms a day when syncing |
 
-**Privacy warning:** SP1's compressed STARKs are not zero-knowledge, so the proofs in this PoC show that the rules hold
-but do not formally hide a transfer's or migration's private inputs. Regtest only.
+hf16_pq specifies the migration; its payment protocol and proof system are still open, and the transfer proofs and
+the block and day proofs are this PoC's attempt at them (see
+[hf16_pq as written](BENCHMARKS.md#hf16_pq-as-written-and-what-this-poc-adds)). The proofs are set for 128 bits by
+the usual FRI count, but strictly proven they reach only 67 to 83 bits; a degree-8 field fixes it and is under way
+([Getting to 128 bits proven](BENCHMARKS.md#getting-to-128-bits-proven)).
 
-| | standard Monero tx, 1 in -> 2 out | PQ transfer, dedicated STARK (prototype) | PQ transfer, SP1 | PQ migration of 1 output, SP1 | PQ migration, 8 outputs in one SP1 proof |
-|---|---|---|---|---|---|
-| size | **1.5 KB** (whole tx) | **128 KB** proof + 2.3 KB notes | **785 KB** proof (zstd) + 2.3 KB notes | **790 KB** + 40 B note | **804 KB** in all, 100 KB per output |
-| create | **0.06 s** (laptop, 1 thread) | **0.38 s** (laptop, 1 thread) | **87 s** (28-core server) | **142-316 s** (path 1 to polyseed) | **188 s** in all, 24 s per output |
-| verify | **13 ms** | **7.7 ms** | **86 ms** (about 0.1 s through monerod) | about 0.1 s | about 0.1 s for all 8 |
-| RAM to create | 12 MB | 73 MB | 21 GB | 25-71 GB | 37 GB |
-| post-quantum | no (elliptic curves) | yes (hash-based STARK) | yes | yes | yes |
-| zero-knowledge | yes (ring signature, RingCT) | yes (hiding FRI, 100 bits proven) | no | no | no |
-
-With SP1, a PQ transfer is about **520 times bigger**, **7 times slower to check** and takes a server minute and a half
-to make; almost all of that is SP1's fixed cost, whatever the proof contains. With the dedicated STARK it is **87
-times bigger**, **faster to check than today's** and takes under half a second on a laptop. SP1 numbers: round 4
-([bench/results/round4-full.txt](bench/results/round4-full.txt)); dedicated, round 5:
-[bench/results/p3-transfer.txt](bench/results/p3-transfer.txt); the full regtest test with dedicated transfers
-checked by monerod passed in round 5 ([bench/results/round5-full.txt](bench/results/round5-full.txt)). The details and how they were measured are under
-[Results](#results) and [Benchmark of the transparent kind](#benchmark-of-the-transparent-kind).
-
-### Chain growth: today and after the switch
-
-![Projected full node size over 5 years for each design](bench/charts/chain-growth.png)
-
-| | Monero today | PQ, dedicated STARK in every tx, 100 bits (v0.2) | PQ, dedicated STARK, 128 bits | PQ, one SP1 proof per block | PQ, per block, proofs pruned |
-|---|---|---|---|---|---|
-| on chain per 1 in -> 2 out tx | 1.5 KB | 131 KB (128 KB proof + 2.3 KB notes) | 181 KB | 21 KB (2.6 KB + its share of the block proof) | 2.6 KB |
-| chain growth a day | 77 MB | 4.0 GB | 5.5 GB | 649 MB | 78 MB |
-| chain growth a year | 28 GB | 1.4 TB | 2.0 TB | 237 GB | 29 GB |
-| full node in 5 years | 440 GB | 7.5 TB | 10.3 TB | 1.5 TB | 442 GB |
-| a node's CPU to check a day of txs | about 7 min | about 4 min | about 5 min | about 1 min | about 1 min |
-
-The dedicated STARK's security is proven (round 5); 100 bits is the default, 128 bits matches Monero's classical
-security today. SP1 proofs in every transaction (v0.1.0, 8.8 TB a
-year) are no longer projected: on v0.2, transfers use the dedicated STARK.
-
-Today's numbers are mainnet, read from a node: 30 days to 2026-12-14, 30,347 transactions and 77 MB a day, full node
-299 GB. The projection holds that volume flat; it grew 24% over the past year. Without its proof, a PQ transaction is
-about 2.6 KB, the size of today's average transaction, so the proofs are the whole difference. One proof per block
-(`pq-aggregate`) needs a block producer that proves each block's aggregate within the 2-minute block time. Pruning
-proofs once checked means a new node cannot re-check old blocks.
+**Privacy warning:** the migration proofs are SP1 STARKs, which are not zero-knowledge: they show that the rules hold
+but do not formally hide a migration's private inputs. The transfer proofs (Plonky3, hiding FRI) are
+zero-knowledge. Regtest only.
 
 **Never use real keys or seeds.** This is a proof of concept on a local chain. It has two kinds of migration:
 
@@ -71,7 +42,8 @@ proofs once checked means a new node cannot re-check old blocks.
 - `src/pq_migration/pq_hf16.hpp` and `pq_hf16_monero.cpp`: the upstream equations and state machine, with two changes:
   - `MigrationConfig::delay` can be set with `--pq-migration-delay <seconds>` (default 2 years).
   - Equation 11, the post-quantum amount commitment, is not written upstream, because no post-quantum primitive is
-    chosen yet. Here it is a hash commitment: `Keccak256("pq_amount_commitment" || a (8 bytes LE) || r)`, `r` 32 bytes.
+    chosen yet. Here it is a hash commitment, Poseidon2 `H(AMOUNT; r, a)` over KoalaBear (`poseidon2.h`, `r` from 32
+    bytes), so the PQ transfer proofs can open it inside the STARK.
 - `src/pq_migration/pq_migration.cpp`: builds the legacy state from the node's own chain, in chain order (each block's
   miner tx, then its txs). It scans for the outputs of the given keys the way wallet2 does (main address and
   subaddresses), builds the witness, and merges migrations with `apply_migration_transactions`. Merges are logged and
@@ -98,10 +70,14 @@ post-quantum.
 - **Batches**: one proof migrates up to 64 outputs under one legacy root, with distinct key images. The proof binds
   the hash of the outputs' notes, so a relay cannot swap them.
 - **Self-notes**: a migration pays the wallet itself, so its note is 40 bytes (key image and amount, masked with
-  keys from the PQ spend key), not a 1176-byte ML-KEM note.
-- **PQ transfers**: Merkle paths over all PQ outputs, ownership, key images `H(k || leaf index)` and the amount
-  balance. Each new output carries a 1176-byte ML-KEM-768 note so its owner finds it. A change output gets the same
-  note size as a payment, so the note size does not show which output is the change.
+  keys from the wallet's self key), with no ML-KEM ciphertext.
+- **PQ transfers**: Merkle paths over all PQ outputs, ownership (address key `H(kps, kgi)`), key images `H(kgi || leaf index)` and the amount
+  balance.
+- **Wallet protocol laid out as in Jamtis (Jamtis-383 draft)** (`pq-zk/script/src/jamtis.rs`): the Jamtis key tiers (Master,
+  ViewAll, ViewReceived, FindReceived, AddrGen), Blake2b hashing, `xmrq` addresses with an AES-encrypted 16-byte
+  index and a 128-bit checksum in base58, one X-Wing (ML-KEM-768 + X25519) ciphertext per transfer, view tags for a
+  find-received server, and a change output in every transfer, found with the self key (it looks like any other
+  output). A 2-output transfer carries 1,158 bytes of notes. Where it differs from Jamtis and why: BENCHMARKS.md.
 - `pq-zk/program`: the SP1 guest, one program for migrations, batches and transfers.
 - Tools: `pq-wallet` (keys, scan, migrate, transfer), `pq-kem-bench` (the ML-KEM sizes compared), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
   `pq-exec witness.json` (cycles only), `pq-check witness.json` (native check, no SP1), `pq-keygen <scheme>`.
@@ -138,8 +114,9 @@ manual workflow run with the `prove` input, for a runner that is big enough.
 
 ### Which ML-KEM for the notes
 
-Each PQ transfer output carries a note, so its owner can find it and learn the amount. The note is an ML-KEM
-ciphertext, the 72-byte body and a 16-byte MAC. The PoC uses ML-KEM-768. `pq-kem-bench` compares the three sizes
+The table below measured the first layout, one ML-KEM note (ciphertext, 72-byte body, 16-byte MAC) per output. The
+wallet now writes one X-Wing ciphertext per transfer and 11 bytes per output: 1,158 bytes for a 2-output transfer
+instead of 2,352 ([notes.txt](bench/results/notes.txt)). The choice between the three ML-KEM sizes is unchanged. `pq-kem-bench`
 (laptop, Intel i5-10210U, one thread, medians of 3000 runs, 2026-12-14):
 
 | | ML-KEM-512 | **ML-KEM-768 (used)** | ML-KEM-1024 |

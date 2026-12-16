@@ -29,6 +29,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aes"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
+dependencies = [
+ "cfg-if",
+ "cipher",
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -110,7 +121,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -121,7 +132,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -232,7 +243,7 @@ dependencies = [
  "object 0.40.0",
  "rustc-demangle",
  "serde",
- "windows-link 0.2.1",
+ "windows-link",
 ]
 
 [[package]]
@@ -307,6 +318,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake2b_simd"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3560a7b1951efe814fcd721938313adc56753ca39f4b23847d7e9a2402f5dbff"
+dependencies = [
+ "arrayvec",
+ "constant_time_eq 0.4.2",
+]
+
+[[package]]
 name = "blake3"
 version = "1.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -315,7 +336,7 @@ dependencies = [
  "arrayvec",
  "cc",
  "cfg-if",
- "constant_time_eq",
+ "constant_time_eq 0.6.2",
  "cpufeatures 0.3.2",
 ]
 
@@ -330,9 +351,9 @@ dependencies = [
 
 [[package]]
 name = "bumpalo"
-version = "3.20.4"
+version = "3.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+checksum = "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
 
 [[package]]
 name = "byte-slice-cast"
@@ -447,7 +468,17 @@ checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "num-traits",
- "windows-link 0.2.1",
+ "windows-link",
+]
+
+[[package]]
+name = "cipher"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
+dependencies = [
+ "crypto-common 0.1.6",
+ "inout",
 ]
 
 [[package]]
@@ -547,6 +578,12 @@ dependencies = [
  "quote",
  "unicode-xid",
 ]
+
+[[package]]
+name = "constant_time_eq"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
 name = "constant_time_eq"
@@ -1416,9 +1453,9 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hermit-abi"
-version = "0.5.3"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+checksum = "fc0fef456e4baa96da950455cd02c081ca953b141298e41db3fc7e36b1da849c"
 
 [[package]]
 name = "hex"
@@ -1744,6 +1781,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inout"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
+dependencies = [
+ "generic-array 0.14.9",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1800,12 +1846,13 @@ dependencies = [
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.97"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "a1840c94c045fbcf8ba2812c95db44499f7c64910a912551aaaa541decebcacf"
 dependencies = [
  "cfg-if",
  "futures-util",
+ "once_cell",
  "wasm-bindgen",
 ]
 
@@ -1822,6 +1869,15 @@ dependencies = [
  "serdect",
  "sha2",
  "signature",
+]
+
+[[package]]
+name = "keccak"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb26cec98cce3a3d96cbb7bced3c4b16e3d13f27ec56dbd62cbc8f39cfb9d653"
+dependencies = [
+ "cpufeatures 0.2.17",
 ]
 
 [[package]]
@@ -2030,12 +2086,12 @@ checksum = "9925a4d0a6f32ee14147ecbc92a268e7caf4d763225c7c71241d2bae0ac61d4c"
 dependencies = [
  "cpufeatures 0.3.2",
  "hybrid-array",
- "keccak",
+ "keccak 0.2.3",
  "kem",
  "module-lattice",
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
- "sha3",
+ "sha3 0.12.0",
  "shake",
 ]
 
@@ -2317,12 +2373,12 @@ dependencies = [
 
 [[package]]
 name = "p3-air"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be7a317aa82ba3d758229db6dd1e2baa75f9aa6f1179d98b3b1e0c2c6b930d59"
+checksum = "8b020ac789aec9b2c68f44f380e844d416be00f54cb5b3baf57f1c09f33ecac5"
 dependencies = [
- "p3-field 0.8.0",
- "p3-matrix 0.8.0",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
  "serde",
  "thiserror 2.0.21",
  "tracing",
@@ -2376,15 +2432,15 @@ dependencies = [
 
 [[package]]
 name = "p3-challenger"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92cccaed1c107ad279e76dfd10aa71cff1c1898eb282f406288ad556e65e5a8f"
+checksum = "6e8f9ccf2210aa7b450e5ae0202090558e972f108b0dd2e6ea98cf3853f0c3e5"
 dependencies = [
- "p3-field 0.8.0",
+ "p3-field 0.9.0-rc.2",
  "p3-keccak",
- "p3-maybe-rayon 0.8.0",
- "p3-symmetric 0.8.0",
- "p3-util 0.8.0",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-symmetric 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -2405,15 +2461,16 @@ dependencies = [
 
 [[package]]
 name = "p3-commit"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e53fe56a74c49a5511a68d0953527b8efc7e68d729bf773be5d1f34998b81e7"
+checksum = "e42c4f9a1d5cb79a948cfd991982bd2ae7d2c7378cc003750b981cafd050c342"
 dependencies = [
  "itertools 0.15.0",
- "p3-dft 0.8.0",
- "p3-field 0.8.0",
- "p3-matrix 0.8.0",
- "p3-util 0.8.0",
+ "p3-dft 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -2433,15 +2490,15 @@ dependencies = [
 
 [[package]]
 name = "p3-dft"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03c2282e0a50da4b65c508fdcf4b12ce9db65aa0efa9b521a361b8565815d2b8"
+checksum = "17bacf8fba4636e78e56fb82cd52594c1980d43231e2506985c2eed24fa4da1c"
 dependencies = [
  "itertools 0.15.0",
- "p3-field 0.8.0",
- "p3-matrix 0.8.0",
- "p3-maybe-rayon 0.8.0",
- "p3-util 0.8.0",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "spin 0.12.3",
  "tracing",
 ]
@@ -2462,14 +2519,14 @@ dependencies = [
 
 [[package]]
 name = "p3-field"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7cc6ecaf9cd198bb7d3b07eedf0c1524ca8fff07cffe8928785e302f45156cf"
+checksum = "b99e10cccce2dd21e870b993166773ab4136460eee92d5d757e164e2f6321557"
 dependencies = [
  "itertools 0.15.0",
  "num-bigint 0.5.1",
- "p3-maybe-rayon 0.8.0",
- "p3-util 0.8.0",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "paste",
  "rand 0.10.5",
  "serde",
@@ -2497,19 +2554,19 @@ dependencies = [
 
 [[package]]
 name = "p3-fri"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9571ee760e131fc7f63115ded567d3b3d0f6d587c35b16818e266c9d6bd3bc9d"
+checksum = "5375c6915178b6651823e9cd44dbea947a5c1029fd13d83c9904b54056d1a560"
 dependencies = [
  "itertools 0.15.0",
- "p3-challenger 0.8.0",
- "p3-commit 0.8.0",
- "p3-dft 0.8.0",
- "p3-field 0.8.0",
- "p3-matrix 0.8.0",
- "p3-maybe-rayon 0.8.0",
+ "p3-challenger 0.9.0-rc.2",
+ "p3-commit 0.9.0-rc.2",
+ "p3-dft 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
  "p3-security",
- "p3-util 0.8.0",
+ "p3-util 0.9.0-rc.2",
  "rand 0.10.5",
  "serde",
  "spin 0.12.3",
@@ -2530,12 +2587,13 @@ dependencies = [
 
 [[package]]
 name = "p3-keccak"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "649a30fbdf0592023f0964563afc118a22c09eb7c214f87f7fd6ea9080930748"
+checksum = "7b70bd62db2f6dd68e8dd949bab9a88e2c77b69fa5ccec7398f5239581374c06"
 dependencies = [
- "p3-symmetric 0.8.0",
- "p3-util 0.8.0",
+ "cpufeatures 0.3.2",
+ "p3-symmetric 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "tiny-keccak",
 ]
 
@@ -2572,16 +2630,16 @@ dependencies = [
 
 [[package]]
 name = "p3-koala-bear"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3e053df3a9e96ccdf9fd25b90e6109b1e08c6f61f285c6b2f360d7099806785"
+checksum = "2d298600089b470d3236e48386776f0bc2391087a00c46be25db2598285588a6"
 dependencies = [
- "p3-field 0.8.0",
- "p3-mds 0.8.0",
+ "p3-field 0.9.0-rc.2",
+ "p3-mds 0.9.0-rc.2",
  "p3-monty-31",
  "p3-poseidon1",
- "p3-poseidon2 0.8.0",
- "p3-symmetric 0.8.0",
+ "p3-poseidon2 0.9.0-rc.2",
+ "p3-symmetric 0.9.0-rc.2",
  "rand 0.10.5",
 ]
 
@@ -2602,14 +2660,14 @@ dependencies = [
 
 [[package]]
 name = "p3-matrix"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35016a778f1da67e06a56b26320cdb72fd000045576a92bbf942289cb8be12bb"
+checksum = "14afbbbb66f3ade6f37cfe22b0c9fe09b0c14a7151bc4f68cd0dc3bd9c0ab524"
 dependencies = [
  "itertools 0.15.0",
- "p3-field 0.8.0",
- "p3-maybe-rayon 0.8.0",
- "p3-util 0.8.0",
+ "p3-field 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "rand 0.10.5",
  "serde",
  "tracing",
@@ -2626,9 +2684,9 @@ dependencies = [
 
 [[package]]
 name = "p3-maybe-rayon"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe1d83295d958b3d098e11b7868ac35c866c9c0432ce5266b90f7844dad513de"
+checksum = "e0ee24f4ebb11df4ee411eb7cd236100dfa06ba8695956dcb409560c9b2d6880"
 dependencies = [
  "rayon",
 ]
@@ -2650,14 +2708,14 @@ dependencies = [
 
 [[package]]
 name = "p3-mds"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b87bac3d0e7f7c5da90e833734062eaaaadf9628047b569077068fae5a2d83f3"
+checksum = "fcbcdea7c987cc7425a46bbbb651af302f7f1bf22e42c5fb4a2f40039cbbb11d"
 dependencies = [
- "p3-dft 0.8.0",
- "p3-field 0.8.0",
- "p3-symmetric 0.8.0",
- "p3-util 0.8.0",
+ "p3-dft 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-symmetric 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "rand 0.10.5",
 ]
 
@@ -2680,17 +2738,17 @@ dependencies = [
 
 [[package]]
 name = "p3-merkle-tree"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "004eca9836b55d68f6a9e37a4544100495249dba6ed721763c9fce61534f12cd"
+checksum = "76c3255f4483fff346c8d6cd390b3ce585af080acdd14ed550462cd34c59e836"
 dependencies = [
  "itertools 0.15.0",
- "p3-commit 0.8.0",
- "p3-field 0.8.0",
- "p3-matrix 0.8.0",
- "p3-maybe-rayon 0.8.0",
- "p3-symmetric 0.8.0",
- "p3-util 0.8.0",
+ "p3-commit 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-symmetric 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "rand 0.10.5",
  "serde",
  "spin 0.12.3",
@@ -2700,21 +2758,21 @@ dependencies = [
 
 [[package]]
 name = "p3-monty-31"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "636c04267f40c93213d19ead4c828f3ac3e8a452a0f6fb0a352db605e8d838b1"
+checksum = "aa494ffaf526118fe49f975babd5b5d9a7fff7d012a2d9e2b2511572a845a450"
 dependencies = [
  "itertools 0.15.0",
  "num-bigint 0.5.1",
- "p3-dft 0.8.0",
- "p3-field 0.8.0",
- "p3-matrix 0.8.0",
- "p3-maybe-rayon 0.8.0",
- "p3-mds 0.8.0",
+ "p3-dft 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-mds 0.9.0-rc.2",
  "p3-poseidon1",
- "p3-poseidon2 0.8.0",
- "p3-symmetric 0.8.0",
- "p3-util 0.8.0",
+ "p3-poseidon2 0.9.0-rc.2",
+ "p3-symmetric 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "rand 0.10.5",
  "serde",
  "spin 0.12.3",
@@ -2723,13 +2781,13 @@ dependencies = [
 
 [[package]]
 name = "p3-poseidon1"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f58309738855348b9a6d9ff1d4009f4cdd04463dfa1e27552dcd25cc75b9513f"
+checksum = "1146fdd5fb74f14ed2d012cbd7023bf8c8d2149c7f2e2db9736e5b349f486f1a"
 dependencies = [
- "p3-field 0.8.0",
- "p3-mds 0.8.0",
- "p3-symmetric 0.8.0",
+ "p3-field 0.9.0-rc.2",
+ "p3-mds 0.9.0-rc.2",
+ "p3-symmetric 0.9.0-rc.2",
  "rand 0.10.5",
 ]
 
@@ -2749,29 +2807,29 @@ dependencies = [
 
 [[package]]
 name = "p3-poseidon2"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3950061c69b220c60f76c72e6de54be97e2e5dc169a5374e9b57d6118114c8cf"
+checksum = "71b34c88fc6c81a4ad2b42639c0dac565564896decf423bc9d1eb56e461313c4"
 dependencies = [
- "p3-field 0.8.0",
- "p3-mds 0.8.0",
- "p3-symmetric 0.8.0",
- "p3-util 0.8.0",
+ "p3-field 0.9.0-rc.2",
+ "p3-mds 0.9.0-rc.2",
+ "p3-symmetric 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "rand 0.10.5",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "p3-poseidon2-air"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2062adf64c7d59eec1884bedd8567f78bbcf797688a0509b17cf98f9ce5ee0d3"
+checksum = "9b12d6e052794d7000addfd80288c10c0443b0f4d91ab06a031982fceba175bf"
 dependencies = [
- "p3-air 0.8.0",
- "p3-field 0.8.0",
- "p3-matrix 0.8.0",
- "p3-maybe-rayon 0.8.0",
- "p3-poseidon2 0.8.0",
+ "p3-air 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-poseidon2 0.9.0-rc.2",
  "rand 0.10.5",
  "thiserror 2.0.21",
  "tracing",
@@ -2779,14 +2837,14 @@ dependencies = [
 
 [[package]]
 name = "p3-security"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c20542aa9e2a1249996d4cb0a461a236a58d2cf61fae712cec63c04b3765c03"
+checksum = "b2870c11c4efef7dd9e95e5af892b271e7c9b32cc6297d85c91ff6a5f630530e"
 dependencies = [
  "libm",
- "p3-air 0.8.0",
- "p3-commit 0.8.0",
- "p3-field 0.8.0",
+ "p3-air 0.9.0-rc.2",
+ "p3-commit 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -2804,13 +2862,13 @@ dependencies = [
 
 [[package]]
 name = "p3-symmetric"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7b7cc37b4f9592c57bfceabc737de757267b23ae956b2e648d24461f93fb42"
+checksum = "8583f712a9158e1f92168be2bccea2a218d522d02211a49ff6ab027d99e1ee6a"
 dependencies = [
  "itertools 0.15.0",
- "p3-field 0.8.0",
- "p3-util 0.8.0",
+ "p3-field 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -2836,19 +2894,19 @@ dependencies = [
 
 [[package]]
 name = "p3-uni-stark"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0992185743e8e406eeb1dd8ca4704d1f5246ccf2790f9b521c5455585bfa479"
+checksum = "d6649beb0478effe1007bd6070157a176bfc20b3b9419dcf9b15cd9e73382713"
 dependencies = [
  "itertools 0.15.0",
- "p3-air 0.8.0",
- "p3-challenger 0.8.0",
- "p3-commit 0.8.0",
- "p3-field 0.8.0",
- "p3-matrix 0.8.0",
- "p3-maybe-rayon 0.8.0",
+ "p3-air 0.9.0-rc.2",
+ "p3-challenger 0.9.0-rc.2",
+ "p3-commit 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
  "p3-security",
- "p3-util 0.8.0",
+ "p3-util 0.9.0-rc.2",
  "serde",
  "thiserror 2.0.21",
  "tracing",
@@ -2865,11 +2923,11 @@ dependencies = [
 
 [[package]]
 name = "p3-util"
-version = "0.8.0"
+version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2deb6b0e30be32c696ab3cd443cc6f10b2ffce0faa31d37bd59e58789dd6df1"
+checksum = "cacb3a964026837cc630c83d6b7b0a0f4f61df9d776531ef6f77061550af8173"
 dependencies = [
- "p3-maybe-rayon 0.8.0",
+ "p3-maybe-rayon 0.9.0-rc.2",
  "serde",
 ]
 
@@ -2919,7 +2977,7 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link 0.2.1",
+ "windows-link",
 ]
 
 [[package]]
@@ -3051,19 +3109,19 @@ name = "pq-p3-transfer"
 version = "0.1.0"
 dependencies = [
  "bincode 2.0.1",
- "p3-air 0.8.0",
- "p3-challenger 0.8.0",
- "p3-commit 0.8.0",
- "p3-dft 0.8.0",
- "p3-field 0.8.0",
- "p3-fri 0.8.0",
- "p3-koala-bear 0.8.0",
- "p3-matrix 0.8.0",
- "p3-merkle-tree 0.8.0",
- "p3-poseidon2 0.8.0",
+ "p3-air 0.9.0-rc.2",
+ "p3-challenger 0.9.0-rc.2",
+ "p3-commit 0.9.0-rc.2",
+ "p3-dft 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-fri 0.9.0-rc.2",
+ "p3-koala-bear 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-merkle-tree 0.9.0-rc.2",
+ "p3-poseidon2 0.9.0-rc.2",
  "p3-poseidon2-air",
- "p3-symmetric 0.8.0",
- "p3-uni-stark 0.8.0",
+ "p3-symmetric 0.9.0-rc.2",
+ "p3-uni-stark 0.9.0-rc.2",
  "pq-relation",
  "rand 0.10.5",
  "serde",
@@ -3090,13 +3148,17 @@ dependencies = [
 name = "pq-zk-tools"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "bincode 1.3.3",
+ "blake2b_simd",
+ "curve25519-dalek",
  "hex",
  "ml-kem",
  "pq-p3-transfer",
  "pq-relation",
  "serde",
  "serde_json",
+ "sha3 0.10.9",
  "sp1-build",
  "sp1-sdk",
  "sp1-verifier",
@@ -3815,12 +3877,22 @@ dependencies = [
 
 [[package]]
 name = "sha3"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874"
+dependencies = [
+ "digest 0.10.7",
+ "keccak 0.1.6",
+]
+
+[[package]]
+name = "sha3"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759"
 dependencies = [
  "digest 0.11.3",
- "keccak",
+ "keccak 0.2.3",
  "sponge-cursor",
 ]
 
@@ -3831,7 +3903,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a"
 dependencies = [
  "digest 0.11.3",
- "keccak",
+ "keccak 0.2.3",
  "sponge-cursor",
 ]
 
@@ -5627,11 +5699,12 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.120"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "df52b6d9b87e0c74c9edfa1eb2d9bf85e5d63515474513aa50fa181b3c4f5db1"
 dependencies = [
  "cfg-if",
+ "once_cell",
  "rustversion",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
@@ -5639,20 +5712,19 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.80"
+version = "0.4.70"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+checksum = "af934872acec734c2d80e6617bbb5ff4f12b052dd8e6332b0817bce889516084"
 dependencies = [
  "js-sys",
- "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.120"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "78b1041f495fb322e64aca85f5756b2172e35cd459376e67f2a6c9dffcedb103"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -5660,22 +5732,22 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.120"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "9dcd0ff20416988a18ac686d4d4d0f6aae9ebf08a389ff5d29012b05af2a1b41"
 dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
  "wasm-bindgen-shared",
 ]
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.120"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "49757b3c82ebf16c57d69365a142940b384176c24df52a087fb748e2085359ea"
 dependencies = [
  "unicode-ident",
 ]
@@ -5695,9 +5767,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.107"
+version = "0.3.97"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+checksum = "2eadbac71025cd7b0834f20d1fe8472e8495821b4e9801eb0a60bd1f19827602"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -5771,7 +5843,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link 0.2.1",
+ "windows-link",
  "windows-result",
  "windows-strings",
 ]
@@ -5805,18 +5877,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
-name = "windows-link"
-version = "0.101.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
-
-[[package]]
 name = "windows-result"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link 0.2.1",
+ "windows-link",
 ]
 
 [[package]]
@@ -5825,7 +5891,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
- "windows-link 0.2.1",
+ "windows-link",
 ]
 
 [[package]]
@@ -5861,16 +5927,7 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link 0.2.1",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.101.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
-dependencies = [
- "windows-link 0.101.0",
+ "windows-link",
 ]
 
 [[package]]

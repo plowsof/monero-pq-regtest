@@ -1,7 +1,7 @@
 //! pq-wallet: the post-quantum wallet of the proof of concept. Regtest only; the wallet file is not encrypted.
 //!
 //!   pq-wallet <file> new [--seed-derived HEX]   new wallet; from a legacy seed's seed_derived_bytes, or random
-//!   pq-wallet <file> address                    the PQ address (hex: address key, ML-KEM-768 key, checksum)
+//!   pq-wallet <file> address [--index J]        the wallet's address number J (default 0)
 //!   pq-wallet <file> refresh | balance          scan the PQ outputs of the daemon
 //!   pq-wallet <file> migrate (--words "25 words" | --scheme S --seed-derived HEX | --keys SPEND VIEW
 //!                            | --spend-key SPEND VIEW)
@@ -15,24 +15,17 @@
 //! Options: --daemon http://127.0.0.1:28081 (the unrestricted RPC port), --mode compressed|core (migrations),
 //! --transfer-mode dedicated|compressed|core (transfers; dedicated: the Plonky3 STARK, zero-knowledge).
 //!
-//! Keys, from a 32-byte master secret: spend key k = H("pq_spend_key" || master); address key apk = H("pq_apk" || k);
-//! ML-KEM-768 decapsulation key from the 64-byte seed H("pq_kem_d" || master) || H("pq_kem_z" || master).
-//! Notes (one per output, so its owner finds it): ML-KEM-768 ciphertext || (rho, amount, randomness) encrypted with a
-//! Keccak stream under H("pq_note_key" || shared key) || 16-byte Keccak MAC. A migration pays the wallet itself, so
-//! its note is a 40-byte self-note (pq_relation::selfnote): no KEM, rho and randomness come from k and the key image.
+//! Keys, addresses and notes: pq_zk_tools::jamtis (laid out as in Jamtis: key tiers, xmrq addresses with encrypted
+//! index, X-Wing notes with view tags, mandatory self-send change). A migration pays the wallet itself, so its
+//! note is a 40-byte self-note (pq_relation::selfnote) under the self key.
 
-use ml_kem::ml_kem_768::{Ciphertext, DecapsulationKey, EncapsulationKey};
-use ml_kem::{Decapsulate, KeyExport, Seed, B32};
-use pq_relation::transfer::{self as tr, NewOutput, SpentOutput, Transfer};
+use pq_zk_tools::jamtis::{self as jt, Keys, Network, To};
+use pq_relation::transfer::{self as tr, NewOutput, Pq, SpentOutput, Transfer};
 use pq_relation::{kdf, keccak, selfnote, GuestInput, GuestPublic, MigrationBatch, MAX_BATCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 
-const EK_LEN: usize = 1184;
-const CT_LEN: usize = 1088;
-const PLAIN_LEN: usize = 72;
-const NOTE_LEN: usize = CT_LEN + PLAIN_LEN + 16;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Owned {
@@ -45,6 +38,9 @@ struct Owned {
     key_image: String,
     spent: bool,
     origin: String,
+    /// The index of the address paid (as text: it can be 128 bits).
+    #[serde(default)]
+    address_index: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -52,13 +48,6 @@ struct WalletFile {
     master: String,
     leaves: Vec<String>,
     outputs: Vec<Owned>,
-}
-
-struct Keys {
-    k: [u8; 32],
-    apk: [u8; 32],
-    dk: DecapsulationKey,
-    ek: Vec<u8>,
 }
 
 fn die(msg: impl std::fmt::Display) -> ! {
@@ -76,69 +65,17 @@ fn h32(s: &str) -> [u8; 32] {
     hex::decode(s).ok().and_then(|v| v.try_into().ok()).unwrap_or_else(|| die(format!("not 32 bytes of hex: {s}")))
 }
 
+/// A PQ value (48 bytes) from hex.
+fn h48(s: &str) -> Pq {
+    hex::decode(s).ok().and_then(|v| v.try_into().ok()).unwrap_or_else(|| die(format!("not 48 bytes of hex: {s}")))
+}
+
 fn keys(master: &[u8; 32]) -> Keys {
-    let k = keccak(&[b"pq_spend_key", master]);
-    let mut seed = [0u8; 64];
-    seed[..32].copy_from_slice(&keccak(&[b"pq_kem_d", master]));
-    seed[32..].copy_from_slice(&keccak(&[b"pq_kem_z", master]));
-    let dk = DecapsulationKey::from_seed(Seed::from(seed));
-    let ek = dk.encapsulation_key().to_bytes().to_vec();
-    Keys { k, apk: tr::apk(&k), dk, ek }
+    Keys::from_master(master)
 }
 
-fn address(keys: &Keys) -> String {
-    let mut b = keys.apk.to_vec();
-    b.extend_from_slice(&keys.ek);
-    let check = keccak(&[&b]);
-    b.extend_from_slice(&check[..4]);
-    format!("pq1{}", hex::encode(b))
-}
-
-fn parse_address(s: &str) -> ([u8; 32], Vec<u8>) {
-    let b = s.strip_prefix("pq1").and_then(|h| hex::decode(h).ok()).unwrap_or_else(|| die("not a PQ address"));
-    if b.len() != 32 + EK_LEN + 4 || keccak(&[&b[..32 + EK_LEN]])[..4] != b[32 + EK_LEN..] {
-        die("bad PQ address (length or checksum)");
-    }
-    (b[..32].try_into().unwrap(), b[32..32 + EK_LEN].to_vec())
-}
-
-fn stream(key: &[u8; 32], data: &mut [u8]) {
-    for (i, chunk) in data.chunks_mut(32).enumerate() {
-        let block = keccak(&[b"pq_note_stream", key, &[i as u8]]);
-        for (d, s) in chunk.iter_mut().zip(block.iter()) {
-            *d ^= s;
-        }
-    }
-}
-
-fn encrypt_note(ek: &[u8], rho: &[u8; 32], amount: u64, randomness: &[u8; 32]) -> Vec<u8> {
-    let key: ml_kem::Key<EncapsulationKey> = ek.try_into().unwrap_or_else(|_| die("bad ML-KEM key"));
-    let ek = EncapsulationKey::new(&key).unwrap_or_else(|_| die("bad ML-KEM key"));
-    let (ct, shared) = ek.encapsulate_deterministic(&B32::from(random32()));
-    let key = keccak(&[b"pq_note_key", shared.as_slice()]);
-    let mut plain = Vec::with_capacity(PLAIN_LEN);
-    plain.extend_from_slice(rho);
-    plain.extend_from_slice(&amount.to_le_bytes());
-    plain.extend_from_slice(randomness);
-    stream(&key, &mut plain);
-    let tag = keccak(&[b"pq_note_mac", &key, &plain]);
-    [ct.as_slice(), &plain, &tag[..16]].concat()
-}
-
-fn decrypt_note(dk: &DecapsulationKey, note: &[u8]) -> Option<([u8; 32], u64, [u8; 32])> {
-    if note.len() != NOTE_LEN {
-        return None;
-    }
-    let ct: Ciphertext = note[..CT_LEN].try_into().ok()?;
-    let shared = dk.decapsulate(&ct);
-    let key = keccak(&[b"pq_note_key", shared.as_slice()]);
-    let body = &note[CT_LEN..CT_LEN + PLAIN_LEN];
-    if keccak(&[b"pq_note_mac", &key, body])[..16] != note[CT_LEN + PLAIN_LEN..] {
-        return None;
-    }
-    let mut plain = body.to_vec();
-    stream(&key, &mut plain);
-    Some((plain[..32].try_into().ok()?, u64::from_le_bytes(plain[32..40].try_into().ok()?), plain[40..72].try_into().ok()?))
+fn address(keys: &Keys, j: u128) -> String {
+    keys.view.address_gen().address(j, Network::Main)
 }
 
 /// JSON-RPC over plain HTTP to the local daemon.
@@ -169,6 +106,47 @@ fn save(path: &str, w: &WalletFile) {
     std::fs::write(path, serde_json::to_string_pretty(w).unwrap()).unwrap_or_else(|e| die(format!("{path}: {e}")));
 }
 
+struct Seen {
+    index: u64,
+    owner: Pq,
+    amount_c: Pq,
+    note: Vec<u8>,
+    origin: String,
+}
+
+fn keep(w: &mut WalletFile, keys: &Keys, s: Seen, o: jt::Opened, received: Option<u128>) {
+    w.outputs.push(Owned {
+        index: s.index,
+        owner_commitment: hex::encode(s.owner),
+        amount_commitment: hex::encode(s.amount_c),
+        rho: hex::encode(o.rho),
+        amount: o.amount,
+        randomness: hex::encode(o.randomness),
+        key_image: hex::encode(keys.key_image(s.index)),
+        spent: false,
+        origin: s.origin,
+        address_index: received.map(|j| j.to_string()),
+    });
+}
+
+/// The wallet's outputs among one transfer's outputs: payments received, then change.
+fn take_group(w: &mut WalletFile, keys: &Keys, group: &mut Vec<Seen>) {
+    let outs: Vec<jt::Seen> = group.iter().map(|s| (s.note.as_slice(), s.owner, s.amount_c)).collect();
+    let (received, info) = jt::scan_received(&keys.view, &outs);
+    let change = jt::scan_change(&keys.self_key, &keys.view.apk, &outs);
+    let mut group: Vec<Option<Seen>> = std::mem::take(group).into_iter().map(Some).collect();
+    for (i, o) in received {
+        if let Some(s) = group[i].take() {
+            keep(w, keys, s, o, info);
+        }
+    }
+    for (i, o) in change {
+        if let Some(s) = group[i].take() {
+            keep(w, keys, s, o, None);
+        }
+    }
+}
+
 fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
     let first = rpc(daemon, "pq_get_outputs", json!({"start": 0, "count": 1})).unwrap_or_else(|e| die(e));
     let total = first["total"].as_u64().unwrap_or(0);
@@ -176,13 +154,14 @@ fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
     let mut rescan = (total as usize) < w.leaves.len();
     if !rescan && !w.leaves.is_empty() {
         let o = &rpc(daemon, "pq_get_outputs", json!({"start": w.leaves.len() - 1, "count": 1})).unwrap_or_else(|e| die(e))["outputs"][0];
-        let leaf = tr::pq_leaf(&h32(o["owner_commitment"].as_str().unwrap_or("")), &h32(o["amount_commitment"].as_str().unwrap_or("")));
+        let leaf = tr::pq_leaf(&h48(o["owner_commitment"].as_str().unwrap_or("")), &h48(o["amount_commitment"].as_str().unwrap_or("")));
         rescan = hex::encode(leaf) != w.leaves[w.leaves.len() - 1];
     }
     if rescan {
         w.leaves.clear();
         w.outputs.clear();
     }
+    let mut group: Vec<Seen> = Vec::new();
     while (w.leaves.len() as u64) < total {
         let r = rpc(daemon, "pq_get_outputs", json!({"start": w.leaves.len(), "count": 1000})).unwrap_or_else(|e| die(e));
         let outs = r["outputs"].as_array().cloned().unwrap_or_default();
@@ -191,30 +170,26 @@ fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
         }
         for o in outs {
             let index = o["index"].as_u64().unwrap();
-            let owner = h32(o["owner_commitment"].as_str().unwrap());
-            let amount_c = h32(o["amount_commitment"].as_str().unwrap());
+            let owner = h48(o["owner_commitment"].as_str().unwrap());
+            let amount_c = h48(o["amount_commitment"].as_str().unwrap());
             w.leaves.push(hex::encode(tr::pq_leaf(&owner, &amount_c)));
             let note = hex::decode(o["note"].as_str().unwrap_or("")).unwrap_or_default();
-            let opened = decrypt_note(&keys.dk, &note).or_else(|| {
-                selfnote::open(&keys.k, &note).map(|(ki, a)| (selfnote::rho(&keys.k, &ki), a, selfnote::randomness(&keys.k, &ki)))
-            });
-            if let Some((rho, amount, r)) = opened {
-                if tr::owner_commitment(&keys.apk, &rho) == owner && tr::amount_commitment(amount, &r) == amount_c {
-                    w.outputs.push(Owned {
-                        index,
-                        owner_commitment: hex::encode(owner),
-                        amount_commitment: hex::encode(amount_c),
-                        rho: hex::encode(rho),
-                        amount,
-                        randomness: hex::encode(r),
-                        key_image: hex::encode(tr::key_image(&keys.k, index)),
-                        spent: false,
-                        origin: o["origin"].as_str().unwrap_or("").to_string(),
-                    });
+            let origin = o["origin"].as_str().unwrap_or("").to_string();
+            // a transfer's outputs are consecutive: the first carries the ciphertext, the others 8 bytes each
+            if jt::starts_transfer(&note) || note.len() != jt::OUT_LEN || group.is_empty() {
+                take_group(w, keys, &mut group);
+            }
+            if jt::starts_transfer(&note) || (note.len() == jt::OUT_LEN && !group.is_empty()) {
+                group.push(Seen { index, owner, amount_c, note, origin });
+            } else if let Some((ki, amount)) = selfnote::open(&keys.self_key, &note) {
+                let (rho, r) = (selfnote::rho(&keys.self_key, &ki), selfnote::randomness(&keys.self_key, &ki));
+                if tr::owner_commitment(&keys.view.apk, &rho) == owner && tr::amount_commitment(amount, &r) == amount_c {
+                    keep(w, keys, Seen { index, owner, amount_c, note, origin }, jt::Opened { rho, amount, randomness: r }, None);
                 }
             }
         }
     }
+    take_group(w, keys, &mut group);
     let unspent: Vec<String> = w.outputs.iter().filter(|o| !o.spent).map(|o| o.key_image.clone()).collect();
     if !unspent.is_empty() {
         let r = rpc(daemon, "pq_key_images_spent", json!({"key_images": unspent})).unwrap_or_else(|e| die(e));
@@ -296,15 +271,15 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
             let ki_bytes = h32(ki);
             let mut p = params.clone();
             p["key_images"] = json!([ki]);
-            p["pq_owner_commitment"] = json!(hex::encode(tr::owner_commitment(&keys.apk, &selfnote::rho(&keys.k, &ki_bytes))));
+            p["pq_owner_commitment"] = json!(hex::encode(tr::owner_commitment(&keys.view.apk, &selfnote::rho(&keys.self_key, &ki_bytes))));
             let built = rpc(daemon, "pq_build_witness", p).unwrap_or_else(|e| die(e));
             let entry = &built["migrations"][0];
             let witness: Value = serde_json::from_str(entry["witness_json"].as_str().unwrap_or("")).unwrap_or_else(|e| die(e));
             let mut input = pq_zk_tools::input_from_json(&witness).unwrap_or_else(|e| die(e));
             let amount = input.witness.amount;
-            input.witness.pq_amount_randomness = selfnote::randomness(&keys.k, &ki_bytes);
+            input.witness.pq_amount_randomness = selfnote::randomness(&keys.self_key, &ki_bytes);
             input.statement.pq_amount_commitment = tr::amount_commitment(amount, &input.witness.pq_amount_randomness);
-            notes.push(selfnote::make(&keys.k, &ki_bytes, amount));
+            notes.push(selfnote::make(&keys.self_key, &ki_bytes, amount));
             amounts.push(amount);
             inputs.push(input);
         }
@@ -362,7 +337,7 @@ fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str,
         die("--no-submit needs --save-request FILE");
     }
     refresh(w, keys, daemon);
-    let (to_apk, to_ek) = parse_address(to);
+    let (to, _) = jt::decode_address(to).unwrap_or_else(|e| die(e));
     let mut unspent: Vec<Owned> = w.outputs.iter().filter(|o| !o.spent).cloned().collect();
     unspent.sort_by(|a, b| b.amount.cmp(&a.amount));
     let need = amount as u128 + fee as u128;
@@ -378,32 +353,36 @@ fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str,
     if sum < need {
         die(format!("not enough unspent PQ outputs: have {sum}, need {need}"));
     }
-    let leaves: Vec<[u8; 32]> = w.leaves.iter().map(|l| h32(l)).collect();
+    let leaves: Vec<Pq> = w.leaves.iter().map(|l| h48(l)).collect();
     let pq_root = tr::merkle_root(&leaves);
     let inputs: Vec<SpentOutput> = chosen
         .iter()
         .map(|o| SpentOutput {
-            spend_key: keys.k,
-            rho: h32(&o.rho),
+            spend_key: keys.kps,
+            image_key: keys.kgi,
+            rho: h48(&o.rho),
             amount: o.amount,
-            randomness: h32(&o.randomness),
+            randomness: h48(&o.randomness),
             leaf_index: o.index,
             merkle_path: tr::merkle_path(&leaves, o.index),
         })
         .collect();
-    let mut outs: Vec<(NewOutput, Vec<u8>)> = Vec::new();
-    for (apk, ek, a) in [(to_apk, to_ek.clone(), amount), (keys.apk, keys.ek.clone(), (sum - need) as u64)] {
-        if a == 0 && apk == keys.apk && !outs.is_empty() {
-            continue;
-        }
-        let (rho, r) = (random32(), random32());
-        outs.push((NewOutput { owner_commitment: tr::owner_commitment(&apk, &rho), amount: a, randomness: r }, encrypt_note(&ek, &rho, a, &r)));
-    }
+    // the payment and the change (of zero if nothing is left, so no transfer shows it has none), in random order
+    let mut plan = vec![(To::Recipient, to.keys.apk, amount), (To::Payer, keys.view.apk, (sum - need) as u64)];
     if random32()[0] & 1 == 1 {
-        outs.reverse();
+        plan.reverse();
     }
-    let notes: Vec<Vec<u8>> = outs.iter().map(|(_, n)| n.clone()).collect();
-    let t = Transfer { pq_root, inputs, outputs: outs.into_iter().map(|(o, _)| o).collect(), fee, notes_hash: tr::notes_hash(&notes) };
+    let who: Vec<(To, u64)> = plan.iter().map(|&(t, _, a)| (t, a)).collect();
+    let mut coins = [0u8; 64];
+    coins[..32].copy_from_slice(&random32());
+    coins[32..].copy_from_slice(&random32());
+    let (notes, opened) = jt::make(&to, &keys.self_key, &who, coins).unwrap_or_else(|e| die(e));
+    let outputs: Vec<NewOutput> = plan
+        .iter()
+        .zip(&opened)
+        .map(|(&(_, apk, _), o)| NewOutput { owner_commitment: tr::owner_commitment(&apk, &o.rho), amount: o.amount, randomness: o.randomness })
+        .collect();
+    let t = Transfer { pq_root, inputs, outputs, fee, notes_hash: tr::notes_hash(&notes) };
     let (proof, public, stats) = pq_zk_tools::prove(&GuestInput::Transfer(t), mode).unwrap_or_else(|e| die(e));
     let GuestPublic::Transfer(public) = public else { die("not a transfer proof") };
     let request = json!({"proof": hex::encode(&proof), "notes": notes.iter().map(hex::encode).collect::<Vec<_>>()});
@@ -444,13 +423,16 @@ fn main() {
             None => random32(),
         };
         save(path, &WalletFile { master: hex::encode(master), ..Default::default() });
-        println!("address: {}", address(&keys(&master)));
+        println!("address: {}", address(&keys(&master), 0));
         return;
     }
     let mut w = load(path);
     let keys = keys(&h32(&w.master));
     match command {
-        "address" => println!("address: {}", address(&keys)),
+        "address" => {
+            let j: u128 = opt(&args, "--index").map(|j| j.parse().unwrap_or_else(|_| die("--index takes a number"))).unwrap_or(0);
+            println!("address: {}", address(&keys, j));
+        }
         "refresh" | "balance" => {
             refresh(&mut w, &keys, &daemon);
             let (b, n) = balance(&w);

@@ -1,4 +1,4 @@
-//! pq-verify <proof file> [--sdk]: checks a proof (zstd-compressed, as pq-wallet and pq-prove make them, or not) against the verifying key of the built-in guest program. monerod
+//! pq-verify <proof file> [--sdk]: a block proof (PQB1) is handed to pq-block-verify next to this binary. Otherwise checks a proof (zstd-compressed, as pq-wallet and pq-prove make them, or not) against the verifying key of the built-in guest program. monerod
 //! runs this for every STARK it is given. On success, exit 0 and one line:
 //!   migration: "OK <legacy_root> <key_image> <pq_owner_commitment> <pq_amount_commitment> <path> <verify_ms>"
 //!   batch:     "OKB <legacy_root> <notes_hash> <n> (<key_image> <pq_owner_commitment> <pq_amount_commitment> <path>)... <verify_ms>"
@@ -62,6 +62,17 @@ fn main() {
         std::process::exit(2);
     }
     let file = std::fs::read(&args[1]).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
+    // a block proof (dedicated transfer proofs folded into one): pq-block-verify, next to this binary, checks it
+    if file.starts_with(b"PQB1") {
+        let exe = std::env::current_exe().unwrap_or_else(|e| fail(e.to_string()));
+        let tool = exe.with_file_name("pq-block-verify");
+        let out = std::process::Command::new(&tool)
+            .arg(&args[1])
+            .output()
+            .unwrap_or_else(|e| fail(format!("{}: {e}", tool.display())));
+        print!("{}", String::from_utf8_lossy(&out.stdout));
+        std::process::exit(if out.status.success() { 0 } else { 1 });
+    }
     // a transfer proved with the dedicated STARK
     if pq_p3_transfer::prover::is_proof(&file) {
         let start = std::time::Instant::now();

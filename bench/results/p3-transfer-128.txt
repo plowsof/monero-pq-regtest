@@ -1,0 +1,11 @@
+Dedicated transfer STARK at 128 bits proven (blowup 16, 56 queries, 16 bits of grinding; at least 256 rows)
+Laptop Intel i5-10210U, 1 thread (RAYON_NUM_THREADS=1), 14 Dec 2026, commit a77f3ea
+
+ 1 in ->  1 out  proof  180480 bytes  prove    782.0 ms  check  10.36 ms  (best of 3)
+ 1 in ->  2 out  proof  181776 bytes  prove    742.0 ms  check  10.51 ms  (best of 3)
+ 2 in ->  2 out  proof  179454 bytes  prove    829.5 ms  check  10.41 ms  (best of 3)
+ 4 in ->  2 out  proof  182208 bytes  prove    820.5 ms  check  10.84 ms  (best of 3)
+16 in -> 16 out  proof  218000 bytes  prove   3425.0 ms  check  13.00 ms  (best of 3)
+
+Peak RAM over all five shapes: 72,784 KB
+cargo test --release: 9 + 2 passed

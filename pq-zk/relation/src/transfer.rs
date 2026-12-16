@@ -1,17 +1,17 @@
 //! The post-quantum payment: spending PQ outputs (from migrations or earlier transfers) into new PQ outputs.
 //!
 //! Only hashes, so a quantum computer gains nothing over a classical one but Grover's square root. The hash is
-//! Poseidon2 over KoalaBear ([crate::poseidon2]), the one a dedicated STARK proves cheaply. Every 32-byte value is
-//! 8 little-endian u32, each taken mod p (the hash's outputs are already below p).
+//! Poseidon2 over KoalaBear ([crate::poseidon2]), the one a dedicated STARK proves cheaply. Every value is 48 bytes:
+//! 12 little-endian u32, each taken mod p (the hash's outputs are already below p).
 //!
-//! - spend key `k` (32 random bytes, private); address key `apk = H(APK; k)`
+//! - prove-spend key `kps` and generate-image key `kgi` (48 bytes each, private); address key `apk = H(APK; kps, kgi)`
 //! - owner commitment of an output: `H(OWNER; apk, rho)`, `rho` random per output, so outputs to the same address do
 //!   not look alike
 //! - amount commitment: `H(AMOUNT; r, amount as 4 x 16 bits)`, equation 11 of the migration
 //! - output tree leaf: `H(LEAF; owner commitment, amount commitment)`, Merkle tree of depth 32 with nodes
 //!   `H(NODE; left, right)` and empty leaves of zero
-//! - PQ key image: `H(KEY_IMAGE; k, leaf index)`: one per output (the index is fixed by the Merkle path, `k` by
-//!   `apk`), and without `k` it cannot be linked to its output
+//! - PQ key image: `H(KEY_IMAGE; kgi, leaf index)`: one per output (the index is fixed by the Merkle path, `kgi` by
+//!   `apk`), and without `kgi` it cannot be linked to its output
 //!
 //! The proof shows, for public (root, key images, new outputs, fee, notes hash): every input is a leaf of the tree
 //! with that root, owned by its `k`, with that key image; and the amounts in equal the amounts out plus the fee.
@@ -19,47 +19,49 @@
 use serde::{Deserialize, Serialize};
 
 use crate::poseidon2 as p2;
-use crate::{keccak, MERKLE_DEPTH};
+pub use crate::pqbytes::Pq;
+use crate::pqbytes;
+use crate::{keccak48, MERKLE_DEPTH};
 
 pub const MAX_INPUTS: usize = 16;
 pub const MAX_OUTPUTS: usize = 16;
 
-fn d(b: &[u8; 32]) -> p2::Digest {
+fn d(b: &Pq) -> p2::Digest {
     p2::from_random(b)
 }
 
-pub fn apk(k: &[u8; 32]) -> [u8; 32] {
-    p2::to_bytes(&p2::apk(&d(k)))
+pub fn apk(kps: &Pq, kgi: &Pq) -> Pq {
+    p2::to_bytes(&p2::apk(&d(kps), &d(kgi)))
 }
 
-pub fn owner_commitment(apk: &[u8; 32], rho: &[u8; 32]) -> [u8; 32] {
+pub fn owner_commitment(apk: &Pq, rho: &Pq) -> Pq {
     p2::to_bytes(&p2::owner_commitment(&d(apk), &d(rho)))
 }
 
-pub fn amount_commitment(a: u64, r: &[u8; 32]) -> [u8; 32] {
+pub fn amount_commitment(a: u64, r: &Pq) -> Pq {
     p2::to_bytes(&p2::amount_commitment(a, &d(r)))
 }
 
-pub fn pq_leaf(owner_commitment: &[u8; 32], amount_commitment: &[u8; 32]) -> [u8; 32] {
+pub fn pq_leaf(owner_commitment: &Pq, amount_commitment: &Pq) -> Pq {
     p2::to_bytes(&p2::leaf(&d(owner_commitment), &d(amount_commitment)))
 }
 
 /// The leaf index is below 2^32 (the tree's depth).
-pub fn key_image(k: &[u8; 32], leaf_index: u64) -> [u8; 32] {
+pub fn key_image(k: &Pq, leaf_index: u64) -> Pq {
     p2::to_bytes(&p2::key_image(&d(k), leaf_index as u32))
 }
 
-fn node(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+fn node(a: &Pq, b: &Pq) -> Pq {
     p2::to_bytes(&p2::node(&d(a), &d(b)))
 }
 
 /// The empty subtree of each height of the PQ output tree.
-pub fn zero_hashes() -> Vec<[u8; 32]> {
+pub fn zero_hashes() -> Vec<Pq> {
     p2::zero_hashes(MERKLE_DEPTH).iter().map(p2::to_bytes).collect()
 }
 
 /// The root of the PQ output tree from a leaf and its path (None if the index or the path does not fit the depth).
-pub fn merkle_root_from_path(leaf: [u8; 32], index: u64, path: &[[u8; 32]]) -> Option<[u8; 32]> {
+pub fn merkle_root_from_path(leaf: Pq, index: u64, path: &[Pq]) -> Option<Pq> {
     if path.len() != MERKLE_DEPTH || index >= (1u64 << MERKLE_DEPTH) {
         return None;
     }
@@ -70,51 +72,64 @@ pub fn merkle_root_from_path(leaf: [u8; 32], index: u64, path: &[[u8; 32]]) -> O
     Some(cur)
 }
 
-/// What the proof commits to for the encrypted notes: H("pq_notes" || for each output: len LE8 || note).
-pub fn notes_hash(notes: &[Vec<u8>]) -> [u8; 32] {
+/// What the proof commits to for the encrypted notes: Keccak("pq_notes" || for each output: len LE8 || note),
+/// extended to 48 bytes.
+pub fn notes_hash(notes: &[Vec<u8>]) -> Pq {
     let mut parts: Vec<Vec<u8>> = vec![b"pq_notes".to_vec()];
     for n in notes {
         parts.push((n.len() as u64).to_le_bytes().to_vec());
         parts.push(n.clone());
     }
     let refs: Vec<&[u8]> = parts.iter().map(|p| p.as_slice()).collect();
-    keccak(&refs)
+    keccak48(&refs)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SpentOutput {
-    pub spend_key: [u8; 32],
-    pub rho: [u8; 32],
+    /// kps, the prove-spend key
+    #[serde(with = "pqbytes")]
+    pub spend_key: Pq,
+    /// kgi, the generate-image key
+    #[serde(with = "pqbytes")]
+    pub image_key: Pq,
+    #[serde(with = "pqbytes")]
+    pub rho: Pq,
     pub amount: u64,
-    pub randomness: [u8; 32],
+    #[serde(with = "pqbytes")]
+    pub randomness: Pq,
     pub leaf_index: u64,
-    pub merkle_path: Vec<[u8; 32]>,
+    #[serde(with = "pqbytes::vec")]
+    pub merkle_path: Vec<Pq>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct NewOutput {
-    pub owner_commitment: [u8; 32],
+    #[serde(with = "pqbytes")]
+    pub owner_commitment: Pq,
     pub amount: u64,
-    pub randomness: [u8; 32],
+    #[serde(with = "pqbytes")]
+    pub randomness: Pq,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Transfer {
-    pub pq_root: [u8; 32],
+    #[serde(with = "pqbytes")]
+    pub pq_root: Pq,
     pub inputs: Vec<SpentOutput>,
     pub outputs: Vec<NewOutput>,
     pub fee: u64,
-    pub notes_hash: [u8; 32],
+    #[serde(with = "pqbytes")]
+    pub notes_hash: Pq,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransferPublic {
-    pub pq_root: [u8; 32],
+    pub pq_root: Pq,
     pub fee: u64,
-    pub notes_hash: [u8; 32],
-    pub key_images: Vec<[u8; 32]>,
+    pub notes_hash: Pq,
+    pub key_images: Vec<Pq>,
     /// (owner commitment, amount commitment)
-    pub outputs: Vec<([u8; 32], [u8; 32])>,
+    pub outputs: Vec<(Pq, Pq)>,
 }
 
 impl TransferPublic {
@@ -142,19 +157,19 @@ impl TransferPublic {
             pos += n;
             Some(s)
         };
-        let pq_root: [u8; 32] = take(32)?.try_into().ok()?;
+        let pq_root: Pq = take(p2::BYTES)?.try_into().ok()?;
         let fee = u64::from_le_bytes(take(8)?.try_into().ok()?);
-        let notes_hash: [u8; 32] = take(32)?.try_into().ok()?;
+        let notes_hash: Pq = take(p2::BYTES)?.try_into().ok()?;
         let n_in = take(1)?[0] as usize;
         let mut key_images = Vec::new();
         for _ in 0..n_in {
-            key_images.push(take(32)?.try_into().ok()?);
+            key_images.push(take(p2::BYTES)?.try_into().ok()?);
         }
         let n_out = take(1)?[0] as usize;
         let mut outputs = Vec::new();
         for _ in 0..n_out {
-            let o: [u8; 32] = take(32)?.try_into().ok()?;
-            let a: [u8; 32] = take(32)?.try_into().ok()?;
+            let o: Pq = take(p2::BYTES)?.try_into().ok()?;
+            let a: Pq = take(p2::BYTES)?.try_into().ok()?;
             outputs.push((o, a));
         }
         if pos != b.len() {
@@ -178,7 +193,7 @@ pub fn transfer_relation(t: &Transfer) -> Result<TransferPublic, &'static str> {
             return Err("Merkle path of the wrong depth");
         }
         // ownership: the output's owner commitment opens to this spend key
-        let owner = owner_commitment(&apk(&input.spend_key), &input.rho);
+        let owner = owner_commitment(&apk(&input.spend_key, &input.image_key), &input.rho);
         // amount: the output's amount commitment opens to this amount
         let amount_c = amount_commitment(input.amount, &input.randomness);
         // membership: the output is a leaf of the PQ output tree with the public root
@@ -187,7 +202,7 @@ pub fn transfer_relation(t: &Transfer) -> Result<TransferPublic, &'static str> {
         if root != t.pq_root {
             return Err("membership: the output is not in the PQ output tree");
         }
-        let ki = key_image(&input.spend_key, input.leaf_index);
+        let ki = key_image(&input.image_key, input.leaf_index);
         if key_images.contains(&ki) {
             return Err("the same output twice");
         }
@@ -207,10 +222,10 @@ pub fn transfer_relation(t: &Transfer) -> Result<TransferPublic, &'static str> {
 }
 
 /// The Merkle path of leaf `index` among `leaves` (zero leaves after the last), as the daemon builds its tree.
-pub fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
+pub fn merkle_path(leaves: &[Pq], mut index: u64) -> Vec<Pq> {
     let zeros = zero_hashes();
     let mut path = Vec::with_capacity(MERKLE_DEPTH);
-    let mut level: Vec<[u8; 32]> = leaves.to_vec();
+    let mut level: Vec<Pq> = leaves.to_vec();
     for h in 0..MERKLE_DEPTH {
         let sibling = (index ^ 1) as usize;
         path.push(if sibling < level.len() { level[sibling] } else { zeros[h] });
@@ -225,7 +240,7 @@ pub fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
     path
 }
 
-pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
+pub fn merkle_root(leaves: &[Pq]) -> Pq {
     if leaves.is_empty() {
         return zero_hashes()[MERKLE_DEPTH];
     }
@@ -236,19 +251,24 @@ pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    fn note(k: [u8; 32], rho: u8, amount: u64, r: u8) -> ([u8; 32], [u8; 32]) {
-        (owner_commitment(&apk(&k), &[rho; 32]), amount_commitment(amount, &[r; 32]))
+    fn kgi(k: Pq) -> Pq {
+        k.map(|b| b ^ 0x55)
     }
 
-    fn setup() -> (Vec<[u8; 32]>, Transfer) {
-        let (alice, bob) = ([1u8; 32], [2u8; 32]);
-        let outs = [note([9u8; 32], 1, 7, 1), note(alice, 2, 5_000, 2), note(bob, 3, 1, 3), note(alice, 4, 3_000, 4)];
-        let leaves: Vec<[u8; 32]> = outs.iter().map(|(o, a)| pq_leaf(o, a)).collect();
+    fn note(k: Pq, rho: u8, amount: u64, r: u8) -> (Pq, Pq) {
+        (owner_commitment(&apk(&k, &kgi(k)), &[rho; 48]), amount_commitment(amount, &[r; 48]))
+    }
+
+    fn setup() -> (Vec<Pq>, Transfer) {
+        let (alice, bob) = ([1u8; 48], [2u8; 48]);
+        let outs = [note([9u8; 48], 1, 7, 1), note(alice, 2, 5_000, 2), note(bob, 3, 1, 3), note(alice, 4, 3_000, 4)];
+        let leaves: Vec<Pq> = outs.iter().map(|(o, a)| pq_leaf(o, a)).collect();
         let input = |rho: u8, amount: u64, r: u8, i: u64| SpentOutput {
             spend_key: alice,
-            rho: [rho; 32],
+            image_key: kgi(alice),
+            rho: [rho; 48],
             amount,
-            randomness: [r; 32],
+            randomness: [r; 48],
             leaf_index: i,
             merkle_path: merkle_path(&leaves, i),
         };
@@ -256,8 +276,8 @@ mod tests {
             pq_root: merkle_root(&leaves),
             inputs: vec![input(2, 5_000, 2, 1), input(4, 3_000, 4, 3)],
             outputs: vec![
-                NewOutput { owner_commitment: owner_commitment(&apk(&bob), &[7; 32]), amount: 6_000, randomness: [8; 32] },
-                NewOutput { owner_commitment: owner_commitment(&apk(&alice), &[9; 32]), amount: 1_990, randomness: [10; 32] },
+                NewOutput { owner_commitment: owner_commitment(&apk(&bob, &kgi(bob)), &[7; 48]), amount: 6_000, randomness: [8; 48] },
+                NewOutput { owner_commitment: owner_commitment(&apk(&alice, &kgi(alice)), &[9; 48]), amount: 1_990, randomness: [10; 48] },
             ],
             fee: 10,
             notes_hash: notes_hash(&[vec![1, 2], vec![3]]),
@@ -269,7 +289,7 @@ mod tests {
     fn valid_transfer() {
         let (_, t) = setup();
         let p = transfer_relation(&t).unwrap();
-        assert_eq!(p.key_images, vec![key_image(&[1u8; 32], 1), key_image(&[1u8; 32], 3)]);
+        assert_eq!(p.key_images, vec![key_image(&kgi([1u8; 48]), 1), key_image(&kgi([1u8; 48]), 3)]);
         assert_eq!(TransferPublic::from_bytes(&p.to_bytes()).unwrap(), p);
     }
 
@@ -283,8 +303,11 @@ mod tests {
         x.fee = 0;
         assert!(transfer_relation(&x).is_err(), "less out than in");
         let mut x = t.clone();
-        x.inputs[0].spend_key = [2u8; 32];
+        x.inputs[0].spend_key = [2u8; 48];
         assert!(transfer_relation(&x).is_err(), "someone else's output");
+        let mut x = t.clone();
+        x.inputs[0].image_key = kgi([2u8; 48]);
+        assert!(transfer_relation(&x).is_err(), "another image key: another owner, so no fresh key images");
         let mut x = t.clone();
         x.inputs[0].amount = 6_000;
         x.outputs[0].amount = 7_000;
@@ -307,7 +330,7 @@ mod tests {
         // the empty tree and a one-leaf tree, as the daemon's frontier computes them
         let z = zero_hashes();
         assert_eq!(merkle_root(&[]), z[MERKLE_DEPTH]);
-        let leaf = [5u8; 32];
+        let leaf = [5u8; 48];
         let mut cur = leaf;
         for h in 0..MERKLE_DEPTH {
             cur = node(&cur, &z[h]);

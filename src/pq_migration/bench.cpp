@@ -164,8 +164,8 @@ namespace
     w.output_index = j;
     w.output_secret_key.bytes = pod32(x);
     w.amount = a;
-    w.pq_amount_randomness.bytes.resize(32);
-    crypto::generate_random_bytes_thread_safe(32, w.pq_amount_randomness.bytes.data());
+    w.pq_amount_randomness.bytes.resize(48);
+    crypto::generate_random_bytes_thread_safe(48, w.pq_amount_randomness.bytes.data());
     w.amount_mask.bytes = pod32(e.mask);
     w.amount_mask_valid = true;
     if (path != MigrationPath::spend_key)
@@ -186,8 +186,8 @@ namespace
     m.statement = {};
     m.statement.legacy_key_image.bytes = pod32(I);
     m.statement.path = path;
-    m.statement.pq_output.owner_commitment.bytes.resize(32);
-    crypto::generate_random_bytes_thread_safe(32, m.statement.pq_output.owner_commitment.bytes.data());
+    m.statement.pq_output.owner_commitment.bytes.resize(48);
+    crypto::generate_random_bytes_thread_safe(48, m.statement.pq_output.owner_commitment.bytes.data());
     const auto c = pq_poseidon2::amount_commitment_bytes(a, w.pq_amount_randomness.bytes.data());
     m.statement.pq_output.amount_commitment.bytes.assign(c.begin(), c.end());
     return MigrationProof::prove(f.state, m.statement, w, m.proof);
@@ -196,8 +196,8 @@ namespace
   // the bytes a migration needs on the wire for its path: statement + the witness fields the path checks
   std::size_t wire_size(MigrationPath path)
   {
-    std::size_t statement = 32 + 32 + 32 + 1;          // I, pq owner commitment, pq amount commitment, path
-    std::size_t witness = 8 + 32 + 8 + 32 + 32;        // j, x, a, pq randomness, z
+    std::size_t statement = 32 + 48 + 48 + 1;          // I, pq owner commitment, pq amount commitment, path
+    std::size_t witness = 8 + 32 + 8 + 48 + 32;        // j, x, a, pq randomness, z
     if (path != MigrationPath::spend_key)
       witness += 32 + 1;                                // sk_view, which tx key
     if (path == MigrationPath::seed)
@@ -301,6 +301,27 @@ int main(int argc, char** argv)
     }
     row(p.name, create, verify, std::to_string(wire_size(p.path)) + " B");
     std::cout << "    tampered migrations refused: " << refused << "/" << tampered << "\n";
+  }
+
+  // scanning: what a wallet does today for a 2-output tx that is not its own (one derivation, two view tags)
+  {
+    crypto::public_key tx_pub;
+    crypto::secret_key tx_sec, view;
+    crypto::generate_keys(tx_pub, tx_sec);
+    view = rct::rct2sk(rct::skGen());
+    std::size_t mine = 0;
+    const double scan = median_ms(runs * 10, [&] {
+      crypto::key_derivation D;
+      crypto::generate_key_derivation(tx_pub, view, D);
+      for (std::size_t i = 0; i < 2; ++i)
+      {
+        crypto::view_tag tag;
+        crypto::derive_view_tag(D, i, tag);
+        mine += tag.data == 0;
+      }
+    });
+    std::cout << "scan a 2-output tx that is not ours (derivation + 2 view tags): " << std::fixed
+              << std::setprecision(1) << scan * 1000.0 << " us" << (mine > runs * 100 ? " " : "") << "\n";
   }
 
   std::cout << "\n* measured on regtest: the full serialized 1 in -> 2 out tx (prefix + RingCT), not computed here.\n"

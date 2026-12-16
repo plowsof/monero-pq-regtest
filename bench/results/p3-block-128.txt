@@ -1,0 +1,46 @@
+Block proof at 128 bits proven (transfer proofs: blowup 16, 56 queries; folding layers: blowup 4, 112 queries; root: blowup 16, 56 queries; 16 bits of grinding)
+vast box: Xeon E5-2697 v4, 72 threads, 251 GB; 15 Dec 2026; branch v0.3-block
+
+== 42 parallel
+42 transfer proofs, 7493348 bytes: 6.2s
+  42 transfer proofs checked and chained: 11.6s
+  folded to 21: 40.1s
+  folded to 11: 20.6s
+  folded to 6: 11.2s
+  folded to 3: 7.9s
+  folded to 2: 4.8s
+  folded to 1: 4.9s
+  root re-proved small: 5.1s
+block proof: 347186 bytes for 42 transfers; folding 106.2s; check 24.7ms
+  parts: stark 346944 | non-primitive tables 151 (3 entries, 17 public values) | rest (common data, sizes) 91 | artifact 353448
+  table 0: 2^9 rows, width 4, permutation 8
+  table 1: 2^8 rows, width 4, permutation 8
+  table 2: 2^16 rows, width 76, permutation 40
+  table 3: 2^15 rows, width 165, permutation 28
+  table 4: 2^15 rows, width 4, permutation 24
+  table 5: 2^0 rows, width 17, permutation 72
+refused for a changed statement
+	Maximum resident set size (kbytes): 18524764
+== 42 stream
+  table 0: 2^9 rows, width 4, permutation 8
+  table 1: 2^8 rows, width 4, permutation 8
+  table 2: 2^16 rows, width 76, permutation 40
+  table 3: 2^15 rows, width 165, permutation 28
+  table 4: 2^15 rows, width 4, permutation 24
+  table 5: 2^0 rows, width 17, permutation 72
+refused for a changed statement
+while arriving: 199.6s of folding before the last transfer, 19.9s after it; 347538 bytes
+== 2 parallel
+  table 1: 2^8 rows, width 4, permutation 8
+  table 2: 2^16 rows, width 76, permutation 40
+  table 3: 2^15 rows, width 165, permutation 28
+  table 4: 2^15 rows, width 4, permutation 24
+  table 5: 2^0 rows, width 17, permutation 72
+refused for a changed statement
+== test
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.41s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

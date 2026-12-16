@@ -1,0 +1,23 @@
+# Degree 8 (feature d8): range proof over 3 blocks and a block from 2 bundles, laptop (Intel i5-10210U), RAYON_NUM_THREADS=2, RANGE_BATCH=1, 2026-12-15
+# commit aa47f4d + Plonky3-recursion patch; range 3 1, then bundles 2 2
+=== range 3 1
+blocks 0-0 proved (1 at once): 113.4s
+blocks 1-1 proved (1 at once): 118.7s
+refused before folding: a block left out, a block twice, blocks out of order
+refused in the circuit: blocks whose chains do not join (the prover returned an error: StateTransition(DiscontinuousState { coefficient: 0 }); 130.8ms)
+blocks 2-2 proved (1 at once): 162.4s
+refused by the range proof: a block left out, a block twice, blocks swapped, another start, a forged count
+range proof: 523846 bytes for 3 blocks (3 transfers), replacing 1564716 bytes of block proofs; check 35.7ms
+making the block proofs: 359.5s (119.84s a block); folding each new block in: 11.62s on average, 34.8s at most; after the last block: 161.3s; total 555.9s
+wall 555.91 s, peak 3725192 KB
+=== bundles 2 2
+bundle 0: 2 transfers, proof 519140 bytes, 188.1s
+bundle 1: 2 transfers, proof 524068 bytes, 177.3s
+  2 bundles linked: 30.0s
+  folded to 1: 62.4s, tables up to 2^17 rows
+  root re-proved small: 117.8s, tables up to 2^16 rows
+block proof from 2 bundles: 521380 bytes; miner's work 210.1s; check 63.1ms
+relayed: 1043208 bytes of bundle proofs instead of 911708 bytes of transfer proofs
+refused for bundles in another order
+wall 578.23 s, peak 3913304 KB
+DONE
