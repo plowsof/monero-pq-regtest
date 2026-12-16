@@ -62,7 +62,7 @@ proof systems this PoC chose. "Proof in every transaction" is the simplest; the 
 | sync one year: proofs to check | 11.1 million transactions | 11.1 million proofs | 263,000 block proofs | **365 πday proofs** |
 | extra work per block (for a prover: anyone, not only the miner; mining is unchanged) | **none** | **none** | making the block proof: about 6 minutes of one server, so split across machines or mempool bundles | the same, + 9.4 s to add it to the day's proof |
 | code to trust | today's | + a STARK prover (unaudited) | + a recursion library (unaudited, patched) | the same as one proof per block |
-| runs in monerod | yes | yes, end to end on regtest | the block proof is submitted and checked through monerod (RPC); not yet part of the block format | built and tested in the prover library (a full day: 720 blocks into one proof); not in monerod yet |
+| runs in monerod | yes | yes, end to end on regtest | the block proof is submitted and checked through monerod (RPC), and can cover transfers already merged, whose own proofs monerod then drops; not yet part of the block format | built and tested in the prover library (a full day: 720 blocks into one proof); not in monerod yet |
 
 **Proof in every transaction** is simple: wallets prove, nodes check, nothing else changes. Its cost is size: the
 chain would grow about 114 times faster than today.
@@ -171,8 +171,15 @@ A day's average block of 42 transfers, three ways, on a 72-thread Xeon E5-2697 v
 One pair at a time fits a 16 GB desktop, if it may fall behind. Keeping up in real time takes about 4 such
 servers taking turns on blocks, or the bundles.
 
-Not built yet: monerod does not drop a transaction proof once a block or day proof covers it. The log keeps every
-proof, and a restart checks each one again (760 ms for 16 migrations and 6 transfers).
+Pruning, built: a block proof sent after its transfers were merged (`pq_submit_cover`) covers them. monerod
+checks it, matches each transfer it proves against one already in the state (key images, outputs, fee, notes, and a
+root from before that transfer), drops their own proofs from its log for a 40-byte reference each, and checks the
+block proof in their place after a restart. In the end-to-end test a block proof of 723 KB covered 2 transfers,
+whose 290 + 280 KB of proofs left the log, and the restart checked everything again in 1.3 s
+([round4-prune.txt](bench/results/round4-prune.txt)). With 2 transfers the block proof is the larger; it saves space
+from 3 transfers on, and for an average block of 42 it replaces 12 MB of proofs with 0.73 MB. Refused: the same
+cover twice, a transfer covered already or not in the state, and a transfer proof sent as a cover. Day proofs do not
+cover transfers in monerod yet.
 
 Who makes the proofs, and why: open. Nobody has to, and in this PoC nobody is paid for it. If nobody does, nodes
 keep every transaction proof (about 3.2 TB a year at today's volume), so the "no chain bloat" goal depends on someone
@@ -367,7 +374,7 @@ above). Figures on this page are with these final parameters unless they say oth
 |---|---|---|---|---|
 | prover | - | dedicated AIR in Plonky3 (Rust), [pq-zk/p3-transfer](pq-zk/p3-transfer) | + Plonky3 recursion, patched: [pq-zk/p3-block](pq-zk/p3-block) | + `RangeAccumulator`, folding block proofs as they arrive |
 | verifier in monerod | C++ | separate Rust binary called by monerod (`pq-verify`) | same; one block verifier per number of transactions (1 to 256), made ahead of time (`pq-block-verify --make-pin N`), never while checking a block | not in monerod yet |
-| tests | - | full regtest test passes (migrations, transfers, replays, rollback, restart) | the same, with a block proof submitted through monerod | in the prover library: blocks left out, twice, swapped or out of order, another start and a forged count are refused, also by the circuit itself |
+| tests | - | full regtest test passes (migrations, transfers, replays, rollback, restart) | the same, with a block proof submitted through monerod, and one that covers transfers already merged (pruning) | in the prover library: blocks left out, twice, swapped or out of order, another start and a forged count are refused, also by the circuit itself |
 | audits | years of them | none | none | none |
 | proof formats | - | 1 for every transaction (the canonical shape: 4 inputs, 16 outputs) | 1 per number of transactions in a block | 1 per list of block sizes in the range; a constant verifier is not built yet |
 
