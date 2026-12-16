@@ -146,9 +146,15 @@ day over the last 30 days, so the block proofs of a day take about 67 box-hours:
 or about $11 a day at this price. That is per day for the whole network, not per node, and anyone can do it, not only
 miners. krado-dev's estimate in #167 was 98 to 584 box-hours per epoch for recursion.
 
-One box cannot fold a block of 42 transfers (a day's average) within the 2 minutes before the next one: it needs
-about 340 s. It
-does not have to:
+Two steps, with very different costs:
+
+| step | what it folds | time | grows with the block? |
+|---|---|---|---|
+| 1. make the block proof | all of the block's transfer proofs into one | 30 s for 2 transfers, 85 s for 8, **368 s for 42** (72 threads) | yes, about 8 s per transfer |
+| 2. add it to the day's proof | two proofs: the day so far and the new block | **9.4 s** on average, 108 s at most; 3.7 GB, a desktop can do it | no |
+
+So one box makes a block proof within the 2 minutes before the next block only for blocks of up to about 12
+transfers. A block of 42 transfers (a day's average) takes it about 6 minutes. It does not have to keep up alone:
 
 - monerod takes a transfer with its own proof (`pq_submit_transfer`) and a block or aggregate proof separately
   (`pq_submit_aggregate`). Nothing waits for a block proof: in the end-to-end test, transfers with their own proofs are
