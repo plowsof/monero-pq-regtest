@@ -332,7 +332,7 @@ if [ -x "$ZK/pq-block-aggregate" ] && [ -x "$ZK/pq-block-verify" ]; then
   jq -c '{jsonrpc:"2.0",id:0,method:"pq_submit_cover",params:{proof:.params.proof}}' "$DATA/tx2.req" > "$DATA/cover-single.req"
   R=$(dfile "$DATA/cover-single.req")
   jq -e '.error.message | test("not a block proof")' <<<"$R" >/dev/null || { echo "$R" | head -c 500; fail "a transfer proof was taken as a cover"; }
-  ok "pruning: a block proof ($PB bytes) covers 2 transfers merged alone; their own proofs ($P1 + $P2 bytes) left the log; the same cover again and a transfer proof as a cover refused; covered transfers checked against the block proof after the restart"
+  ok "pruning: a block proof ($PB bytes) covers 2 transfers merged alone; their own proofs ($P1 + $P2 bytes) left the log; the same cover again and a transfer proof as a cover refused"
 else
   echo "skip: block proof (pq-block-aggregate and pq-block-verify not in $ZK)"
 fi
@@ -349,7 +349,7 @@ replay_ms=$(( ($(date +%s%N) - t) / 1000000 ))
 [ "$(jq '.result.zk_migrations' <<<"$I")" = "$ZK_BEFORE" ] && [ "$(jq '.result.pq_transfers' <<<"$I")" = "$TX_BEFORE" ] || { echo "$I"; fail "replay"; }
 [ "$(bal alice)" = "$A3" ] && [ "$(bal carol)" = "$C1" ] || fail "balances after the restart"
 [ -z "${COVERED:-}" ] || [ "$(jq '.result.pq_covered' <<<"$I")" = "$COVERED" ] || fail "covered transfers after the restart"
-ok "restart: $ZK_BEFORE migrations, $TX_BEFORE transfers, an aggregate and rollbacks replayed; every proof verified again in ${replay_ms} ms"
+ok "restart: $ZK_BEFORE migrations, $TX_BEFORE transfers (${COVERED:-0} of them covered by a block proof), an aggregate and rollbacks replayed; every proof verified again in ${replay_ms} ms"
 
 VERIFY_MS=$(grep -o 'daemon_verify_ms [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{print $2}')
 NOTE_BYTES=$(grep -o 'note_bytes [0-9]*' "$DATA/mig_seed.out" | head -1 | awk '{print $2}')
