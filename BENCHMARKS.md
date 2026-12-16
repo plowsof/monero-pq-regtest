@@ -161,6 +161,21 @@ does not have to:
 Not built yet: monerod does not drop a transaction proof once a block or day proof covers it. The log keeps every
 proof, and a restart checks each one again (760 ms for 16 migrations and 6 transfers).
 
+Who makes the proofs, and why: open. Nobody has to, and in this PoC nobody is paid for it. If nobody does, the
+chain stays live and correct, but nodes keep every transaction proof (287 KB each, about 3.2 TB a year at today's
+volume), so the "no chain bloat" goal depends on someone proving. A wrong proof is refused, and a prover cannot
+change or censor transactions already in blocks: what is at stake is size, not safety. πagg in #167 leaves the
+same question open. Options for MRL, none built here:
+
+| option | how | catch |
+|---|---|---|
+| volunteers or funded infrastructure | about $11 a day for the whole network | rests on a few parties, though anyone can step in |
+| a share of fees | the first valid proof of a day earns a slice of that day's fees | a consensus rule; may favour the fastest prover |
+| required after a delay | a block must carry the proof of the block a day earlier; the miner is paid as for any block | miners need a prover or must buy proofs |
+| a proof market | block producers pay provers, as Mina's block producers pay its SNARK workers | more moving parts |
+
+Mining itself is unchanged in all of them: RandomX on a CPU with 2 GB. Proving is a separate role.
+
 Both use the same parameters as the rest of this page:
 
 **One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
