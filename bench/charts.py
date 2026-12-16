@@ -185,7 +185,7 @@ def node():
     sync = lambda year_bytes, check_s: year_bytes / NET + check_s  # noqa: E731
     panels(
         "node.png",
-        f"Node: chain growth against today: {YEAR_EVERY / YEAR_TODAY:.0f}x, {YEAR_BLOCK / YEAR_TODAY:.0f}x per block, "
+        f"Node: chain growth against today: {YEAR_EVERY / YEAR_TODAY:.0f}x proof per tx, {YEAR_BLOCK / YEAR_TODAY:.0f}x per block, "
         f"{YEAR_RANGE / YEAR_TODAY:.1f}x per day",
         "Today's volume: 30,347 transactions a day, 42 a block",
         [
