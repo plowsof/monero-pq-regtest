@@ -146,9 +146,15 @@ day over the last 30 days, so the block proofs of a day take about 67 box-hours:
 or about $11 a day at this price. That is per day for the whole network, not per node, and anyone can do it, not only
 miners. krado-dev's estimate in #167 was 98 to 584 box-hours per epoch for recursion.
 
-One box cannot fold a block of 42 transfers (a day's average) within the 2 minutes before the next one: it needs
-about 340 s. It
-does not have to:
+Two steps, with very different costs:
+
+| step | what it folds | time | grows with the block? |
+|---|---|---|---|
+| 1. make the block proof | all of the block's transfer proofs into one | 30 s for 2 transfers, 85 s for 8, **368 s for 42** (72 threads) | yes, about 8 s per transfer |
+| 2. add it to the day's proof | two proofs: the day so far and the new block | **9.4 s** on average, 108 s at most; 3.7 GB, a desktop can do it | no |
+
+So one box makes a block proof within the 2 minutes before the next block only for blocks of up to about 12
+transfers. A block of 42 transfers (a day's average) takes it about 6 minutes. It does not have to keep up alone:
 
 - monerod takes a transfer with its own proof (`pq_submit_transfer`) and a block or aggregate proof separately
   (`pq_submit_aggregate`). Nothing waits for a block proof: in the end-to-end test, transfers with their own proofs are
@@ -191,6 +197,32 @@ same question open. Options for MRL, none built here:
 
 Mining itself is unchanged in all of them: RandomX on a CPU with 2 GB. Proving is a separate role.
 
+**Which parts need several machines, and how others split proving.** Only one step is too big for one box:
+
+| step | who | split across machines? | at today's volume |
+|---|---|---|---|
+| transfer proof | the sender's wallet | no need: 1.0 s on a laptop | one per wallet |
+| block proof | anyone | yes, three ways: blocks are independent (each needs only the previous block's chain end, which any node computes); within a block, folding is a tree whose pairs are independent; and mempool bundles split it among relays | about 4 servers like ours taking turns on blocks, or 4 bundle makers and the miner |
+| adding it to the day's proof | anyone | no need: 9.4 s a block on one machine, a desktop with 3.7 GB | one machine |
+| checking | every node | no need: 40-54 ms a proof | - |
+
+Coordinating them needs no trust: a proof checks itself, so a wrong one is refused in 54 ms and costs its maker the
+work. What has to be agreed is who does which part, and who pays. Other projects that already split proving among
+independent provers (none of them ported here; vendor figures as reported):
+
+| project | how work is shared out | how provers are paid | fits Monero? |
+|---|---|---|---|
+| [Mina](https://docs.minaprotocol.com/mina-protocol/snark-workers) ([snarketplace](https://minaprotocol.com/blog/what-are-snark-workers-and-the-snarketplace)) | anyone runs a SNARK worker and proves pending transactions; a block producer must include proofs for as many transactions as it adds | block producers buy the cheapest proofs peer to peer; the protocol sets no price | the closest match, but it makes block producers buy proofs, so it changes mining |
+| [Aztec](https://docs.aztec.network/network/testnet/concepts/architecture/proving-coordination) | the proposers of the next epoch accept binding quotes to prove the last one; the prover has until the end of the next epoch. A [later proposal](https://forum.aztec.network/t/update-on-proving-coordination/7938) lets anyone submit proofs, several per epoch | quote price; in the proposal, rewards split among everyone who proves in time | close: proofs lag by an epoch, as πday lags by a day |
+| [Succinct Prover Network](https://docs.succinct.xyz/docs/protocol/spn/auction) | requests go to a reverse auction among provers; [stake](https://docs.succinct.xyz/docs/protocol/spn/staking) limits how many auctions a prover joins | the lowest bid, in its token | a general market; Monero would be one customer |
+| [Boundless](https://docs.boundless.network/developers/proof-lifecycle) (RISC Zero) | requestors post jobs; provers lock slashable collateral and claim them | paid when the proof checks, in proportion to the proven cycles | the same |
+| Ethereum [real-time proving](https://blog.ethereum.org/2025/07/10/realtime-proving) | one operator splits each 12-second block across a GPU cluster: [SP1 Hypercube](https://blog.succinct.xyz/real-time-proving-16-gpus/) reports 99.7% of blocks under 12 s on 16 RTX 5090s | not a market: shows the split inside one cluster | shows GPUs could replace our 4 CPU servers; nothing here runs on a GPU |
+| [EIP-8288](https://eips.ethereum.org/EIPS/eip-8288) mempool aggregation | nodes fold the transactions they hold and relay the bundles | not specified | built here: the bundles above |
+
+For Monero the nearest fit is the Aztec style: proofs lag the chain, anyone may submit one, and nothing waits for
+it. A block's pairs could also be shared out the way P2Pool shares out mining, on a sidechain, with no coordinator.
+Neither is built.
+
 Both use the same parameters as the rest of this page:
 
 **One proof for a range of blocks (mentioned in EIP-8288, built here).** Each block's chain of transactions now starts where the previous block's
@@ -205,12 +237,19 @@ memory 58 GB, while making 8 block proofs at once as well; the whole run took 5.
 out of order are refused; the circuit itself refuses blocks whose chains do not join; the finished proof refuses a
 block left out, a block twice, blocks swapped, another start and a forged count.
 
+Most of that 58 GB is from making 8 block proofs at once. One block at a time needs far less: on the laptop, 2
+threads, degree 8 ([p3-range-bundles-d8.txt](bench/results/p3-range-bundles-d8.txt), 3 blocks of 1 transaction,
+measured before the wider digest, so somewhat less than it would need now), the peak was **3.7 GB**. Folding each
+new block into the day's proof took 11.6 s on average (35 s at most), about the same as on the 80-thread server.
+Making each block proof took about 2 minutes, and finishing after the last block 161 s. So keeping a πday up to date
+fits on a desktop; a server is only faster at making the block proofs.
+
 | | one proof per block | + one πday a day |
 |---|---|---|
 | on chain per transaction | 18.8 KB | 1.5 KB (the notes and statement; the proofs are about 24 bytes) |
 | chain growth a year | 208 GB | 17 GB, about 60% of today's 28 GB, computed |
 | full node in 5 years | 1.3 TB | 384 GB, computed |
-| to keep the πday up to date | - | one fold per new block: 9.4 s on average on an 80-thread server, measured over a full day; anyone can do it, not only miners |
+| to keep the πday up to date | - | one fold per new block: 9.4 s on average on an 80-thread server, measured over a full day; 11.6 s and 3.7 GB on a laptop, 2 threads (before the wider digest); anyone can do it, not only miners |
 | sync one year: checks | 263,000 block proofs | 365 πday proofs (40 ms each) |
 
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
