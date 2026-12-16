@@ -205,12 +205,19 @@ memory 58 GB, while making 8 block proofs at once as well; the whole run took 5.
 out of order are refused; the circuit itself refuses blocks whose chains do not join; the finished proof refuses a
 block left out, a block twice, blocks swapped, another start and a forged count.
 
+Most of that 58 GB is from making 8 block proofs at once. One block at a time needs far less: on the laptop, 2
+threads, degree 8 ([p3-range-bundles-d8.txt](bench/results/p3-range-bundles-d8.txt), 3 blocks of 1 transaction,
+measured before the wider digest, so somewhat less than it would need now), the peak was **3.7 GB**. Folding each
+new block into the day's proof took 11.6 s on average (35 s at most), about the same as on the 80-thread server.
+Making each block proof took about 2 minutes, and finishing after the last block 161 s. So keeping a πday up to date
+fits on a desktop; a server is only faster at making the block proofs.
+
 | | one proof per block | + one πday a day |
 |---|---|---|
 | on chain per transaction | 18.8 KB | 1.5 KB (the notes and statement; the proofs are about 24 bytes) |
 | chain growth a year | 208 GB | 17 GB, about 60% of today's 28 GB, computed |
 | full node in 5 years | 1.3 TB | 384 GB, computed |
-| to keep the πday up to date | - | one fold per new block: 9.4 s on average on an 80-thread server, measured over a full day; anyone can do it, not only miners |
+| to keep the πday up to date | - | one fold per new block: 9.4 s on average on an 80-thread server, measured over a full day; 11.6 s and 3.7 GB on a laptop, 2 threads (before the wider digest); anyone can do it, not only miners |
 | sync one year: checks | 263,000 block proofs | 365 πday proofs (40 ms each) |
 
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
