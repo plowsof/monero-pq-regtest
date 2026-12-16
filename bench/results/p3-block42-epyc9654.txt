@@ -1,0 +1,33 @@
+A current server: AMD EPYC 9654P (Zen 4), vast.ai offer of 96 vCPUs (nproc shows 192 host threads), 16 Dec 2026
+pq-p3-block 42 (STREAM=1) and examples/bundles 4 10, --features d8, final parameters
+
+== 192 threads, 377 GB, Model name: AMD EPYC 9654P 96-Core Processor, e85ff0a Merge pull request #3 from plowsof/prune-proofs
+build 160 s
+== 42 transfers, pairs in parallel, then as they arrive (STREAM)
+42 transfer proofs, 12069605 bytes: 4.3s
+  42 transfer proofs checked and chained: 19.6s, tables up to 2^15 rows
+  folded to 21: 77.4s, tables up to 2^18 rows
+  folded to 11: 39.7s, tables up to 2^18 rows
+  folded to 6: 20.4s, tables up to 2^18 rows
+  folded to 3: 14.5s, tables up to 2^18 rows
+  folded to 2: 9.4s, tables up to 2^18 rows
+  folded to 1: 8.1s, tables up to 2^18 rows
+  root re-proved small: 9.7s, tables up to 2^17 rows
+block proof: 715340 bytes for 42 transfers; folding 198.8s; check 38.5ms
+  parts: stark 715058 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 721816
+refused for a changed statement
+while arriving: 363.1s of folding before the last transfer, 35.2s after it; 723356 bytes
+wall_602.96_s_peak_73554008_KB
+== 4 bundles of 10
+bundle 0: 10 transfers, proof 722396 bytes, 63.4s
+bundle 1: 10 transfers, proof 719036 bytes, 62.9s
+bundle 2: 10 transfers, proof 718988 bytes, 66.2s
+bundle 3: 10 transfers, proof 719564 bytes, 61.5s
+  4 bundles linked: 4.4s
+  folded to 2: 11.2s, tables up to 2^18 rows
+  folded to 1: 7.8s, tables up to 2^18 rows
+  root re-proved small: 9.4s, tables up to 2^17 rows
+block proof from 4 bundles: 716492 bytes; miner's work 32.8s; check 37.3ms
+relayed: 2879984 bytes of bundle proofs instead of 11494950 bytes of transfer proofs
+refused for bundles in another order
+wall_292.10_s_peak_23465528_KB

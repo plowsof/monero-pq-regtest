@@ -168,8 +168,23 @@ A day's average block of 42 transfers, three ways, on a 72-thread Xeon E5-2697 v
 | as transfers arrive | 647 s before the last one, **64 s after it** | 68 GB (same run) | 722 KB |
 | from 4 mempool bundles of 10 | miner: **59 s**; each bundle 115 s, made by mempool nodes | 22.7 GB | 725 KB, checked in 48 ms |
 
-One pair at a time fits a 16 GB desktop, if it may fall behind. Keeping up in real time takes about 4 such
-servers taking turns on blocks, or the bundles.
+One pair at a time fits a 16 GB desktop, if it may fall behind.
+
+The same block on a current server, an AMD EPYC 9654P (Zen 4; vast.ai's offer of 96 vCPUs, $0.51/h)
+([p3-block42-epyc9654.txt](bench/results/p3-block42-epyc9654.txt)):
+
+| 42 transfers | 2016 Xeon E5-2697 v4, 72 threads | EPYC 9654P |
+|---|---|---|
+| pairs in parallel, once the block is full | 368 s | **199 s** |
+| as transfers arrive | 647 s before the last one, 64 s after | 363 s before, **35 s after** |
+| each bundle of 10 | 115 s | **63 s** |
+| joining 4 bundles | 59 s | **33 s** |
+| peak RAM (pairs in parallel) | 68 GB | 74 GB |
+
+A current server is about 1.8 times faster, still not fast enough alone: 199 s is more than the 120 s between
+blocks. Two such servers taking turns on blocks keep up (one proof every 100 s on average), or about 4 of the old
+ones. With bundles it fits: relays make 4 bundles of 10 in parallel in about 63 s, and joining them takes 33 s,
+96 s in all, under a block time. Nothing here runs on a GPU.
 
 Pruning, built: a block proof sent after its transfers were merged (`pq_submit_cover`) covers them. monerod
 checks it, matches each transfer it proves against one already in the state (key images, outputs, fee, notes, and a
@@ -200,7 +215,7 @@ Mining itself is unchanged in all of them: RandomX on a CPU with 2 GB. Proving i
 | step | who | split across machines? | at today's volume |
 |---|---|---|---|
 | transfer proof | the sender's wallet | no need: 1.0 s on a laptop | one per wallet |
-| block proof | anyone | yes, three ways: blocks are independent (each needs only the previous block's chain end, which any node computes); within a block, folding is a tree whose pairs are independent; and mempool bundles split it among relays | about 4 servers like ours taking turns on blocks, or 4 bundle makers and the miner |
+| block proof | anyone | yes, three ways: blocks are independent (each needs only the previous block's chain end, which any node computes); within a block, folding is a tree whose pairs are independent; and mempool bundles split it among relays | 2 current servers taking turns on blocks (about 4 of the 2016 ones), or 4 bundle makers and one to join their bundles |
 | adding it to the day's proof | anyone | no need: one desktop keeps up (the two steps above) | one machine |
 | checking | every node | no need: 40-54 ms a proof | - |
 
@@ -249,6 +264,21 @@ fits on a desktop; a server is only faster at making the block proofs.
 | first, make each block's proof | 368 s for 42 transactions on one server, so split across machines (the two steps above) | the same: a πday is made from the block proofs |
 | then, add it to the πday | - | 9.4 s a block on a server, 11.6 s and 3.7 GB on a laptop; anyone can do it |
 | sync one year: checks | 263,000 block proofs | 365 πday proofs (40 ms each) |
+
+Why a day: a longer period saves almost nothing on the chain (a πday is 723 KB whatever it covers: 6-month proofs
+would save about 263 MB a year) and costs every node disk while it waits, since block proofs are only dropped when
+the period's proof covers them. Computed at today's volume:
+
+| period | held until it is covered (block proofs made) | if nobody makes block proofs (transactions' own proofs) |
+|---|---|---|
+| **a day** | **about 520 MB** | about 8.8 GB |
+| a month | about 16 GB | about 260 GB |
+| 6 months | about 95 GB | about 1.6 TB |
+
+A longer period also loses more if its prover fails, needs a few more levels of recursion (about 17 instead of 10),
+and makes the per-block-size verifier unworkable. For a faster sync than 365 checks a year, day proofs can later be
+folded into a proof per year (365 folds, about an hour of work a year), while nodes still drop block proofs daily.
+Not built.
 
 Today's figure is mainnet's average transaction (2.5 KB, many with more than two outputs); the PQ figure is a
 1 in -> 2 out transaction; each extra output adds 11 bytes of notes, and each extra recipient a 1,155-byte ciphertext and header.
