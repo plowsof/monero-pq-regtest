@@ -2,8 +2,11 @@
 //! relation of `pq-relation/src/transfer.rs` with its Poseidon2 hashes (width 32, KoalaBear), proved in a fraction of
 //! a second instead of SP1's minutes. The public statement is `pq_relation::transfer::TransferPublic`.
 //!
-//! One row is one Poseidon2 permutation `H(tag; a[12], b[12], c[7])`. A fixed (preprocessed) schedule, one per shape
-//! (inputs, outputs), says what each row is:
+//! Each Poseidon2 permutation `H(tag; a[12], b[12], c[7])` takes two rows, which keeps the trace narrow: the first
+//! holds its input, the first four full rounds and 16 partial rounds; the second the state after them, the other 15
+//! partial rounds and the last four full rounds, whose output is the hash. Both rows also carry the other columns. A
+//! fixed (preprocessed) schedule, one per shape (inputs, outputs), says what each permutation is (rows below count
+//! permutations; each is two rows of the trace):
 //!
 //! | rows | hash | a | b | c |
 //! |---|---|---|---|---|
@@ -28,18 +31,15 @@
 //! image and commitment are not checked, its amount must be zero, its public values are zero, and enabled slots come
 //! first.
 
-use core::borrow::Borrow;
-
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::{
     GenericPoseidon2LinearLayersKoalaBear, KoalaBear, KOALABEAR_POSEIDON2_HALF_FULL_ROUNDS,
     KOALABEAR_POSEIDON2_PARTIAL_ROUNDS_32, KOALABEAR_POSEIDON2_RC_32_EXTERNAL_FINAL,
-    KOALABEAR_POSEIDON2_RC_32_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_32_INTERNAL, KOALABEAR_S_BOX_DEGREE,
+    KOALABEAR_POSEIDON2_RC_32_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_32_INTERNAL,
 };
 use p3_matrix::dense::RowMajorMatrix;
-use p3_poseidon2_air::{generate_trace_rows, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
-use p3_uni_stark::SubAirBuilder;
+use p3_poseidon2::GenericPoseidon2LinearLayers;
 use pq_relation::poseidon2 as p2;
 use pq_relation::transfer::TransferPublic;
 
@@ -55,13 +55,19 @@ const D: usize = p2::DIGEST;
 const B0: usize = D;
 const C0: usize = 2 * D;
 const TAG: usize = W - 1;
-const SBOX_DEGREE: u64 = KOALABEAR_S_BOX_DEGREE;
-const SBOX_REGISTERS: usize = 0;
 const HALF_FULL: usize = KOALABEAR_POSEIDON2_HALF_FULL_ROUNDS;
 const PARTIAL: usize = KOALABEAR_POSEIDON2_PARTIAL_ROUNDS_32;
-type P2Air = Poseidon2Air<F, GenericPoseidon2LinearLayersKoalaBear, W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL>;
-type P2Cols<T> = Poseidon2Cols<T, W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL>;
-const P2W: usize = num_cols::<W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL>();
+/// partial rounds on a permutation's first row; the rest are on its second
+const SPLIT: usize = 16;
+type Linear = GenericPoseidon2LinearLayersKoalaBear;
+// the Poseidon2 columns, the same on both rows of a permutation: the state it starts from (the input, or the state
+// after the first row), four full rounds, and the S-box outputs of the partial rounds
+const P_IN: usize = 0;
+const P_FULL: usize = W;
+const P_PART: usize = P_FULL + HALF_FULL * W;
+const P2W: usize = P_PART + SPLIT;
+/// the hash: the first D elements after the last full round, on the second row
+const P_OUT: usize = P_FULL + (HALF_FULL - 1) * W;
 
 pub const DEPTH: usize = 32;
 pub const MAX_INPUTS: usize = 4;
@@ -129,12 +135,40 @@ const PV_NOTES: usize = PV_FEE + 4;
 const NOTES_LIMBS: usize = p2::BYTES / 2;
 const PV_KEY_IMAGES: usize = PV_NOTES + NOTES_LIMBS;
 
-fn constants() -> RoundConstants<F, W, HALF_FULL, PARTIAL> {
-    RoundConstants::new(
-        KOALABEAR_POSEIDON2_RC_32_EXTERNAL_INITIAL,
-        KOALABEAR_POSEIDON2_RC_32_INTERNAL,
-        KOALABEAR_POSEIDON2_RC_32_EXTERNAL_FINAL,
-    )
+/// One permutation's two rows of Poseidon2 columns.
+fn permutation_rows(input: [F; W]) -> ([F; P2W], [F; P2W]) {
+    fn full(s: &mut [F; W], rc: &[F; W]) {
+        for i in 0..W {
+            s[i] = (s[i] + rc[i]).cube();
+        }
+        Linear::external_linear_layer(s);
+    }
+    fn partial(s: &mut [F; W], rc: F) -> F {
+        s[0] = (s[0] + rc).cube();
+        let x = s[0];
+        Linear::internal_linear_layer(s);
+        x
+    }
+    let (mut a, mut b) = ([F::ZERO; P2W], [F::ZERO; P2W]);
+    a[P_IN..P_IN + W].copy_from_slice(&input);
+    let mut s = input;
+    Linear::external_linear_layer(&mut s);
+    for r in 0..HALF_FULL {
+        full(&mut s, &KOALABEAR_POSEIDON2_RC_32_EXTERNAL_INITIAL[r]);
+        a[P_FULL + r * W..P_FULL + (r + 1) * W].copy_from_slice(&s);
+    }
+    for r in 0..SPLIT {
+        a[P_PART + r] = partial(&mut s, KOALABEAR_POSEIDON2_RC_32_INTERNAL[r]);
+    }
+    b[P_IN..P_IN + W].copy_from_slice(&s);
+    for r in SPLIT..PARTIAL {
+        b[P_PART + r - SPLIT] = partial(&mut s, KOALABEAR_POSEIDON2_RC_32_INTERNAL[r]);
+    }
+    for r in 0..HALF_FULL {
+        full(&mut s, &KOALABEAR_POSEIDON2_RC_32_EXTERNAL_FINAL[r]);
+        b[P_FULL + r * W..P_FULL + (r + 1) * W].copy_from_slice(&s);
+    }
+    (a, b)
 }
 
 fn state(tag: u32, a: &p2::Digest, b: &p2::Digest, c: &[u32; 7]) -> [F; W] {
@@ -292,7 +326,9 @@ impl Transfer {
         let full = self.padded();
         let shape = CANONICAL;
         let this = &full;
-        assert!(rows >= shape.used_rows() && rows.is_power_of_two());
+        // two rows a permutation
+        let logical = rows / 2;
+        assert!(logical >= shape.used_rows() && rows.is_power_of_two());
         const Z: p2::Digest = [0; D];
         const Z7: [u32; 7] = [0; 7];
 
@@ -329,14 +365,9 @@ impl Transfer {
                 inputs.push([F::ZERO; W]);
             }
         }
-        while inputs.len() < rows {
+        while inputs.len() < logical {
             inputs.push([F::ZERO; W]);
         }
-        let p2_trace = generate_trace_rows::<F, GenericPoseidon2LinearLayersKoalaBear, W, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL, PARTIAL>(
-            inputs,
-            &constants(),
-            0,
-        );
 
         let mut values = vec![F::ZERO; rows * WIDTH];
         let (mut idx_lo, mut idx_hi) = (0u32, 0u32);
@@ -346,9 +377,9 @@ impl Transfer {
         let mut q = [0u32; 3];
         let mut carries = [0i64; 3];
         let bal = shape.balance_row();
-        for row in 0..rows {
-            let v = &mut values[row * WIDTH..(row + 1) * WIDTH];
-            v[..P2W].copy_from_slice(&p2_trace.values[row * P2W..(row + 1) * P2W]);
+        for row in 0..logical {
+            let mut va = vec![F::ZERO; WIDTH];
+            let v = &mut va[..];
             let in_block = row < ROWS_PER_INPUT * shape.inputs;
             let (input, at) = (row / ROWS_PER_INPUT, row % ROWS_PER_INPUT);
             if in_block && at == B_APK {
@@ -425,13 +456,23 @@ impl Transfer {
             if in_block && at == B_OWNER {
                 saved = owners[input];
             }
+            // both rows of the permutation carry the other columns; the second has the amounts after this one
+            let (pa, pb) = permutation_rows(inputs[row]);
+            let a = &mut values[2 * row * WIDTH..(2 * row + 1) * WIDTH];
+            a.copy_from_slice(&va);
+            a[..P2W].copy_from_slice(&pa);
+            let b = &mut values[(2 * row + 1) * WIDTH..(2 * row + 2) * WIDTH];
+            b.copy_from_slice(&va);
+            b[..P2W].copy_from_slice(&pb);
+            for j in 0..4 {
+                b[C_ACC + j] = F::from_i64(acc[j]);
+            }
         }
         RowMajorMatrix::new(values, WIDTH)
     }
 }
 
 pub struct TransferAir {
-    p2: P2Air,
     pub shape: Shape,
     pub log_rows: usize,
 }
@@ -441,9 +482,9 @@ impl TransferAir {
     /// hiding salt must stay below what 56 queries open). Every transfer uses the canonical shape, whatever `_shape`.
     pub fn new(_shape: Shape, log_rows: Option<usize>) -> Self {
         let shape = CANONICAL;
-        let need = shape.used_rows().next_power_of_two().trailing_zeros() as usize;
+        let need = (2 * shape.used_rows()).next_power_of_two().trailing_zeros() as usize;
         let log_rows = log_rows.unwrap_or(need.max(8)).max(need);
-        Self { p2: P2Air::new(constants()), shape, log_rows }
+        Self { shape, log_rows }
     }
 
     pub fn rows(&self) -> usize {
@@ -455,8 +496,13 @@ impl TransferAir {
         S_TARGETS + self.shape.inputs + self.shape.outputs + i
     }
 
-    fn pre_width(&self) -> usize {
+    // then the phase: 1 on a permutation's first row, 0 on its second
+    fn s_phase(&self) -> usize {
         S_TARGETS + 2 * self.shape.inputs + self.shape.outputs
+    }
+
+    fn pre_width(&self) -> usize {
+        self.s_phase() + 1
     }
 }
 
@@ -466,7 +512,8 @@ impl BaseAir<F> for TransferAir {
     }
 
     fn preprocessed_trace(&self) -> Option<RowMajorMatrix<F>> {
-        let (rows, pw, shape) = (self.rows(), self.pre_width(), self.shape);
+        // the schedule of each permutation first, then each column on the row (or rows) its constraints read
+        let (rows, pw, shape) = (self.rows() / 2, self.pre_width(), self.shape);
         let mut v = vec![F::ZERO; rows * pw];
         let mut set = |row: usize, c: usize, x: F| v[row * pw + c] = x;
         for i in 0..shape.inputs {
@@ -525,7 +572,23 @@ impl BaseAir<F> for TransferAir {
                 v[row * pw + n] = v[(row + 1) * pw + c];
             }
         }
-        Some(RowMajorMatrix::new(v, pw))
+        // first row: what reads the permutation's input; second: what reads its output or the next permutation
+        let first = [S_APK, S_OWNER, S_AMOUNT, S_LEAF, S_NODE, S_KEY_IMAGE, S_SIGN, S_TAG, S_LIMB];
+        let second =
+            [S_ROOT, S_SAVE, N_APK, N_OWNER, N_LEAF, N_NODE, N_POW_LO, N_POW_HI, S_SHIFT, N_AMOUNT, S_BAL0, S_BAL1, S_BAL2];
+        let mut out = vec![F::ZERO; 2 * rows * pw];
+        for row in 0..rows {
+            let src = &v[row * pw..(row + 1) * pw];
+            for h in 0..2 {
+                let dst = &mut out[(2 * row + h) * pw..(2 * row + h + 1) * pw];
+                dst.copy_from_slice(src);
+                for &c in if h == 0 { &second[..] } else { &first[..] } {
+                    dst[c] = F::ZERO;
+                }
+                dst[self.s_phase()] = F::from_bool(h == 0);
+            }
+        }
+        Some(RowMajorMatrix::new(out, pw))
     }
 
     fn preprocessed_next_row_columns(&self) -> Vec<usize> {
@@ -537,19 +600,13 @@ impl BaseAir<F> for TransferAir {
     }
 
     fn max_constraint_degree(&self) -> Option<usize> {
-        Some(3)
+        Some(4)
     }
 }
 
 impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
     fn eval(&self, builder: &mut AB) {
         let shape = self.shape;
-        // every row is one Poseidon2 permutation
-        {
-            let mut sub = SubAirBuilder::<AB, P2Air, AB::Var>::new(builder, 0..P2W);
-            self.p2.eval(&mut sub);
-        }
-
         let main = builder.main();
         let local: Vec<AB::Var> = main.current_slice().to_vec();
         let next: Vec<AB::Var> = main.next_slice().to_vec();
@@ -557,17 +614,64 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         let s: Vec<AB::Var> = pre.current_slice().to_vec();
         let pv: Vec<AB::Expr> = builder.public_values().iter().map(|&x| x.into()).collect();
 
-        let p2_local: &P2Cols<AB::Var> = local[..P2W].borrow();
-        let p2_next: &P2Cols<AB::Var> = next[..P2W].borrow();
-        let inp: Vec<AB::Expr> = p2_local.inputs.iter().map(|&x| x.into()).collect();
-        let inp_next: Vec<AB::Expr> = p2_next.inputs.iter().map(|&x| x.into()).collect();
-        let out: Vec<AB::Expr> = p2_local.ending_full_rounds[HALF_FULL - 1].post[..D].iter().map(|&x| x.into()).collect();
+        let inp: Vec<AB::Expr> = local[P_IN..P_IN + W].iter().map(|&x| x.into()).collect();
+        let inp_next: Vec<AB::Expr> = next[P_IN..P_IN + W].iter().map(|&x| x.into()).collect();
+        let out: Vec<AB::Expr> = local[P_OUT..P_OUT + D].iter().map(|&x| x.into()).collect();
         let col = |c: usize| -> AB::Expr { local[c].into() };
         let col_next = |c: usize| -> AB::Expr { next[c].into() };
         let sel = |c: usize| -> AB::Expr { s[c].into() };
 
+        // Poseidon2 over two rows. The phase is 1 on a permutation's first row, which is never the last row, so the
+        // link to its second row needs no transition gate. Each round's constraint is degree 3, 4 with the phase.
+        let first = sel(self.s_phase());
+        let second = AB::Expr::ONE - first.clone();
+        {
+            let full = |state: &mut [AB::Expr; W], at: usize, rc: &[F; W], gate: &AB::Expr, b: &mut AB| {
+                for i in 0..W {
+                    state[i] = (state[i].clone() + rc[i]).cube();
+                }
+                Linear::external_linear_layer(state);
+                for i in 0..W {
+                    let post: AB::Expr = local[at + i].into();
+                    b.assert_zero(gate.clone() * (state[i].clone() - post.clone()));
+                    state[i] = post;
+                }
+            };
+            let partial = |state: &mut [AB::Expr; W], at: usize, rc: F, gate: &AB::Expr, b: &mut AB| {
+                let post: AB::Expr = local[at].into();
+                b.assert_zero(gate.clone() * ((state[0].clone() + rc).cube() - post.clone()));
+                state[0] = post;
+                Linear::internal_linear_layer(state);
+            };
+            // first row: the input, four full rounds, 16 partial rounds; the second row starts from the result
+            let mut st: [AB::Expr; W] = core::array::from_fn(|i| inp[i].clone());
+            Linear::external_linear_layer(&mut st);
+            for r in 0..HALF_FULL {
+                full(&mut st, P_FULL + r * W, &KOALABEAR_POSEIDON2_RC_32_EXTERNAL_INITIAL[r], &first, builder);
+            }
+            for r in 0..SPLIT {
+                partial(&mut st, P_PART + r, KOALABEAR_POSEIDON2_RC_32_INTERNAL[r], &first, builder);
+            }
+            for i in 0..W {
+                builder.assert_zero(first.clone() * (inp_next[i].clone() - st[i].clone()));
+            }
+            // second row: 15 partial rounds, four full rounds
+            let mut st: [AB::Expr; W] = core::array::from_fn(|i| inp[i].clone());
+            for r in SPLIT..PARTIAL {
+                partial(&mut st, P_PART + r - SPLIT, KOALABEAR_POSEIDON2_RC_32_INTERNAL[r], &second, builder);
+            }
+            for r in 0..HALF_FULL {
+                full(&mut st, P_FULL + r * W, &KOALABEAR_POSEIDON2_RC_32_EXTERNAL_FINAL[r], &second, builder);
+            }
+        }
+        // a permutation's two rows hold the same bits (the other columns are tied by the transitions below)
+        builder.assert_zero(first.clone() * (col_next(C_BIT) - col(C_BIT)));
+        for b in 0..16 {
+            builder.assert_zero(first.clone() * (col_next(C_BITS + b) - col(C_BITS + b)));
+        }
+
         // the schedule's tag, so the kinds of hash never collide
-        builder.assert_eq(inp[TAG].clone(), sel(S_TAG));
+        builder.assert_zero(first.clone() * (inp[TAG].clone() - sel(S_TAG)));
 
         // booleans
         builder.assert_bool(col(C_BIT));
@@ -655,12 +759,14 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
             for i in 0..shape.inputs {
                 builder
                     .assert_zero(sel(S_ROOT) * sel(self.s_slot(i)) * en_in(i) * (out[t].clone() - pv[PV_ROOT + t].clone()));
-                builder.when(sel(S_TARGETS + i)).assert_zero(en_in(i) * (out[t].clone() - pv[PV_KEY_IMAGES + D * i + t].clone()));
+                builder
+                    .when(sel(S_TARGETS + i))
+                    .assert_zero(second.clone() * en_in(i) * (out[t].clone() - pv[PV_KEY_IMAGES + D * i + t].clone()));
             }
             for j in 0..shape.outputs {
                 builder
                     .when(sel(S_TARGETS + shape.inputs + j))
-                    .assert_zero(en_out(j) * (out[t].clone() - pv[shape.pv_amount_commitment(j) + t].clone()));
+                    .assert_zero(second.clone() * en_out(j) * (out[t].clone() - pv[shape.pv_amount_commitment(j) + t].clone()));
             }
         }
         // a disabled slot moves no amount: its amount limbs are zero
@@ -669,7 +775,9 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
                 builder.assert_zero(sel(S_AMOUNT) * sel(self.s_slot(i)) * (one.clone() - en_in(i)) * inp[C0 + l].clone());
             }
             for j in 0..shape.outputs {
-                builder.when(sel(S_TARGETS + shape.inputs + j)).assert_zero((one.clone() - en_out(j)) * inp[C0 + l].clone());
+                builder
+                    .when(sel(S_TARGETS + shape.inputs + j))
+                    .assert_zero(first.clone() * (one.clone() - en_out(j)) * inp[C0 + l].clone());
             }
         }
 
