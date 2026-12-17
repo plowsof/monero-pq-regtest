@@ -82,6 +82,62 @@ fixed verifier for every πday, folding only blocks deep enough not to be reorga
 
 ![Chain growth a year, each design and each smaller proof](bench/charts/growth-steps.png)
 
+## Recommendation
+
+From what was measured here, for chain growth and relay traffic under PQ. A judgment from a proof of concept, not a
+settled design; none of the code is audited.
+
+**Chain growth: one proof per day, with pruning.** 17 GB a year, below today's 28 GB; nothing else comes close (3.0 TB
+with a proof in every transaction, 208 GB with one per block). Block proofs and pruning run in monerod; day proofs run
+in the prover library, a full day measured. If no prover runs, nodes keep the transaction proofs: the chain grows
+faster, but nothing stops and nothing becomes unsafe. Still to build: day proofs in monerod, folding only blocks deep
+enough not to be reorganised, and one fixed verifier for every πday.
+
+Why a day: not to make provers compete. A πday is 723 KB whatever it covers, so the period only sets how long nodes
+hold block proofs (about 520 MB for a day) and how many proofs a new node checks (365 a year). Shorter periods add
+proofs to the chain (an hour: about 6 GB a year more) and to sync (8,760 checks a year); longer ones save almost
+nothing and make nodes hold more ("Why a day", below). A fixed period does give every node the same answer to which
+proof replaces which blocks, and so a clear prize if provers are ever paid per proof.
+
+**Relay traffic, in this order:**
+
+| step | relay a day per node | cost | when |
+|---|---|---|---|
+| single proofs, each transaction downloaded once per node | 8.2 GB, computed | none | at launch |
+| relay that announces transaction hashes, so peers fetch only what they lack | keeps it near 8.2 GB, not a multiple | relay protocol work | at launch; a prerequisite |
+| blowup 64 | 6.7 GB, computed | wallet 5.4 s and 162 MB on a laptop | at launch, if phones prove in about 15 s (not measured) |
+| optional mempool bundles, made only once a transaction has spread | about 2 to 5 GB, computed | servers; merging overlapping bundles (not in this library) | later |
+
+The figures assume each node downloads each transaction once. How monerod relays transactions today was not checked
+here; if full transactions are pushed to every peer, the proofs are sent several times over, and that matters more
+than any change to the proof.
+
+Bundles stay optional. Required, they would make relaying depend on a few servers, and an attacker could send two
+spends of one output to two bundlers so that only one of their bundles can enter a block, holding back the other's
+honest transactions. Bundling only once a transaction has spread makes that rare (nodes keep the first spend and drop
+the second, as today) and keeps the bundler away from the sender, at the cost of full proofs for the first hops.
+EIP-8288, where the idea comes from, is a draft; no chain runs it yet.
+
+**Provers:** start with funded volunteers: about $11 a day for the whole network on rented servers
+([What keeping up costs](#from-lean-ethereum-one-proof-a-day-and-bundles-in-the-mempool)). A fee share for the first
+valid πday of each day could come later, if volunteers prove unreliable; it is a consensus change. Provers decide
+nothing: proof-of-work still picks the chain, and every node checks every proof, so this is not a finality layer.
+
+**Not recommended:** requiring bundles; requiring proofs in consensus; periods longer than a day; the conjectured FRI
+bound (refuted); further work on proof size, which is near its floor for hash-based proofs at 128 bits proven (about
+170 to 200 KB, estimated).
+
+| | Monero today | recommended PQ |
+|---|---|---|
+| chain growth a year | 28 GB | **17 GB**, computed |
+| relay a day per node | **77 MB** | 6.7 to 8.2 GB at launch, 2 to 5 GB with bundles later, computed |
+| a wallet makes a transaction | **0.06 s** | 1.4 s (blowup 16) to 5.4 s (blowup 64), laptop |
+| sync a year: what a node checks | 11.1 million transactions | **365 πday proofs** |
+
+What it does not solve: relay traffic stays 25 to 100 times today's, about 200 to 250 GB a month for a node. Unmetered
+home and server nodes can carry that; metered, mobile and Tor-only nodes will find it hard. That comes with
+hash-based post-quantum proofs and should be stated plainly.
+
 ## From Lean Ethereum: one proof a day, and bundles in the mempool
 
 Ethereum's post-quantum plan does one proof per block too ([EIP-8288](https://eips.ethereum.org/EIPS/eip-8288),
