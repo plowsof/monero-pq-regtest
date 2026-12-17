@@ -106,7 +106,7 @@ proof replaces which blocks, and so a clear prize if provers are ever paid per p
 | single proofs, each transaction downloaded once per node | 8.2 GB, computed | none | at launch |
 | relay that announces transaction hashes, so peers fetch only what they lack | keeps it near 8.2 GB, not a multiple | relay protocol work | at launch; a prerequisite |
 | blowup 64 | 6.7 GB, computed | wallet 5.4 s and 162 MB on a laptop | at launch, if phones prove in about 15 s (not measured) |
-| optional mempool bundles, made only once a transaction has spread | about 2 to 5 GB, computed | servers; merging overlapping bundles (not in this library) | later |
+| optional mempool bundles, with relay in two tiers (below) | about 1 to 2 GB, a guess until simulated | servers; merging overlapping bundles (not in this library); defence against unchecked transactions | later |
 
 The figures assume each node downloads each transaction once. How monerod relays transactions today was not checked
 here; if full transactions are pushed to every peer, the proofs are sent several times over, and that matters more
@@ -114,9 +114,14 @@ than any change to the proof.
 
 Bundles stay optional. Required, they would make relaying depend on a few servers, and an attacker could send two
 spends of one output to two bundlers so that only one of their bundles can enter a block, holding back the other's
-honest transactions. Bundling only once a transaction has spread makes that rare (nodes keep the first spend and drop
-the second, as today) and keeps the bundler away from the sender, at the cost of full proofs for the first hops.
-EIP-8288, where the idea comes from, is a draft; no chain runs it yet.
+honest transactions. A bundle saves bandwidth only where it arrives instead of the
+single proofs, not after them: a transaction spreads in seconds, so bundling once it has spread would save almost
+nothing. Bundles need relay in two tiers: the full proof travels the Dandelion++ stem and reaches the bundlers; other
+nodes get only the transaction's data (about 1.5 KB), hold it as pending, and wait for a bundle or block proof, or
+fetch the single proof on demand from the peer that announced it. Pending transactions are unchecked, so a node must
+fetch the proof when in doubt and drop peers that announce invalid ones; whether that holds against a flood is
+untested. Conflicting spends sent to two bundlers stay a risk. EIP-8288, where the idea comes from, is a draft; no
+chain runs it yet.
 
 **Provers:** start with funded volunteers: about $11 a day for the whole network on rented servers
 ([What keeping up costs](#from-lean-ethereum-one-proof-a-day-and-bundles-in-the-mempool)). A fee share for the first
@@ -130,11 +135,11 @@ bound (refuted); further work on proof size, which is near its floor for hash-ba
 | | Monero today | recommended PQ |
 |---|---|---|
 | chain growth a year | 28 GB | **17 GB**, computed |
-| relay a day per node | **77 MB** | 6.7 to 8.2 GB at launch, 2 to 5 GB with bundles later, computed |
+| relay a day per node | **77 MB** | 6.7 to 8.2 GB at launch, computed; perhaps 1 to 2 GB with bundles later, not simulated |
 | a wallet makes a transaction | **0.06 s** | 1.4 s (blowup 16) to 5.4 s (blowup 64), laptop |
 | sync a year: what a node checks | 11.1 million transactions | **365 πday proofs** |
 
-What it does not solve: relay traffic stays 25 to 100 times today's, about 200 to 250 GB a month for a node. Unmetered
+What it does not solve: at launch, relay traffic is about 90 to 110 times today's, about 200 to 250 GB a month for a node. Unmetered
 home and server nodes can carry that; metered, mobile and Tor-only nodes will find it hard. That comes with
 hash-based post-quantum proofs and should be stated plainly.
 
