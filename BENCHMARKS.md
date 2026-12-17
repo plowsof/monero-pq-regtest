@@ -112,10 +112,11 @@ proof replaces which blocks, and so a clear prize if provers are ever paid per p
 
 ![Relay: fix how transactions travel first; bundles only if that is not enough](bench/charts/relay-recommendation.png)
 
-The figures assume each node downloads each transaction once. monerod today does not: on fluff it pushes whole
+The figures assume each node downloads each transaction once. released monerod (v0.18) does not: on fluff it pushes whole
 transactions to every peer (`NOTIFY_NEW_TRANSACTIONS`), so in the simulation each node receives each transaction
 about 23 times. That is about 1 GB a day per node now, and would be about 188 GB with PQ transactions. Announcing
-hashes first matters more than any change to the proof ([Relay traffic, simulated](#relay-traffic-simulated)).
+hashes first matters more than any change to the proof ([Relay traffic, simulated](#relay-traffic-simulated)). monerod's
+`master` does this since 2026-12-10 (Tx Relay v2, not yet released): [docs/announce-fetch.md](docs/announce-fetch.md).
 
 Bundles stay optional. Required, they would make relaying depend on a few servers, and an attacker could send two
 spends of one output to two bundlers so that only one of their bundles can enter a block, holding back the other's
