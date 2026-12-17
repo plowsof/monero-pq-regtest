@@ -110,10 +110,19 @@ needed. It also cuts today's relay traffic about 15 times, so it is worth doing 
   announces a transaction leaks about as much as when it first pushes one today. Dandelion++ still hides the sender.
   Worth a review, not a blocker.
 
-**Prior art.** Bitcoin has relayed transactions this way from the start (`inv`, then `getdata`), and Erlay (BIP 330)
-cuts the announcements further with set reconciliation. Ethereum announces pooled transactions by hash since its
-eth/65 protocol, and eth/68 adds each transaction's type and size so a node can decide before fetching. Monero is
-the outlier in pushing whole transactions.
+**Prior art.** Most chains relay transactions this way; Monero is the outlier in pushing whole transactions.
+
+| project | how a transaction travels | source |
+|---|---|---|
+| Bitcoin | a node announces it with `inv` ("sent unsolicited to announce new transactions"); peers ask with `getdata` | [P2P reference](https://developer.bitcoin.org/reference/p2p_networking.html) |
+| Bitcoin | announces and fetches by witness hash (deployed) | [BIP 339](https://github.com/bitcoin/bips/blob/master/bip-0339.mediawiki) |
+| Bitcoin | Erlay: reconciles announcements to save bandwidth (draft) | [BIP 330](https://github.com/bitcoin/bips/blob/master/bip-0330.mediawiki) |
+| Ethereum | `NewPooledTransactionHashes` "to announce a set of transactions without their content", then `GetPooledTransactions` (eth/65, final) | [EIP-2464](https://eips.ethereum.org/EIPS/eip-2464) |
+| Ethereum | adds each transaction's type and size to the announcement, so a node can decide before fetching (eth/68, final) | [EIP-5793](https://eips.ethereum.org/EIPS/eip-5793) |
+| Zcash | "A node with a new transaction sends an inv message"; peers that want it answer with `getdata` (draft ZIP describing the protocol) | [ZIP 204](https://zips.z.cash/zip-0204) |
+| Cardano | "follows a pull-based strategy where the initiator asks for new transactions" (Tx-Submission mini-protocol) | [network specification](https://ouroboros-network.cardano.intersectmbo.org/pdfs/network-spec/network-spec.pdf), section 3.9 |
+
+Sources read on 2026-12-17.
 
 ![One transaction crossing a small network, three ways, then what was learned](bench/charts/relay.gif)
 
