@@ -1,0 +1,32 @@
+A 2-transfer block at transfer blowup 16, 64 and 256 (layers above unchanged), degree 8, 128 proven bits each
+laptop Intel i5-10210U, 2 threads, FOLD_SERIAL=1, 2026-12-16, pq-p3-block 2 with --features d8 / blowup64 / blowup256
+
+== d8 23:14:30
+   run 23:14:30
+2 transfer proofs, 578446 bytes: 1.5s
+  2 transfer proofs checked and chained: 23.7s, tables up to 2^15 rows
+  folded to 1: 108.9s, tables up to 2^18 rows
+  root re-proved small: 173.0s, tables up to 2^17 rows
+block proof: 728540 bytes for 2 transfers; folding 305.6s; check 38.5ms
+refused for a changed statement
+wall 307.24 s, peak 6515728 KB
+== blowup64 23:27:22
+   run 23:29:26
+2 transfer proofs, 462976 bytes: 6.8s
+  2 transfer proofs checked and chained: 12.8s, tables up to 2^14 rows
+  folded to 1: 109.6s, tables up to 2^18 rows
+  root re-proved small: 181.0s, tables up to 2^17 rows
+block proof: 721244 bytes for 2 transfers; folding 303.5s; check 37.5ms
+refused for a changed statement
+wall 310.40 s, peak 6518704 KB
+== blowup256 23:34:37
+   run 23:36:18
+2 transfer proofs, 416872 bytes: 21.0s
+  2 transfer proofs checked and chained: 11.1s, tables up to 2^14 rows
+  folded to 1: 91.6s, tables up to 2^18 rows
+  root re-proved small: 149.1s, tables up to 2^17 rows
+block proof: 726188 bytes for 2 transfers; folding 251.9s; check 37.9ms
+refused for a changed statement
+wall 272.97 s, peak 6524516 KB
+
+[exited with code 0]

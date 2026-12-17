@@ -1,0 +1,9 @@
+Transfer proof (1 in, 2 out) at three blowups, 128 proven bits each (bench/soundness.py), degree 8, 16 bits grinding
+laptop Intel i5-10210U, one thread (RAYON_NUM_THREADS=1), 2026-12-16, examples/blowup.rs
+
+blowup  16, 58 queries, 2^8 rows: proof 292215 bytes, made in 1.22 s, checked in 15.6 ms (best of 3)
+  peak 28152 KB
+blowup  64, 38 queries, 2^8 rows: proof 234675 bytes, made in 3.88 s, checked in 11.6 ms (best of 3)
+  peak 101392 KB
+blowup 256, 29 queries, 2^8 rows: proof 209814 bytes, made in 15.04 s, checked in 10.4 ms (best of 3)
+  peak 394640 KB

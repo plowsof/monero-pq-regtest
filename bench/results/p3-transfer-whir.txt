@@ -1,0 +1,20 @@
+Transfer proof (1 in, 2 out) with WHIR in place of FRI: the recursion library's WhirUniPcs, NOT zero-knowledge (ZK = false)
+128 bits, Johnson bound, 16 bits grinding, degree 8, width-24 Poseidon2, 12-element digests; laptop i5-10210U, one thread, 2026-12-17
+p3-block examples/whir_transfer.rs <log inverse rate> <folding>; compare: FRI, hiding, blowup 16: 286 KB; blowup 64: 235 KB
+
+WHIR rate 1/2, folding 4: proof 358709 bytes (opened values 26382, WHIR arguments 332223), made in 0.95 s, checked in 22.5 ms, peak 18904 KB
+WHIR rate 1/4, folding 4: proof 295909 bytes (opened values 26382, WHIR arguments 269423), made in 1.56 s, checked in 17.1 ms, peak 28980 KB
+WHIR rate 1/8, folding 2: proof 380203 bytes, made in 4.18 s
+WHIR rate 1/8, folding 3: proof 290034 bytes, made in 2.72 s
+WHIR rate 1/8, folding 4: proof 263404 bytes (opened values 26382, WHIR arguments 236918), made in 2.07 s, checked in 15.0 ms, peak 49412 KB
+WHIR rate 1/8, folding 5: proof 302739 bytes, made in 1.82 s
+WHIR rate 1/8, folding 6: proof 303611 bytes, made in 2.03 s
+WHIR rate 1/16, folding 2: proof 350992 bytes, made in 6.71 s
+WHIR rate 1/16, folding 3: proof 269123 bytes, made in 4.68 s
+WHIR rate 1/16, folding 4: proof 245515 bytes (opened values 26382, WHIR arguments 219029), made in 3.92 s, checked in 14.0 ms, peak 90780 KB
+WHIR rate 1/16, folding 5: proof 277769 bytes, made in 3.52 s
+WHIR rate 1/16, folding 6: proof 277337 bytes, made in 2.22 s
+WHIR rate 1/64, folding 2: proof 317683 bytes, made in 24.90 s
+WHIR rate 1/64, folding 3: proof 245769 bytes, made in 18.12 s
+WHIR rate 1/64, folding 5: proof 250827 bytes, made in 11.64 s
+WHIR rate 1/64, folding 6: proof 238883 bytes (opened values 26382, WHIR arguments 212397), made in 8.62 s, checked in 15.2 ms

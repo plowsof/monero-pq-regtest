@@ -302,6 +302,37 @@ transactions' own proofs. Sources: [p3-block42-bundles-wide.txt](bench/results/p
 [p3-range-720-wide.txt](bench/results/p3-range-720-wide.txt); earlier parameters: [p3-range.txt](bench/results/p3-range.txt),
 [p3-range-720.txt](bench/results/p3-range-720.txt), [p3-bundles.txt](bench/results/p3-bundles.txt).
 
+### Smaller transaction proofs
+
+The transaction proof can be made smaller at the same 128 proven bits: a bigger blowup makes each query worth
+more, so fewer are needed (bench/soundness.py). The wallet does more work in return. Measured for a 1-in, 2-out
+transaction on one laptop thread ([p3-transfer-blowup.txt](bench/results/p3-transfer-blowup.txt)):
+
+| blowup | queries | proven bits | proof | made in | memory | checked in |
+|---|---|---|---|---|---|---|
+| **16 (used here)** | 58 | 131 | 292 KB | 1.2 s | 28 MB | 15.6 ms |
+| 64 | 38 | 129.6 | 235 KB (20% smaller) | 3.9 s | 101 MB | 11.6 ms |
+| 256 | 29 | 131.7 | 210 KB (28% smaller) | 15.0 s | 395 MB | 10.4 ms |
+
+The saving is less than the query count suggests: part of the proof does not shrink, and each query's Merkle paths
+grow with the blowup. Relay traffic would fall by the same share: about 7.1 GB a day at blowup 64 instead of 8.8 GB,
+roughly 1.8 GB with bundles of 10 (computed from these figures).
+
+Folding such proofs into a block is barely faster. A 2-transaction block on 2 laptop threads, with the layers above
+the transactions unchanged ([p3-block2-blowup.txt](bench/results/p3-block2-blowup.txt)):
+
+| transaction proofs at | check the transaction proofs | fold into one | shrink | in all |
+|---|---|---|---|---|
+| blowup 16 | 23.7 s | 108.9 s | 173.0 s | 306 s |
+| blowup 64 | 12.8 s | 109.6 s | 181.0 s | 304 s |
+| blowup 256 | 11.1 s | 91.6 s | 149.1 s | 252 s |
+
+Checking the transaction proofs halves; the rest runs at settings that do not change, and the faster blowup 256 run
+is one run on a laptop, partly noise. In a 42-transaction block that step was 19.6 s of 199 s on the EPYC, so a
+block proof would be about 5% faster. Blowup 64 is the reasonable trade if relay traffic matters: 20% less, for
+about 4 s and 100 MB in the wallet. Blowup 256 gains another 8% for 15 s and 395 MB. Neither solves relay traffic:
+bundling does more, and even both together leave it far above today's 77 MB a day. This page keeps blowup 16.
+
 ## Wallet user
 
 The wallet's side is the same in every PQ design.

@@ -57,7 +57,7 @@ pub fn inner_config() -> Inner {
     };
     #[cfg(feature = "d8")]
     let c = {
-        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2W24SaltedFri, 4, 4, 2, q, 0, 16, 0, 0, 8, 4);
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2W24SaltedFri, prover::LOG_BLOWUP as u32, 4, 2, q, 0, 16, 0, 0, 8, 4);
         koala_bear_d8_poseidon2_w24_salted(&d, &VerifierLimits::default(), r(), r(), r())
     };
     c.expect("inner descriptor")

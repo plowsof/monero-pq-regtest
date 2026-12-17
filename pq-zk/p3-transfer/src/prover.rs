@@ -55,11 +55,20 @@ pub const MAGIC: &[u8; 4] = b"PQP3";
 /// blowup, the Johnson-bound limit): 2 x 56 + 16 = 128 bits. Strictly proven (BCIKS20), the commit phase adds a term
 /// for the field size, and KoalaBear^4 (about 2^124) is too small: 83 bits (bench/soundness.py). The conjectured "up
 /// to capacity" bound would count 4 bits a query, but it was refuted in 2025-2026 (ePrint 2025/2046, 2026/782).
+#[cfg(not(any(feature = "blowup64", feature = "blowup256")))]
 pub const LOG_BLOWUP: usize = 4;
+#[cfg(feature = "blowup64")]
+pub const LOG_BLOWUP: usize = 6;
+#[cfg(all(feature = "blowup256", not(feature = "blowup64")))]
+pub const LOG_BLOWUP: usize = 8;
 #[cfg(not(feature = "d8"))]
 pub const QUERIES: usize = 56;
-#[cfg(feature = "d8")]
+#[cfg(all(feature = "d8", not(any(feature = "blowup64", feature = "blowup256"))))]
 pub const QUERIES: usize = 58;
+#[cfg(feature = "blowup64")]
+pub const QUERIES: usize = 38;
+#[cfg(all(feature = "blowup256", not(feature = "blowup64")))]
+pub const QUERIES: usize = 29;
 pub const POW_BITS: usize = 16;
 /// Random codewords that hide the trace: at least the extension degree.
 #[cfg(not(feature = "d8"))]
@@ -178,6 +187,10 @@ pub fn all_keys_bytes() -> Result<Vec<u8>, String> {
 }
 
 fn stored_key(_shape: Shape) -> Result<PreprocessedVerifierKey<Config>, String> {
+    // the stored key is for blowup 16; the blowup benchmarks compute theirs
+    if cfg!(any(feature = "blowup64", feature = "blowup256")) {
+        return compute_key(crate::CANONICAL);
+    }
     let shape = crate::CANONICAL;
     let (keys, _): (Vec<KeyEntry>, usize) =
         bincode::serde::decode_from_slice(SCHEDULE_KEYS, bincode::config::standard()).map_err(|e| e.to_string())?;
