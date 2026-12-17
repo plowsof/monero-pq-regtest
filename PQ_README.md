@@ -13,7 +13,7 @@ block), with a PQ transaction of 1 input and 2 outputs:
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
-| on chain per transaction | 1.5 KB | 289 KB | 18.8 KB | **1.5 KB** |
+| on chain per transaction | 1.5 KB | 269 KB | 18.8 KB | **1.5 KB** |
 | chain growth a year | 28 GB | 3.2 TB | 208 GB | **17 GB** |
 | a wallet makes a transaction in | **0.06 s** | 1.0 s | 1.0 s | 1.0 s |
 | a node checks | **13 ms** a transaction | 15 ms a transaction | 54 ms a block | 54 ms a block; 40 ms a day when syncing |

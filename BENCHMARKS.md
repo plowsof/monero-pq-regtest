@@ -55,7 +55,7 @@ proof systems this PoC chose. "Proof in every transaction" is the simplest; the 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
 | safe against a quantum computer | **no** | yes | yes | yes |
-| on chain per transaction | 1.5 KB | 289 KB | 18.8 KB, computed | **1.5 KB**, computed (notes and statement; the proofs are about 24 bytes) |
+| on chain per transaction | 1.5 KB | 269 KB | 18.8 KB, computed | **1.5 KB**, computed (notes and statement; the proofs are about 24 bytes) |
 | chain growth a year | 28 GB | 3.2 TB | 208 GB, computed | **17 GB**, computed |
 | a wallet makes a transaction in | **0.06 s** | 1.0 s | 1.0 s | 1.0 s |
 | a node checks | **13 ms** a transaction | 15 ms a transaction | 15 ms a relayed transaction; 41-56 ms a block, with the verifier for its number of transactions, made once ahead of time | the same as it happens; a new node syncing checks one πday a day (40 ms each) |
@@ -154,7 +154,7 @@ transfers. A block of 42 transfers (a day's average) takes it about 6 minutes. I
   (`pq_submit_aggregate`). Nothing waits for a block proof: in the end-to-end test, transfers with their own proofs are
   merged one by one, and a block proof for two other transfers is sent on its own and checked in 48 ms
   ([round3-wide.txt](bench/results/round3-wide.txt)).
-- If folding falls behind, nothing stops: nodes keep the transaction proofs (288 KB each) until a block or day proof
+- If folding falls behind, nothing stops: nodes keep the transaction proofs (268 KB each) until a block or day proof
   covers them. A slow prover costs disk, not liveness. This is tevador's "can lag behind the chain tip", kept.
 - The folding is a tree, so it splits across machines: the 32 pairs of a 64-transfer block are independent.
 
@@ -214,7 +214,7 @@ Mining itself is unchanged in all of them: RandomX on a CPU with 2 GB. Proving i
 
 | step | who | split across machines? | at today's volume |
 |---|---|---|---|
-| transfer proof | the sender's wallet | no need: 1.0 s on a laptop | one per wallet |
+| transfer proof | the sender's wallet | no need: 1.4 s on a laptop | one per wallet |
 | block proof | anyone | yes, three ways: blocks are independent (each needs only the previous block's chain end, which any node computes); within a block, folding is a tree whose pairs are independent; and mempool bundles split it among relays | 2 current servers taking turns on blocks (about 4 of the 2016 ones), or 4 bundle makers and one to join their bundles |
 | adding it to the day's proof | anyone | no need: one desktop keeps up (the two steps above) | one machine |
 | checking | every node | no need: 40-54 ms a proof | - |
@@ -271,7 +271,7 @@ the period's proof covers them. Computed at today's volume:
 
 | period | held until it is covered (block proofs made) | if nobody makes block proofs (transactions' own proofs) |
 |---|---|---|
-| **a day** | **about 520 MB** | about 8.8 GB |
+| **a day** | **about 520 MB** | about 8.2 GB |
 | a month | about 16 GB | about 260 GB |
 | 6 months | about 95 GB | about 1.6 TB |
 
@@ -291,11 +291,11 @@ transaction itself. For 40 transactions in 4 bundles of 10, on a 72-thread serve
 | | from each transaction proof | from bundles |
 |---|---|---|
 | proofs each node downloads | 11.5 MB | 2.9 MB |
-| relay traffic a day, every node | 8.7 GB | about 2.2 GB, computed (bundles of 10) |
+| relay traffic a day, every node | 8.1 GB | about 2.0 GB, computed (bundles of 10) |
 | miner's work once the block's transactions are chosen | 368 s (42 transactions) | 59 s |
 | work moved to the mempool nodes | - | 115 s per bundle of 10 |
 
-What is not solved: the first hop (wallet to node) still carries the whole 288 KB transaction proof; and two
+What is not solved: the first hop (wallet to node) still carries the whole 268 KB transaction proof; and two
 bundles that share a transaction cannot both go into one block. EIP-8288 merges and de-duplicates bundles inside
 its circuit; this library cannot yet, so a node that only holds overlapping bundles has to wait for the
 transactions' own proofs. Sources: [p3-block42-bundles-wide.txt](bench/results/p3-block42-bundles-wide.txt),
@@ -365,9 +365,9 @@ The wallet's side is the same in every PQ design.
 
 | | Monero today | PQ (all designs) |
 |---|---|---|
-| make a transaction | **0.06 s** | 1.0 s on a laptop, one thread |
-| peak RAM | **12 MB** | 28 MB |
-| transaction sent | **1.5 KB** | 289 KB (288 KB proof + 1.2 KB notes) |
+| make a transaction | **0.06 s** | 1.4 s on a laptop, one thread |
+| peak RAM | **12 MB** | 44 MB |
+| transaction sent | **1.5 KB** | 269 KB (268 KB proof + 1.2 KB notes) |
 | scan a 2-output transaction that is not yours | 135 us | **64 us** (one X25519 for the view tags; a match then costs one ML-KEM-768 decapsulation) |
 | data to scan per output | **9 bytes**, plus 32 per transaction | 11 bytes, plus 1,136 per transaction (one X-Wing ciphertext and the address tag) |
 | address | **95 characters** | 1,787 characters (`xmrq...`, laid out as in Jamtis; the ML-KEM-768 key is most of it) |
@@ -380,11 +380,11 @@ The wallet's side is the same in every PQ design.
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
-| on chain per transaction | **1.5 KB** | 289 KB | 18.8 KB (17.3 KB share of the block proof + 1.5 KB notes and statement) | 1.5 KB, computed (notes and statement; the proofs are about 24 bytes) |
-| chain growth a day | 77 MB | 8.8 GB | 570 MB, computed | **46 MB**, computed |
+| on chain per transaction | **1.5 KB** | 269 KB | 18.8 KB (17.3 KB share of the block proof + 1.5 KB notes and statement) | 1.5 KB, computed (notes and statement; the proofs are about 24 bytes) |
+| chain growth a day | 77 MB | 8.2 GB | 570 MB, computed | **46 MB**, computed |
 | full node in 5 years | 440 GB | 16.3 TB | 1.3 TB, computed | **384 GB**, computed |
 | held until the day's proof replaces them | - | - | - | the day's block proofs, about 520 MB |
-| relay traffic a day (each transaction once) | **77 MB** | 8.8 GB | 8.8 GB (the proofs are still relayed); about 2.2 GB with mempool bundles | the same |
+| relay traffic a day (each transaction once) | **77 MB** | 8.2 GB | 8.2 GB (the proofs are still relayed); about 2.0 GB with mempool bundles | the same |
 | CPU a day, checking | **6.6 min** | 7.4 min | 7.4 min for relayed transactions + 39 s for blocks | the same, + 40 ms for the day's proof |
 | sync one year: download at 100 Mbit/s | **37 min** | 71 h | 4.6 h, computed | 23 min, computed |
 | sync one year: checking the proofs, one thread | 40 h | 45 h | 3.9 h, computed | **15 s** (365 proofs of 40 ms), computed; recomputing the hash chain from the stored statements comes on top, as for one proof per block |
