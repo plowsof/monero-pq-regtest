@@ -104,6 +104,7 @@ def summary():
         ("MEASURED", "#1a9e77", "a PQ transaction is 269 KB (proof 268 KB); made in 1.4 s on a laptop, checked in 14 ms"),
         ("MEASURED", "#1a9e77", "a bundle proof is 723 KB however many it covers; 63 s for 10 on one EPYC server"),
         ("READ IN CODE", "#1a9e77", "monerod today pushes whole transactions to every peer (no announce-then-fetch)"),
+        ("OBSERVED", "#1a9e77", "mainnet, 27 Sep: 227 of 236 nodes pushed transactions at the full network rate"),
         ("SIMULATED", "#2f6fd6", "with today's push relay, each node gets each transaction ~23 times: 188 GB a day"),
         ("SIMULATED", "#2f6fd6", "announce, then fetch once: 8.2 GB a day per node (Monero today: about 1 GB)"),
         ("SIMULATED", "#2f6fd6", "bundles: 1.5 GB a day with 3 bundlers waiting 2 min; checked ~3 min after sending"),
@@ -113,7 +114,7 @@ def summary():
         ("NOT TESTED", "#666666", "spam and conflicting spends against bundlers, privacy of bundle timing, real code"),
     ]
     for j, (tag, c, text) in enumerate(rows):
-        y = 0.8 - j * 0.074
+        y = 0.82 - j * 0.07
         fig.text(0.03, y, tag, fontsize=11, fontweight="bold", color=c, va="center")
         fig.text(0.17, y, text, fontsize=12, color=INK, va="center")
     fig.text(0.03, 0.03, "bench/relaysim.py, bench/results/relay-sim.txt", fontsize=9.5, color=TEXT2)

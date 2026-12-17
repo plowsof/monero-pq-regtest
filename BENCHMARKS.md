@@ -108,6 +108,8 @@ proof replaces which blocks, and so a clear prize if provers are ever paid per p
 | blowup 64 | 6.7 GB, computed | wallet 5.4 s and 162 MB on a laptop | at launch, if phones prove in about 15 s (not measured) |
 | optional mempool bundles, nodes seeing transactions only in bundles (below) | 1.5 GB with 3 bundlers waiting 2 minutes, 4.5 GB waiting 30 s, simulated | a transaction is checked 1 to 3 minutes after it is sent instead of about 14 s; servers; merging overlapping bundles (not in this library) | later |
 
+![Relay: fix how transactions travel first; bundles only if that is not enough](bench/charts/relay-recommendation.png)
+
 The figures assume each node downloads each transaction once. monerod today does not: on fluff it pushes whole
 transactions to every peer (`NOTIFY_NEW_TRANSACTIONS`), so in the simulation each node receives each transaction
 about 23 times. That is about 1 GB a day per node now, and would be about 188 GB with PQ transactions. Announcing
