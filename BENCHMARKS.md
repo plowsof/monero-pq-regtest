@@ -104,23 +104,23 @@ proof replaces which blocks, and so a clear prize if provers are ever paid per p
 | step | relay a day per node | cost | when |
 |---|---|---|---|
 | single proofs, each transaction downloaded once per node | 8.2 GB, computed | none | at launch |
-| relay that announces transaction hashes, so peers fetch only what they lack | keeps it near 8.2 GB, not a multiple | relay protocol work | at launch; a prerequisite |
+| relay that announces transaction hashes, so peers fetch only what they lack | keeps it at 8.2 GB; today's push relay would make it about 188 GB, simulated | relay protocol work | at launch; a prerequisite |
 | blowup 64 | 6.7 GB, computed | wallet 5.4 s and 162 MB on a laptop | at launch, if phones prove in about 15 s (not measured) |
-| optional mempool bundles, with relay in two tiers (below) | about 1 to 2 GB, a guess until simulated | servers; merging overlapping bundles (not in this library); defence against unchecked transactions | later |
+| optional mempool bundles, nodes seeing transactions only in bundles (below) | 1.5 GB with 3 bundlers waiting 2 minutes, 4.5 GB waiting 30 s, simulated | a transaction is checked 1 to 3 minutes after it is sent instead of about 14 s; servers; merging overlapping bundles (not in this library) | later |
 
-The figures assume each node downloads each transaction once. How monerod relays transactions today was not checked
-here; if full transactions are pushed to every peer, the proofs are sent several times over, and that matters more
-than any change to the proof.
+The figures assume each node downloads each transaction once. monerod today does not: on fluff it pushes whole
+transactions to every peer (`NOTIFY_NEW_TRANSACTIONS`), so in the simulation each node receives each transaction
+about 23 times. That is about 1 GB a day per node now, and would be about 188 GB with PQ transactions. Announcing
+hashes first matters more than any change to the proof ([Relay traffic, simulated](#relay-traffic-simulated)).
 
 Bundles stay optional. Required, they would make relaying depend on a few servers, and an attacker could send two
 spends of one output to two bundlers so that only one of their bundles can enter a block, holding back the other's
 honest transactions. A bundle saves bandwidth only where it arrives instead of the
 single proofs, not after them: a transaction spreads in seconds, so bundling once it has spread would save almost
 nothing. Bundles need relay in two tiers: the full proof travels the Dandelion++ stem and reaches the bundlers; other
-nodes get only the transaction's data (about 1.5 KB), hold it as pending, and wait for a bundle or block proof, or
-fetch the single proof on demand from the peer that announced it. Pending transactions are unchecked, so a node must
-fetch the proof when in doubt and drop peers that announce invalid ones; whether that holds against a flood is
-untested. Conflicting spends sent to two bundlers stay a risk. EIP-8288, where the idea comes from, is a draft; no
+nodes get the transaction only inside a bundle. A variant that sends every node the transaction's data at
+once (1.5 KB) and the bundle later costs about the same, but relays unchecked data: a fake transaction would reach
+every node instead of being dropped by the first. Bundles only keeps today's rule that nothing unchecked is relayed. Conflicting spends sent to two bundlers stay a risk. EIP-8288, where the idea comes from, is a draft; no
 chain runs it yet.
 
 **Provers:** start with funded volunteers: about $11 a day for the whole network on rented servers
@@ -135,13 +135,51 @@ bound (refuted); further work on proof size, which is near its floor for hash-ba
 | | Monero today | recommended PQ |
 |---|---|---|
 | chain growth a year | 28 GB | **17 GB**, computed |
-| relay a day per node | **77 MB** | 6.7 to 8.2 GB at launch, computed; perhaps 1 to 2 GB with bundles later, not simulated |
+| relay a day per node | about 1 GB (simulated; the chain grows 77 MB a day) | 6.7 to 8.2 GB at launch with announce-then-fetch; about 1.5 GB with bundles later; simulated |
 | a wallet makes a transaction | **0.06 s** | 1.4 s (blowup 16) to 5.4 s (blowup 64), laptop |
 | sync a year: what a node checks | 11.1 million transactions | **365 πday proofs** |
 
-What it does not solve: at launch, relay traffic is about 90 to 110 times today's, about 200 to 250 GB a month for a node. Unmetered
+What it does not solve: at launch, relay traffic is about 8 times today's real relay traffic, about 200 to 250 GB a month for a node. Unmetered
 home and server nodes can carry that; metered, mobile and Tor-only nodes will find it hard. That comes with
 hash-based post-quantum proofs and should be stated plainly.
+
+## Relay traffic, simulated
+
+[bench/relaysim.py](bench/relaysim.py) relays a day of transactions (30,347) over 10,000 simulated nodes: 5,000
+reachable (the census crawler on node3 sees about 5,900 answer each day) and 5,000 unreachable (assumed), each with 12
+outgoing connections, Dandelion++ as monerod sets it (fluff with probability 20% a hop, about 5 hops), links of 20-150
+ms and 20 Mbit/s. Proof, bundle and bundling times are the measured ones ([relay-sim.txt](bench/results/relay-sim.txt)).
+
+![One transaction crossing a small network three ways, then what was learned](bench/charts/relay.gif)
+
+| relay | a day per node | a node holds the checked transaction after | what is relayed unchecked |
+|---|---|---|---|
+| Monero today (push) | about 1 GB | seconds | nothing |
+| PQ, push (today's relay) | **188 GB** | about 15 s | nothing |
+| PQ, announce, then fetch once | **8.2 GB** | about 14 s | nothing |
+| PQ, bundles only, 3 bundlers, wait 30 s (bundles of ~5) | 4.5 GB | 75 s (median) | nothing: bundlers check, as nodes do today |
+| PQ, bundles only, 3 bundlers, wait 2 min (~15) | **1.5 GB** | 165 s | nothing |
+| PQ, bundles only, 2 bundlers, wait 4 min (~40) | 0.6 GB | 325 s | nothing |
+
+![Relay traffic a day by how transactions are relayed](bench/charts/relay-bandwidth.png)
+
+Three findings:
+
+- **Announce-then-fetch is the one change that cannot wait.** Pushing a 269 KB transaction to every peer costs each
+  node about 23 copies; fetching it once cuts traffic 23 times, more than every proof change on this page together.
+- **Bundles trade delay for traffic, and favour few bundlers.** A bundle fills only as fast as transactions reach its
+  bundler, so ten bundlers make bundles of 2 to 9 and save little; two or three make bundles of 15 to 40. Saving the
+  most means a few busy servers, which is the centralisation bundles were meant to avoid relying on.
+- **A bundled transaction is checked 1 to 5 minutes after it is sent,** so a third to nine tenths of them reach a
+  later block than they would with announce-then-fetch.
+
+![Bundles trade delay for traffic](bench/charts/relay-tradeoff.png)
+
+![One transaction crossing a small network, three ways](bench/charts/relay-network.png)
+
+Not simulated: spam and conflicting spends against bundlers (reasoned only: a conflict is caught if bundlers swap key
+images and wait longer than the swap takes, about 2 s), privacy of bundle timing, bursts of transactions, nodes with
+slow links, and the census's own network shape (connections between real nodes are not known; the graph is random).
 
 ## From Lean Ethereum: one proof a day, and bundles in the mempool
 
