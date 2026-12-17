@@ -1,0 +1,12 @@
+2-transfer block after each permutation went over two rows (246 columns); laptop i5-10210U, 2 threads, FOLD_SERIAL=1, 2026-12-17
+before: bench/results/p3-block2-blowup.txt (blowup 16 run: 306 s)
+
+2 transfer proofs, 531406 bytes: 2.5s
+  2 transfer proofs checked and chained: 15.8s, tables up to 2^14 rows
+  folded to 1: 70.7s, tables up to 2^18 rows
+  root re-proved small: 166.2s, tables up to 2^17 rows
+block proof: 724028 bytes for 2 transfers; folding 252.7s; check 38.2ms
+refused for a changed statement
+wall 255.33 s, peak 6494968 KB
+
+[exited with code 0]

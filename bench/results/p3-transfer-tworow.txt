@@ -1,0 +1,19 @@
+Transfer proof, each Poseidon2 permutation over two rows (246 columns, 2^9 rows), 1 in -> 2 out, degree 8,
+12-element digests. Laptop Intel i5-10210U, RAYON_NUM_THREADS=1, 2026-12-17. examples/blowup.rs; peak RAM from
+/usr/bin/time. Before (one row a permutation, 389 columns, 2^8 rows): p3-transfer-blowup.txt.
+
+blowup  16, 58 queries, 2^9 rows: proof 267519 bytes, made in 1.41 s, checked in 13.5 ms (best of 3)
+  peak 43596 KB
+blowup  64, 38 queries, 2^9 rows: proof 218275 bytes, made in 5.43 s, checked in 12.0 ms (best of 3)
+  peak 162216 KB
+blowup 256, 29 queries, 2^9 rows: proof 193024 bytes, made in 20.85 s, checked in 10.8 ms (best of 3)
+  peak 638512 KB
+
+Breakdown at blowup 16 (examples/breakdown.rs): total 266626 statement 346
+  commitments 148 ood values 19057
+  fri commit-phase commits 148 final poly 513
+  input batch 0 widths [16]: values 3829 paths 21448
+  input batch 1 widths [246]: values 57189 paths 21448
+  input batch 2 widths [16, 16, 16, 16, 16, 16, 16, 16]: values 30219 paths 28350
+  input batch 3 widths [47]: values 11021 paths 21448
+  fri layers (3): values 16881 paths 31700

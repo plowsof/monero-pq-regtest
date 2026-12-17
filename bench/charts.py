@@ -28,10 +28,13 @@ TX_DAY, DAY_TODAY, NODE_NOW = 30347, 77.06e6, 299.2e9
 BLOCKS_DAY = 720
 # A 1 in -> 2 out transaction. Today: 1,507 bytes (regtest), check 13 ms, make 60 ms, 12 MB (pq-bench, laptop).
 TODAY_TX, TODAY_CHECK, TODAY_MAKE, TODAY_RAM = 1507, 0.013, 0.060, 12e6
-# Dedicated STARK, degree 8, 12-element digests (p3-transfer-wide.txt, laptop, 1 thread, 1 in -> 2 out): 287,526 B proof
-# (mean of 3), 0.995 s, 14.7 ms, 28 MB; plus the notes (notes.txt: one X-Wing ciphertext, an address tag, 11 bytes an
+# Dedicated STARK, degree 8, 12-element digests, each Poseidon2 hash over two rows (p3-transfer-tworow.txt, laptop,
+# 1 thread, 1 in -> 2 out, blowup 16): 267,519 B proof, 1.41 s, 13.5 ms, 44 MB; plus the notes (notes.txt: one X-Wing ciphertext, an address tag, 11 bytes an
 # output: 1,158 B for 2 outputs) and the statement kept with the outputs (344 B: six 48-byte values, the fee, the root).
-PQ_PROOF, PQ_MAKE, PQ_CHECK, PQ_RAM = 287526, 0.995, 0.0147, 28e6
+PQ_PROOF, PQ_MAKE, PQ_CHECK, PQ_RAM = 267519, 1.41, 0.0135, 44e6
+# The same transaction proof before (one row a hash, p3-transfer-blowup.txt, same tool) and at blowup 64
+# (p3-transfer-tworow.txt).
+PQ_PROOF_ONE_ROW, PQ_PROOF_B64 = 292215, 218275
 NOTES, STATEMENT = 1158, 344
 EVERY_TX = PQ_PROOF + NOTES
 # Block proof, degree 8, 12-element digests (p3-block42-bundles-wide.txt): 727,964 bytes for 42 transfers; checked in 53.9 ms.
@@ -60,7 +63,6 @@ YEAR_BLOCK = per_year(NOTES + STATEMENT, BLOCK_PROOF)
 RANGE_PROOF = 723260
 YEAR_RANGE = per_year(NOTES + STATEMENT) + 365 * RANGE_PROOF
 RANGE_TX = YEAR_RANGE / (TX_DAY * 365)
-YEAR_80K = per_year(80e3)  # what-if: a whole transaction of 80 KB, proof in every transaction
 RANGE_CHECK = 0.0400  # p3-range-720-wide.txt, server, a full day
 
 
@@ -129,7 +131,6 @@ def panels(name, title, subtitle, blocks, note):
 def chain_growth():
     years = [y / 4 for y in range(0, 21)]
     lines = [(N_EVERY, YEAR_EVERY, EVERY, "-", 0),
-             ("PQ, every tx, if a tx were 80 KB", YEAR_80K, EVERY, (0, (1, 2)), 0),
              (N_BLOCK, YEAR_BLOCK, BLOCK, "-", 0),
              (N_TODAY, YEAR_TODAY, TODAY, "-", 7),
              (N_RANGE, YEAR_RANGE, RANGE, (0, (4, 2.5)), -7)]
@@ -140,7 +141,7 @@ def chain_growth():
         ax.annotate(f"{name}: {human_bytes(sizes[-1])}", (years[-1], sizes[-1]), xytext=(8, dy),
                     textcoords="offset points", va="center", fontsize=10.5, color=INK)
     ax.set_yscale("log")
-    ax.set_ylim(250e9, 12e12)
+    ax.set_ylim(250e9, 20e12)
     ax.set_yticks([300e9, 1e12, 3e12, 10e12])
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: human_bytes(v)))
     ax.yaxis.set_minor_locator(NullLocator())
@@ -158,10 +159,30 @@ def chain_growth():
     fig.text(0.012, 0.905, "Log scale. Today's volume held flat (it grew 24% last year). One proof per day: blocks still proven and\nchecked as they arrive, one proof a day kept. A proof in every tx folded daily gives the same line.", fontsize=10,
              color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB.\n"
-             "PQ: 1 in -> 2 out, notes 1,158 B (notes.txt); p3-transfer-wide.txt, p3-block42-bundles-wide.txt, p3-range-720-wide.txt.", fontsize=8.5, color=TEXT2)
+             "PQ: 1 in -> 2 out, notes 1,158 B (notes.txt); p3-transfer-tworow.txt, p3-block42-bundles-wide.txt, p3-range-720-wide.txt.", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.6, top=0.84, bottom=0.12)
     fig.savefig(os.path.join(OUT, "chain-growth.png"), facecolor="white")
     plt.close(fig)
+
+
+def growth_steps():
+    """Chain growth a year: each design, and each step that made the transaction proof smaller."""
+    rows = [
+        ("Proof in every tx: first table (292 KB)", per_year(PQ_PROOF_ONE_ROW + NOTES), EVERY),
+        ("Proof in every tx: two rows a hash (268 KB, now)", YEAR_EVERY, EVERY),
+        ("Proof in every tx: + blowup 64 (218 KB, not used)", per_year(PQ_PROOF_B64 + NOTES), EVERY),
+        ("One proof per block", YEAR_BLOCK, BLOCK),
+        (N_TODAY, YEAR_TODAY, TODAY),
+        ("One proof per day", YEAR_RANGE, RANGE),
+    ]
+    panels(
+        "growth-steps.png",
+        "Chain growth a year: smaller proofs help, folding them helps far more",
+        "Today's volume held flat: 30,347 transactions a day. Log scale: the top three differ by up to 800 GB a year",
+        [("Chain growth a year", rows, human_bytes)],
+        "Computed from measured sizes: p3-transfer-blowup.txt (first table), p3-transfer-tworow.txt, p3-block42-bundles-wide.txt,\n"
+        "p3-range-720-wide.txt; notes 1,158 B a transaction (notes.txt). Today: mainnet, 30 days to 2026-12-14.",
+    )
 
 
 def wallet():
@@ -176,7 +197,7 @@ def wallet():
              human_seconds),
             ("Size of the transaction sent", [(N_TODAY, TODAY_TX, TODAY), (N_PQ, EVERY_TX, EVERY)], human_bytes),
         ],
-        "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-wide.txt\n"
+        "Today: pq-bench (genRctSimple; derivation + view tags). PQ: p3-transfer-tworow.txt\n"
         "(dedicated STARK, degree 8, 12-element digests), notes.txt (X-Wing, one ciphertext a transaction).",
     )
 
@@ -245,6 +266,7 @@ def miner():
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     chain_growth()
+    growth_steps()
     wallet()
     node()
     miner()

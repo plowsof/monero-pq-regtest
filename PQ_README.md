@@ -13,15 +13,15 @@ block), with a PQ transaction of 1 input and 2 outputs:
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
 |---|---|---|---|---|
-| on chain per transaction | 1.5 KB | 289 KB | 18.8 KB | **1.5 KB** |
-| chain growth a year | 28 GB | 3.2 TB | 208 GB | **17 GB** |
-| a wallet makes a transaction in | **0.06 s** | 1.0 s | 1.0 s | 1.0 s |
-| a node checks | **13 ms** a transaction | 15 ms a transaction | 54 ms a block | 54 ms a block; 40 ms a day when syncing |
+| on chain per transaction | 1.5 KB | 269 KB | 18.8 KB | **1.5 KB** |
+| chain growth a year | 28 GB | 3.0 TB | 208 GB | **17 GB** |
+| a wallet makes a transaction in | **0.06 s** | 1.4 s | 1.4 s | 1.4 s |
+| a node checks | **13 ms** a transaction | 14 ms a transaction | 54 ms a block | 54 ms a block; 40 ms a day when syncing |
 
 hf16_pq specifies the migration; its payment protocol and proof system are still open, and the transfer proofs and
 the block and day proofs are this PoC's attempt at them (see
-[hf16_pq as written](BENCHMARKS.md#hf16_pq-as-written-and-what-this-poc-adds)). The proofs are set for 128 bits by
-the usual FRI count, but strictly proven they reach only 67 to 83 bits; a degree-8 field fixes it and is under way
+[hf16_pq as written](BENCHMARKS.md#hf16_pq-as-written-and-what-this-poc-adds)). Every proof is proven to
+128 bits or more on every layer, with a degree-8 extension field and 12-element digests
 ([Getting to 128 bits proven](BENCHMARKS.md#getting-to-128-bits-proven)).
 
 **Privacy warning:** the migration proofs are SP1 STARKs, which are not zero-knowledge: they show that the rules hold
