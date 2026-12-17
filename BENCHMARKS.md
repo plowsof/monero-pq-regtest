@@ -84,6 +84,8 @@ fixed verifier for every πday, folding only blocks deep enough not to be reorga
 
 ## Recommendation
 
+The full recommendation, with how announce-then-fetch works: [RECOMMENDATION.md](RECOMMENDATION.md).
+
 From what was measured here, for chain growth and relay traffic under PQ. A judgment from a proof of concept, not a
 settled design; none of the code is audited.
 

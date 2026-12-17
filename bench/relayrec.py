@@ -108,5 +108,39 @@ def main():
     print(f"announce then fetch at blowup 64: {PULL_B64:.2f} GB a day")
 
 
+def one_transaction():
+    """What one PQ transaction costs a node with 24 connections (the simulated average), by relay."""
+    tx = 267519 + DATA
+    rows = [
+        ("push: the whole transaction from ~23 peers", 23 * tx, "#c2410c", "23 x 269 KB"),
+        ("announce then fetch: 23 hashes + 1 transaction", 23 * INV + tx, "#1a9e77", "23 x 32 B + 269 KB"),
+        ("of which the announcements", 23 * INV, "#9fd9c4", "23 x 32 B"),
+    ]
+    fig, ax = plt.subplots(figsize=(9.6, 3.2), dpi=150)
+    ys = [2, 1, 0]
+    for y, (label, v, c, how) in zip(ys, rows):
+        ax.barh(y, v / 1e3, height=0.5, color=c, zorder=2)
+        ax.text(v / 1e3 + 80, y, f"{v / 1e3:,.{0 if v > 1e4 else 2}f} KB   ({how})", va="center", fontsize=10,
+                color=INK)
+    ax.set_yticks(ys)
+    ax.set_yticklabels([r[0] for r in rows], fontsize=10.5)
+    ax.set_xlim(0, 8800)
+    ax.set_xlabel("KB a node receives for one transaction", color=TEXT2, fontsize=9.5)
+    ax.grid(axis="x", color=GRID)
+    ax.set_axisbelow(True)
+    for sd in ("top", "right", "left"):
+        ax.spines[sd].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+    ax.tick_params(axis="x", colors=TEXT2, labelsize=9)
+    fig.text(0.012, 0.96, "One PQ transaction, one node with 24 connections", fontsize=13, fontweight="bold",
+             va="top")
+    fig.text(0.012, 0.86, "Announcing first costs 0.7 KB and saves 6 MB. Simulated copy count; sizes measured.",
+             fontsize=10, color=TEXT2, va="top")
+    fig.tight_layout(rect=(0, 0, 1, 0.8))
+    fig.savefig(os.path.join(HERE, "charts", "relay-one-tx.png"), facecolor="white")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     main()
+    one_transaction()
