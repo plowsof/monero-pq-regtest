@@ -163,6 +163,13 @@ ms and 20 Mbit/s. Proof, bundle and bundling times are the measured ones ([relay
 
 ![Relay traffic a day by how transactions are relayed](bench/charts/relay-bandwidth.png)
 
+Real relay agrees with the model. The P2P observatory on node3 (observer.monerodevs.org; `relay_observe.py`) held
+connections to 236 ordinary mainnet nodes for 7.8 hours on 2026-09-27, never relaying anything itself, and counted the
+`NOTIFY_NEW_TRANSACTIONS` messages each one pushed. 227 of the 236 pushed, every one at the same rate: 0.101 messages a
+second (10th to 90th percentile 0.097 to 0.103), each message a batch of the transactions flushed since the last. So
+each connection carries the whole stream of new transactions, whoever else sent them already: the push relay the
+simulation models.
+
 Three findings:
 
 - **Announce-then-fetch is the one change that cannot wait.** Pushing a 269 KB transaction to every peer costs each
