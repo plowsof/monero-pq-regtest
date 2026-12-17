@@ -141,6 +141,49 @@ def one_transaction():
     plt.close(fig)
 
 
+def by_connections():
+    """Relay a day against a node's connections: push sends a copy down almost every one, announce-then-fetch one."""
+    conns = [8, 12, 24, 50, 100, 200]
+    today_tx = 77.06e6 / TX_DAY  # mainnet's average transaction, 2.5 KB
+    pq_tx = 267519 + DATA
+    lines = [
+        ("PQ, push", lambda k: TX_DAY * pq_tx * (k - 1), PUSH, "-"),
+        ("PQ, announce then fetch", lambda k: TX_DAY * (pq_tx + INV * (k - 1)), PULL, "-"),
+        ("today, push", lambda k: TX_DAY * today_tx * (k - 1), PUSH, (0, (4, 2.5))),
+        ("today, announce then fetch", lambda k: TX_DAY * (today_tx + INV * (k - 1)), PULL, (0, (4, 2.5))),
+    ]
+    fig, ax = plt.subplots(figsize=(9.6, 5.4), dpi=150)
+    for label, f, c, ls in lines:
+        ys = [f(k) / 1e9 for k in conns]
+        ax.plot(conns, ys, color=c, ls=ls, lw=1.8, marker="o", ms=5, mec="white", mew=1.2)
+        ax.annotate(f"{label}: {ys[-1]:,.{1 if ys[-1] < 10 else 0}f} GB", (conns[-1], ys[-1]), xytext=(8, 0),
+                    textcoords="offset points", va="center", fontsize=10, color=INK)
+    ax.axvline(24, color=GRID, lw=6, zorder=0)
+    ax.text(25, 0.02, "the simulated\naverage node", fontsize=9, color=TEXT2)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xticks(conns)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}"))
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.set_yticks([0.01, 0.1, 1, 10, 100, 1000])
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g} GB"))
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.set_xlabel("connections a node keeps (12 outgoing by default, plus incoming)", color=TEXT2)
+    ax.grid(color=GRID)
+    ax.tick_params(colors=TEXT2)
+    for sd in ("top", "right"):
+        ax.spines[sd].set_visible(False)
+    fig.text(0.012, 0.97, "Relay a day per node: push grows with every connection, announce-then-fetch does not",
+             fontsize=13, fontweight="bold", va="top")
+    fig.text(0.012, 0.915, "Today's transactions (dashed, mainnet's average 2.5 KB) and PQ ones (solid, 269 KB); "
+             "30,347 a day. Computed: push sends a copy\ndown every connection but one, announce-then-fetch one copy "
+             "plus 32 bytes a connection.", fontsize=9.5, color=TEXT2, va="top")
+    fig.subplots_adjust(left=0.09, right=0.68, top=0.8, bottom=0.12)
+    fig.savefig(os.path.join(HERE, "charts", "relay-by-connections.png"), facecolor="white")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     main()
     one_transaction()
+    by_connections()

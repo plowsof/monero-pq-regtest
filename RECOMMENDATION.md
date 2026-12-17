@@ -21,6 +21,7 @@ Details and sources: [BENCHMARKS.md](BENCHMARKS.md).
 Four steps, in order of value:
 
 1. **Relay that announces first, then fetches once.** Required. Without it a PQ node would relay about 188 GB a day.
+   monerod's `master` has it since 2026-12-10 (Tx Relay v2), not yet released.
 2. **One proof per day, with pruning.** Chain growth below today's.
 3. **Blowup 64**, if phones prove in about 15 s. 18% less to relay.
 4. **Mempool bundles**: later, optional, only if steps 1 to 3 are not enough.
@@ -29,9 +30,15 @@ Four steps, in order of value:
 
 ## 1. Relay: announce, then fetch
 
-### The problem: monerod pushes every transaction down every connection
+Monero has this already: Boog900 proposed it in 2024 ([monero#9334](https://github.com/monero-project/monero/issues/9334))
+and "Tx Relay v2" was merged to monerod's `master` on 2026-12-10
+([monero#9933](https://github.com/monero-project/monero/pull/9933)). It is in no release yet, and this repository's
+monerod, a v0.18 base, does not have it. How it works, how it compares with Bitcoin, and what PQ still needs:
+[docs/announce-fetch.md](docs/announce-fetch.md).
 
-When a node fluffs a transaction, monerod sends the whole transaction to every peer except the one it came from
+### The problem: released monerod pushes every transaction down every connection
+
+When a node fluffs a transaction, monerod v0.18 sends the whole transaction to every peer except the one it came from
 (`NOTIFY_NEW_TRANSACTIONS`, `levin_notify.cpp`). Nobody checks whether the peer has it already. A node with 24
 connections therefore receives most transactions from most of its peers: about 23 copies in the simulation.
 
@@ -85,8 +92,7 @@ In detail:
 - **Dandelion++ stem.** In the stem phase a transaction goes whole to one peer, as now; announcing there would only
   add a round trip. Announce-then-fetch replaces the fluff phase.
 - **Blocks.** Fluffy blocks already work this way: a block carries transaction hashes, and peers fetch only those
-  they lack (`NOTIFY_REQUEST_FLUFFY_MISSING_TX`). monerod also has `NOTIFY_GET_TXPOOL_COMPLEMENT`, which sends a peer
-  the pool transactions it lacks. The parts exist; transactions in the fluff phase do not use them yet.
+  they lack (`NOTIFY_REQUEST_FLUFFY_MISSING_TX`).
 
 **What it costs:**
 
@@ -110,7 +116,8 @@ needed. It also cuts today's relay traffic about 15 times, so it is worth doing 
   announces a transaction leaks about as much as when it first pushes one today. Dandelion++ still hides the sender.
   Worth a review, not a blocker.
 
-**Prior art.** Most chains relay transactions this way; Monero is the outlier in pushing whole transactions.
+**Prior art.** Most chains relay transactions this way; released Monero is the outlier in pushing whole transactions,
+until Tx Relay v2 ships.
 
 | project | how a transaction travels | source |
 |---|---|---|
@@ -216,5 +223,5 @@ hash-based post-quantum proofs, and should be said plainly.
 
 1. Count real copies per transaction on mainnet (the observatory run under way) and correct the simulation.
 2. Measure proving on a phone, which decides blowup 64.
-3. Prototype announce-then-fetch in monerod for the fluff phase, on regtest, reusing the fluffy-block request path.
+3. Rebase this repository's monerod onto `master`, which has Tx Relay v2, and measure PQ relay on regtest.
 4. Build day proofs into monerod.
