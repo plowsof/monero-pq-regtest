@@ -18,3 +18,10 @@ WHIR rate 1/64, folding 2: proof 317683 bytes, made in 24.90 s
 WHIR rate 1/64, folding 3: proof 245769 bytes, made in 18.12 s
 WHIR rate 1/64, folding 5: proof 250827 bytes, made in 11.64 s
 WHIR rate 1/64, folding 6: proof 238883 bytes (opened values 26382, WHIR arguments 212397), made in 8.62 s, checked in 15.2 ms
+
+After each permutation went over two rows (512 rows, 246 columns), still not hiding:
+WHIR rate 1/16, folding 4: proof 258606 bytes (opened values 17772, WHIR arguments 240730), made in 4.05 s, checked in 14.4 ms
+WHIR rate 1/16, folding 3: proof 287964 bytes (opened values 17772, WHIR arguments 270088), made in 5.66 s, checked in 16.4 ms
+WHIR rate 1/64, folding 6: proof 278980 bytes (opened values 17772, WHIR arguments 261104), made in 9.42 s, checked in 16.0 ms
+WHIR rate 1/64, folding 3: proof 254572 bytes (opened values 17772, WHIR arguments 236696), made in 20.60 s, checked in 15.5 ms
+compare: FRI, hiding, two rows: blowup 16: 268 KB; blowup 64: 218 KB
