@@ -333,6 +333,32 @@ block proof would be about 5% faster. Blowup 64 is the reasonable trade if relay
 about 4 s and 100 MB in the wallet. Blowup 256 gains another 8% for 15 s and 395 MB. Neither solves relay traffic:
 bundling does more, and even both together leave it far above today's 77 MB a day. This page keeps blowup 16.
 
+### A narrower transaction table
+
+Each Poseidon2 hash used to fill one row of the transaction proof's table, 389 columns wide. It now takes two rows:
+the first holds the input, four full rounds and 16 partial rounds; the second the other 15 partial rounds and four
+full rounds. The table is 246 columns by 512 rows instead of 389 by 256, and its constraints stay at degree 4,
+which the quotient fits without growing. The proof's opened values shrink by a third, but every Merkle path gains a
+level, so the proof shrinks less ([p3-transfer-blowup.txt](bench/results/p3-transfer-blowup.txt) for the old
+table; 1 in, 2 out, one laptop thread):
+
+| blowup | one row a hash | two rows a hash | made in | memory |
+|---|---|---|---|---|
+| **16 (used here)** | 292 KB | **268 KB** (8% smaller) | 1.4 s | 44 MB |
+| 64 | 235 KB | **218 KB** (25% smaller than 292 KB) | 5.4 s | 162 MB |
+| 256 | 210 KB | **193 KB** (34% smaller) | 20.9 s | 639 MB |
+
+A 2-transaction block folded in 253 s instead of 306 s on 2 laptop threads, one run each
+([p3-block2-tworow.txt](bench/results/p3-block2-tworow.txt)). The full end-to-end test passed with the new table,
+19 of 19, on a 56-thread Xeon in 35 minutes ([zk-e2e-tworow.txt](bench/results/zk-e2e-tworow.txt)): monerod accepted
+a block proof over two such transactions and checked it in 70 ms.
+
+Four rows a hash would save less again: 70 of the 246 columns are not the hash, and the paths gain another level.
+WHIR in place of FRI was larger on both tables, even without hiding: 255 KB at best on the new one
+([p3-transfer-whir.txt](bench/results/p3-transfer-whir.txt)), because the adapter runs one WHIR argument for each of
+the four commitments. Merkle paths are already deduplicated by Plonky3, and a smaller Merkle cap did not help
+([p3-transfer-shrink.txt](bench/results/p3-transfer-shrink.txt)).
+
 ## Wallet user
 
 The wallet's side is the same in every PQ design.
