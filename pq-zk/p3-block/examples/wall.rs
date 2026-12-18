@@ -67,7 +67,13 @@ fn main() {
         .init();
     #[cfg(feature = "gpu")]
     {
-        pq_p3_gpu::enable();
+        if std::env::var_os("QUOTIENT_CHECK").is_some() {
+            // only the quotient through the kernels, each checked against the CPU's
+            pq_p3_gpu::enable_quotient_only();
+            pq_p3_gpu::check_quotients(true);
+        } else {
+            pq_p3_gpu::enable();
+        }
         println!("LDEs and Merkle trees: pq-p3-gpu, {}", if pq_p3_gpu::is_gpu() { "on the GPU" } else { "its kernels on the CPU" });
     }
 
@@ -114,6 +120,8 @@ fn main() {
     {
         let [lde, stage, tree, wait] = pq_p3_gpu::times();
         println!("  pq-p3-gpu: {} LDEs ({lde:.1}s), {} trees (gathered {stage:.1}s, C {tree:.1}s), waiting for a slot {wait:.1}s (summed over threads), {} fell back to the CPU", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1, pq_p3_gpu::fallbacks());
+        let (q, qt) = pq_p3_gpu::quotients();
+        println!("  quotients: {q} through the kernels ({qt:.1}s), {} checked equal to the CPU's", pq_p3_gpu::quotients_checked());
     }
     for (title, m, rows) in [("innermost span open on the main thread", inner, 40), ("span path from the top (5 deep)", path, 60)] {
         let mut v: Vec<_> = m.into_iter().collect();

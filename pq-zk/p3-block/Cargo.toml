@@ -60,8 +60,9 @@ p3-poseidon-circuit-cols = { path = "../../../Plonky3-recursion/poseidon-circuit
 p3-poseidon1-circuit-air = { path = "../../../Plonky3-recursion/poseidon1-circuit-air" }
 p3-poseidon2-circuit-air = { path = "../../../Plonky3-recursion/poseidon2-circuit-air" }
 
-# p3-dft and p3-merkle-tree with a hook each (pq-zk/vendor), for the gpu feature; unused without it.
+# p3-dft, p3-merkle-tree and p3-batch-stark with a hook each (pq-zk/vendor), for the gpu feature; unused without it.
 [patch.crates-io]
 p3-dft = { path = "../vendor/p3-dft" }
 p3-merkle-tree = { path = "../vendor/p3-merkle-tree" }
 p3-matrix = { path = "../vendor/p3-matrix" }
+p3-batch-stark = { path = "../vendor/p3-batch-stark" }
