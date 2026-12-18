@@ -13,7 +13,7 @@
 //! - A KEM key cannot be rerandomized, so every address of a wallet carries the same keys: addresses differ only in
 //!   their encrypted index and can be linked. tevador's stage-3 sketch (research-lab #167) has the same limit
 //!   ("unlinkable subaddresses not possible").
-//! - Spending is proven in a STARK, so the address key is the Poseidon2 hash H(kps, kgi) (pq_relation), not
+//! - Spending is proven in a STARK, so the address key is the BLAKE2s hash H(kps, kgi) (pq_relation), not
 //!   Ks = kgi G + Kps, and a key image is H(kgi, leaf): the output, not its place in the tree, so a transaction can spend an output that
 //!   is not in the tree yet (chaining). Kps is a hash of kps.
 //! - The encrypted address tag is sent once per transaction (one ciphertext has one recipient), not in every enote.
@@ -21,11 +21,11 @@
 //!   transaction's key images. Key images are unique on chain, so a sender cannot make two outputs with the same
 //!   leaf, which would share one key image (the burning bug).
 //! - The header is "xmrq" (q: this post-quantum version, so a Jamtis wallet refuses it) and the network character.
-//!   The payload holds a 1,184-byte ML-KEM key, so an address is 1,787 characters, not 247.
+//!   The payload holds a 1,184-byte ML-KEM key, so an address is 1,765 characters, not 247.
 //!
 //! Keys, from the master secret sm. H_n is Blake2b with an n-byte output and personalization "Monero", over
 //! "JamtisPQ " || label || parts. The keys and values the transfer proof hashes (kps, kgi, rho, the amount blinding,
-//! the address key) are 48 bytes, the size of a PQ digest; the others 32.
+//! the address key) are 32 bytes, the size of a PQ digest, like the others.
 //!
 //! | key | from | tier, what it can do |
 //! |---|---|---|
@@ -45,7 +45,7 @@
 //! A transfer's notes: the first output's note is `ct_M (1,088) || ct_X (32) || encrypted address tag (16) ||
 //! view tag (3) || amount (8)`, every other output's `view tag (3) || amount (8)`. For output i with secret s (the
 //! X-Wing shared secret for the recipient, the self key for change): base = H32("output secret" || s || ct || i),
-//! rho = H48("rho" || base), r = H48("amount blinding" || base), amount pad = H8("amount" || base). View tag of a
+//! rho = H32("rho" || base), r = H32("amount blinding" || base), amount pad = H8("amount" || base). View tag of a
 //! recipient output: H3("view tag" || X25519 secret || ct_X || i); of change: H3("self view tag" || self key || ct ||
 //! i). The commitment check stands in for a MAC; the proof binds the notes' hash, so a relay cannot change them.
 
@@ -124,7 +124,7 @@ pub fn public_spend_key(kps: &Pq) -> [u8; 32] {
 
 fn generate_image_key(svb: &[u8; 32], kps_pub: &[u8; 32]) -> Pq {
     let sgp = h32("generate-image secret", &[svb]);
-    hn::<48>("generate-image key", &[&sgp, kps_pub])
+    hn::<32>("generate-image key", &[&sgp, kps_pub])
 }
 
 impl ViewAll {
@@ -145,7 +145,7 @@ impl ViewAll {
 
 impl Keys {
     pub fn from_master(sm: &[u8; 32]) -> Self {
-        let kps = hn::<48>("prove-spend key", &[sm]);
+        let kps = hn::<32>("prove-spend key", &[sm]);
         let svb = h32("view-balance secret", &[sm]);
         let kps_pub = public_spend_key(&kps);
         let apk = owner_key(&kps, &generate_image_key(&svb, &kps_pub));
@@ -252,7 +252,7 @@ pub struct Address {
 
 const B58: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const B58_SIZES: [usize; 9] = [0, 2, 3, 5, 6, 7, 9, 10, 11];
-const APK_LEN: usize = 48;
+const APK_LEN: usize = 32;
 const PAYLOAD_LEN: usize = TAG_LEN + APK_LEN + 32 + EK_M;
 const HEADER: usize = 5;
 const CHECKSUM_CHARS: usize = 22;
@@ -360,7 +360,7 @@ pub fn input_context(key_images: &[Pq]) -> [u8; 32] {
 
 fn derive(s: &[u8; 32], ct: &[u8], ctx: &[u8; 32], i: usize) -> (Pq, Pq, [u8; 8]) {
     let b = h32("output secret", &[s, ct, ctx, &(i as u32).to_le_bytes()]);
-    (hn::<48>("rho", &[&b]), hn::<48>("amount blinding", &[&b]), hn::<8>("amount", &[&b]))
+    (hn::<32>("rho", &[&b]), hn::<32>("amount blinding", &[&b]), hn::<8>("amount", &[&b]))
 }
 
 fn view_tag(ss: &[u8; 32], ct: &[u8], i: usize) -> [u8; 3] {
@@ -561,7 +561,7 @@ mod tests {
         let j = (1u128 << 100) + 42;
         let s = k.view.address_gen().address(j, Network::Main);
         assert!(s.starts_with("xmrqm"));
-        assert_eq!(s.len(), 1787);
+        assert_eq!(s.len(), 1765);
         let (a, n) = decode_address(&s).unwrap();
         assert_eq!(n, Network::Main);
         assert_eq!(a.keys, k.view.public());
@@ -595,7 +595,7 @@ mod tests {
         assert!(scan_received(&alice.view, &CTX, &s).0.is_empty());
         let va = ViewAll::from_secret(&alice.svb, &public_spend_key(&alice.kps), alice.view.apk);
         assert_eq!(scan_change(&va.self_key, &va.view.apk, &CTX, &s), vec![(0, opened[0])]);
-        assert_eq!(va.key_image(&[5; 48]), alice.key_image(&[5; 48]));
+        assert_eq!(va.key_image(&[5; 32]), alice.key_image(&[5; 32]));
         assert_eq!(owner_key(&alice.kps, &va.kgi), alice.view.apk);
         // nobody else sees anything
         let carol = Keys::from_master(&[3; 32]);

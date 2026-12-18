@@ -637,22 +637,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "p3-poseidon2-air"
-version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b12d6e052794d7000addfd80288c10c0443b0f4d91ab06a031982fceba175bf"
-dependencies = [
- "p3-air",
- "p3-field",
- "p3-matrix",
- "p3-maybe-rayon",
- "p3-poseidon2",
- "rand",
- "thiserror",
- "tracing",
-]
-
-[[package]]
 name = "p3-security"
 version = "0.9.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -765,8 +749,6 @@ dependencies = [
  "p3-koala-bear",
  "p3-matrix",
  "p3-merkle-tree",
- "p3-poseidon2",
- "p3-poseidon2-air",
  "p3-symmetric",
  "p3-uni-stark",
  "pq-blake2s-air",

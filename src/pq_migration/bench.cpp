@@ -25,7 +25,7 @@ extern "C"
 #include "ringct/rctOps.h"
 #include "ringct/rctSigs.h"
 #include "pq_hf16.hpp"
-#include "poseidon2.h"
+#include "blake2s.h"
 
 using namespace PQHF16;
 using clock_type = std::chrono::steady_clock;
@@ -164,8 +164,8 @@ namespace
     w.output_index = j;
     w.output_secret_key.bytes = pod32(x);
     w.amount = a;
-    w.pq_amount_randomness.bytes.resize(48);
-    crypto::generate_random_bytes_thread_safe(48, w.pq_amount_randomness.bytes.data());
+    w.pq_amount_randomness.bytes.resize(32);
+    crypto::generate_random_bytes_thread_safe(32, w.pq_amount_randomness.bytes.data());
     w.amount_mask.bytes = pod32(e.mask);
     w.amount_mask_valid = true;
     if (path != MigrationPath::spend_key)
@@ -186,9 +186,9 @@ namespace
     m.statement = {};
     m.statement.legacy_key_image.bytes = pod32(I);
     m.statement.path = path;
-    m.statement.pq_output.owner_commitment.bytes.resize(48);
-    crypto::generate_random_bytes_thread_safe(48, m.statement.pq_output.owner_commitment.bytes.data());
-    const auto c = pq_poseidon2::amount_commitment_bytes(a, w.pq_amount_randomness.bytes.data());
+    m.statement.pq_output.owner_commitment.bytes.resize(32);
+    crypto::generate_random_bytes_thread_safe(32, m.statement.pq_output.owner_commitment.bytes.data());
+    const auto c = pq_blake2s::amount_commitment_bytes(a, w.pq_amount_randomness.bytes.data());
     m.statement.pq_output.amount_commitment.bytes.assign(c.begin(), c.end());
     return MigrationProof::prove(f.state, m.statement, w, m.proof);
   }
@@ -196,8 +196,8 @@ namespace
   // the bytes a migration needs on the wire for its path: statement + the witness fields the path checks
   std::size_t wire_size(MigrationPath path)
   {
-    std::size_t statement = 32 + 48 + 48 + 1;          // I, pq owner commitment, pq amount commitment, path
-    std::size_t witness = 8 + 32 + 8 + 48 + 32;        // j, x, a, pq randomness, z
+    std::size_t statement = 32 + 32 + 32 + 1;          // I, pq owner commitment, pq amount commitment, path
+    std::size_t witness = 8 + 32 + 8 + 32 + 32;        // j, x, a, pq randomness, z
     if (path != MigrationPath::spend_key)
       witness += 32 + 1;                                // sk_view, which tx key
     if (path == MigrationPath::seed)

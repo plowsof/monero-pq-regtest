@@ -2,7 +2,7 @@ use p3_field::PrimeCharacteristicRing;
 use pq_p3_transfer::{prover, public_values, sample, Shape, TransferAir};
 
 fn constraints_hold(t: &pq_p3_transfer::Transfer) {
-    let air = TransferAir::new(t.shape().unwrap(), None);
+    let air = TransferAir::new();
     p3_air::check_constraints(&air, &t.trace(air.rows()), &public_values(&t.public()).unwrap());
 }
 
@@ -89,23 +89,23 @@ fn stored_schedule_keys_are_the_computed_ones() {
     assert!(prover::all_keys_bytes().unwrap() == stored, "run: cargo run --release --example schedule_keys (with the same features)");
 }
 
-// public values of the canonical shape: key images from 40 (4 x 12), outputs from 88 (16 x 24), enable bits from 472
-const D: usize = pq_relation::poseidon2::DIGEST;
-const PV_KI: usize = 40;
-const PV_OUT: usize = PV_KI + 4 * D;
-const PV_EN_IN: usize = PV_OUT + 16 * 2 * D;
-const PV_EN_OUT: usize = PV_EN_IN + 4;
+// public values of the canonical shape, each digest 16 limbs
+const D: usize = pq_p3_transfer::L;
+const PV_KI: usize = pq_p3_transfer::PV_KEY_IMAGES;
+const PV_OUT: usize = pq_p3_transfer::PV_OUTPUTS;
+const PV_EN_IN: usize = pq_p3_transfer::PV_EN_IN;
+const PV_EN_OUT: usize = pq_p3_transfer::PV_EN_OUT;
 
 fn constraints_hold_with(t: &pq_p3_transfer::Transfer, pv: &[pq_p3_transfer::F]) {
-    let air = TransferAir::new(t.shape().unwrap(), None);
+    let air = TransferAir::new();
     p3_air::check_constraints(&air, &t.trace(air.rows()), pv);
 }
 
 #[test]
 fn every_transfer_has_the_same_verifier() {
-    let a = TransferAir::new(Shape::new(1, 1).unwrap(), None);
-    let b = TransferAir::new(Shape::new(4, 16).unwrap(), None);
-    assert_eq!((a.shape, a.log_rows), (b.shape, b.log_rows));
+    let (a, b) = (sample::transfer(1, 1, 1), sample::transfer(4, 16, 1));
+    let air = TransferAir::new();
+    assert_eq!(a.trace(air.rows()).width, b.trace(air.rows()).width);
     assert_eq!(public_values(&sample::transfer(1, 1, 1).public()).unwrap().len(), PV_EN_OUT + 16);
 }
 

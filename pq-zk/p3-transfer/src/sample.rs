@@ -8,9 +8,9 @@ use crate::{Input, Output, Transfer};
 
 pub fn transfer(inputs: usize, outputs: usize, seed: u64) -> Transfer {
     let mut rng = StdRng::seed_from_u64(seed);
-    let mut b32 = || -> [u8; 48] { core::array::from_fn(|_| rng.random()) };
+    let mut b32 = || -> [u8; 32] { core::array::from_fn(|_| rng.random()) };
     let n_leaves = 2 * inputs + 3;
-    let mut leaves: Vec<[u8; 48]> = (0..n_leaves).map(|_| b32()).collect();
+    let mut leaves: Vec<[u8; 32]> = (0..n_leaves).map(|_| b32()).collect();
     let mut ins = Vec::new();
     for i in 0..inputs {
         let (k, g, rho, r) = (b32(), b32(), b32(), b32());

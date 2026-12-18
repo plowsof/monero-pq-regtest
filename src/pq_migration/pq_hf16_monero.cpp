@@ -13,7 +13,7 @@ extern "C"
 }
 
 #include "pq_hf16.hpp"
-#include "poseidon2.h"
+#include "blake2s.h"
 
 namespace PQHF16
 {
@@ -641,21 +641,21 @@ bool (*MigrationProof::zk_verify_hook)(const Statement&, const std::vector<std::
 bool (*PQTransferProof::verify_hook)(const PQState&, const PQTransferTransaction&) = nullptr;
 
 // 11. New output. The post-quantum primitives are not chosen yet, so this proof of concept uses a hash commitment:
-// pq_amount_commitment = Poseidon2 H(AMOUNT; r, a as 4 x 16 bits), r from 32 bytes of randomness (poseidon2.h), the
-// same hash the PQ transfer proofs open. Binding and hiding rest on Poseidon2 only.
+// pq_amount_commitment = BLAKE2s H(AMOUNT; r, 0, a as two 32-bit words), r 32 bytes of randomness (blake2s.h), the
+// same hash the PQ transfer proofs open. Binding and hiding rest on BLAKE2s only.
 bool equation_11_new_output(
   const PQAmountCommitment& pq_amount_commitment,
   std::uint64_t a,
   const PQAmountRandomness& pq_amount_randomness
 )
 {
-  if (pq_amount_randomness.bytes.size() != 48 || pq_amount_commitment.bytes.size() != 48)
+  if (pq_amount_randomness.bytes.size() != 32 || pq_amount_commitment.bytes.size() != 32)
   {
     return false;
   }
-  // H(AMOUNT; r, a): Poseidon2, the commitment the PQ transfer proofs open (pq-zk/relation/src/transfer.rs)
-  const auto hash = pq_poseidon2::amount_commitment_bytes(a, pq_amount_randomness.bytes.data());
-  return std::memcmp(hash.data(), pq_amount_commitment.bytes.data(), 48) == 0;
+  // H(AMOUNT; r, a): BLAKE2s, the commitment the PQ transfer proofs open (pq-zk/relation/src/transfer.rs)
+  const auto hash = pq_blake2s::amount_commitment_bytes(a, pq_amount_randomness.bytes.data());
+  return std::memcmp(hash.data(), pq_amount_commitment.bytes.data(), 32) == 0;
 }
 
 }

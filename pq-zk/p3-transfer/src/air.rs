@@ -1,6 +1,6 @@
-//! The BLAKE2s transfer relation on a narrow table: half a BLAKE2s round a row (pq_blake2s_air::rows), so a hash
-//! takes 22 rows, and the relation's columns ride along. Same statement and relation as `blake2s`, except the key image,
-//! which is H(KEY_IMAGE; kgi, leaf) as in tevador's sketch: it does not depend on the leaf's place in the tree.
+//! The transfer relation as an AIR: half a BLAKE2s round a row (pq_blake2s_air::rows), so a hash takes 22 rows, and
+//! the relation's columns ride along. Every transfer is proved in the canonical shape (4 input slots, 16 output
+//! slots): 167 hashes, 3,674 of 4,096 rows.
 //!
 //! A relation's checks on a hash sit on its last row, which holds its input (message and salt words, the same on
 //! every row of the hash) and its digest. The last row of one hash is next to the first row of the next, so the
@@ -17,13 +17,13 @@ use pq_blake2s_air::rows::{
     SEL_LAST, SEL_SAME,
 };
 
-use crate::blake2s::{
-    amount_commitment, amount_words, apk, block, hash, leaf, limbs, owner_commitment, Digest, Transfer, DEPTH, MAX_INPUTS, MAX_OUTPUTS,
-    NUM_PUBLIC, TAG_AMOUNT, TAG_APK, TAG_KEY_IMAGE, TAG_LEAF, TAG_NODE, TAG_OWNER,
+use pq_relation::blake2s::{
+    amount_commitment, amount_words, apk, block, from_bytes, hash, leaf, owner_commitment, Digest, TAG_AMOUNT, TAG_APK, TAG_KEY_IMAGE,
+    TAG_LEAF, TAG_NODE, TAG_OWNER,
 };
-use crate::F;
 
-const L: usize = 16;
+use crate::{Transfer, DEPTH, F, L, MAX_INPUTS, MAX_OUTPUTS, NUM_PUBLIC, PV_EN_IN, PV_EN_OUT, PV_FEE, PV_KEY_IMAGES, PV_OUTPUTS, PV_ROOT};
+
 const NR: usize = NUM_ROW_COLS;
 const HASHES_PER_INPUT: usize = 5 + DEPTH;
 const USED_HASHES: usize = HASHES_PER_INPUT * MAX_INPUTS + MAX_OUTPUTS + 3;
@@ -68,41 +68,50 @@ const S_ROOT: usize = S_TARGETS + MAX_INPUTS + MAX_OUTPUTS;
 const S_AMT_IN: usize = S_ROOT + MAX_INPUTS;
 const PRE_WIDTH: usize = S_AMT_IN + MAX_INPUTS;
 
-const PV_ROOT: usize = 0;
-const PV_FEE: usize = L;
-const PV_NOTES: usize = PV_FEE + 4;
-const PV_KEY_IMAGES: usize = PV_NOTES + L;
-const PV_OUTPUTS: usize = PV_KEY_IMAGES + L * MAX_INPUTS;
-const PV_EN_IN: usize = PV_OUTPUTS + 2 * L * MAX_OUTPUTS;
-const PV_EN_OUT: usize = PV_EN_IN + MAX_INPUTS;
-
-/// The key image of the output with this leaf, for generate-image key g.
-pub fn key_image(g: &Digest, leaf: &Digest) -> Digest {
-    hash(TAG_KEY_IMAGE, g, leaf, [0; 3])
+/// A digest as 16 limbs of 16 bits.
+pub fn limbs(d: &Digest) -> [F; L] {
+    core::array::from_fn(|i| F::from_u32((d[i / 2] >> (16 * (i % 2))) & 0xffff))
 }
 
-fn leaf_of(t: &Transfer, i: usize) -> Digest {
-    let inp = &t.inputs[i];
-    leaf(&owner_commitment(&apk(&inp.spend_key, &inp.image_key), &inp.rho), &amount_commitment(inp.amount, &inp.randomness))
+/// One input's witness as digests.
+struct In {
+    spend_key: Digest,
+    image_key: Digest,
+    rho: Digest,
+    amount: u64,
+    randomness: Digest,
+    leaf_index: u32,
+    path: Vec<Digest>,
 }
 
-pub fn public_values(t: &Transfer) -> Vec<F> {
-    let mut pv = t.public_values();
-    for i in 0..t.inputs.len() {
-        let ki = key_image(&t.inputs[i].image_key, &leaf_of(t, i));
-        pv[PV_KEY_IMAGES + L * i..PV_KEY_IMAGES + L * (i + 1)].copy_from_slice(&limbs(&ki));
-    }
-    pv
-}
-
+/// The main trace. The relation is not checked here: an invalid transfer gives a trace the proof refuses. Disabled
+/// slots hold zero keys, paths and amounts.
 pub fn trace(this: &Transfer, rows: usize) -> RowMajorMatrix<F> {
     assert!(rows >= USED_HASHES * ROWS_PER_HASH && rows.is_power_of_two());
-    let t = this.padded();
     let z = [0u32; 8];
+    let d = |b: &[u8; 32]| from_bytes(b);
+    let mut inputs: Vec<In> = this
+        .inputs
+        .iter()
+        .map(|i| In {
+            spend_key: d(&i.spend_key),
+            image_key: d(&i.image_key),
+            rho: d(&i.rho),
+            amount: i.amount,
+            randomness: d(&i.randomness),
+            leaf_index: i.leaf_index,
+            path: (0..DEPTH).map(|l| i.path.get(l).map(d).unwrap_or(z)).collect(),
+        })
+        .collect();
+    while inputs.len() < MAX_INPUTS {
+        inputs.push(In { spend_key: z, image_key: z, rho: z, amount: 0, randomness: z, leaf_index: 0, path: vec![z; DEPTH] });
+    }
+    let mut outputs: Vec<(u64, Digest)> = this.outputs.iter().map(|o| (o.amount, d(&o.randomness))).collect();
+    outputs.resize(MAX_OUTPUTS, (0, z));
     let mut hashes: Vec<(u32, Digest, Digest, [u32; 3])> = Vec::new();
     let mut owners = Vec::new();
     let mut leaves = Vec::new();
-    for i in &t.inputs {
+    for i in &inputs {
         let (k, g) = (i.spend_key, i.image_key);
         let a = apk(&k, &g);
         let owner = owner_commitment(&a, &i.rho);
@@ -123,8 +132,8 @@ pub fn trace(this: &Transfer, rows: usize) -> RowMajorMatrix<F> {
         owners.push(owner);
         leaves.push(lf);
     }
-    for o in &t.outputs {
-        hashes.push((TAG_AMOUNT, o.randomness, z, amount_words(o.amount)));
+    for (amount, r) in &outputs {
+        hashes.push((TAG_AMOUNT, *r, z, amount_words(*amount)));
     }
     let bal = HASHES_PER_INPUT * MAX_INPUTS + MAX_OUTPUTS;
     while hashes.len() < bal + 3 {
@@ -142,11 +151,11 @@ pub fn trace(this: &Transfer, rows: usize) -> RowMajorMatrix<F> {
         let in_block = h < HASHES_PER_INPUT * MAX_INPUTS;
         let (input, at) = (h / HASHES_PER_INPUT, h % HASHES_PER_INPUT);
         if in_block && at == B_APK {
-            k = t.inputs[input].spend_key;
-            g = t.inputs[input].image_key;
+            k = inputs[input].spend_key;
+            g = inputs[input].image_key;
         }
         if in_block && (B_NODE..B_NODE + DEPTH).contains(&at) {
-            bit = (t.inputs[input].leaf_index >> (at - B_NODE)) & 1;
+            bit = (inputs[input].leaf_index >> (at - B_NODE)) & 1;
         }
         if h == bal {
             let mut carry = 0i64;
@@ -175,9 +184,9 @@ pub fn trace(this: &Transfer, rows: usize) -> RowMajorMatrix<F> {
             }
         }
         let amount = if in_block && at == B_AMOUNT {
-            Some((t.inputs[input].amount, 1))
+            Some((inputs[input].amount, 1))
         } else if !in_block && h < bal {
-            Some((t.outputs[h - HASHES_PER_INPUT * MAX_INPUTS].amount, -1))
+            Some((outputs[h - HASHES_PER_INPUT * MAX_INPUTS].0, -1))
         } else {
             None
         };
@@ -205,11 +214,11 @@ pub fn trace(this: &Transfer, rows: usize) -> RowMajorMatrix<F> {
     RowMajorMatrix::new(values, WIDTH)
 }
 
-pub struct Blake2sRowsTransferAir {
+pub struct TransferAir {
     pub log_rows: usize,
 }
 
-impl Blake2sRowsTransferAir {
+impl TransferAir {
     pub fn new() -> Self {
         Self { log_rows: (USED_HASHES * ROWS_PER_HASH).next_power_of_two().trailing_zeros() as usize }
     }
@@ -218,13 +227,13 @@ impl Blake2sRowsTransferAir {
     }
 }
 
-impl Default for Blake2sRowsTransferAir {
+impl Default for TransferAir {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl BaseAir<F> for Blake2sRowsTransferAir {
+impl BaseAir<F> for TransferAir {
     fn width(&self) -> usize {
         WIDTH
     }
@@ -302,7 +311,7 @@ impl BaseAir<F> for Blake2sRowsTransferAir {
     }
 }
 
-impl<AB: AirBuilder<F = F>> Air<AB> for Blake2sRowsTransferAir {
+impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
     fn eval(&self, builder: &mut AB) {
         let main = builder.main();
         let local_row: Vec<AB::Var> = main.current_slice().to_vec();
@@ -441,68 +450,5 @@ impl<AB: AirBuilder<F = F>> Air<AB> for Blake2sRowsTransferAir {
         for b in 0..CARRY_BITS {
             t.assert_zero(sel(SEL_SAME) * (col_next(C_CARRY + b) - col(C_CARRY + b)));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::blake2s::sample;
-
-    #[test]
-    fn a_transfer_satisfies_the_constraints() {
-        let t = sample(2, 3, 3);
-        let air = Blake2sRowsTransferAir::new();
-        p3_air::check_constraints(&air, &trace(&t, air.rows()), &public_values(&t));
-    }
-
-    fn proves(t: &Transfer, pv: &[F]) -> bool {
-        use crate::blake2s_config::config;
-        use crate::prover::Tuning;
-        use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed};
-        let air = Blake2sRowsTransferAir::new();
-        let tu = Tuning::default();
-        let (pre, vk) = setup_preprocessed(&config(&tu, Some(0)), &air, air.log_rows).unwrap().unwrap();
-        let c = config(&tu, None);
-        let Ok(proof) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            prove_with_preprocessed(&c, &air, trace(t, air.rows()), pv, Some(&pre))
-        })) else {
-            return false;
-        };
-        let Ok(proof) = proof else { return false };
-        verify_with_preprocessed(&c, &air, &proof, pv, Some(&vk)).is_ok()
-    }
-
-    #[test]
-    fn a_transfer_proves_with_no_poseidon() {
-        let t = sample(2, 3, 3);
-        assert!(proves(&t, &public_values(&t)));
-    }
-
-    #[test]
-    fn a_wrong_root_is_refused() {
-        let t = sample(1, 2, 3);
-        let mut pv = public_values(&t);
-        pv[PV_ROOT] += F::ONE;
-        assert!(!proves(&t, &pv));
-    }
-
-    #[test]
-    fn an_unbalanced_transfer_is_refused() {
-        let mut t = sample(1, 2, 3);
-        t.outputs[0].amount += 1;
-        assert!(!proves(&t, &public_values(&t)));
-    }
-
-    #[test]
-    fn a_wrong_key_image_is_refused() {
-        let t = sample(1, 2, 3);
-        let mut pv = public_values(&t);
-        pv[PV_KEY_IMAGES + 3] += F::ONE;
-        assert!(!proves(&t, &pv));
-        // the key image does not depend on the leaf's place in the tree
-        let mut moved = t.clone();
-        moved.inputs[0].leaf_index ^= 2;
-        assert_eq!(public_values(&moved)[PV_KEY_IMAGES..PV_KEY_IMAGES + L], public_values(&t)[PV_KEY_IMAGES..PV_KEY_IMAGES + L]);
     }
 }

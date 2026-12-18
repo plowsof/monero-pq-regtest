@@ -7,11 +7,9 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed};
-use pq_p3_transfer::blake2s::sample;
-use pq_p3_transfer::blake2s_config::{config, COMPRESSIONS};
-use pq_p3_transfer::blake2s_rows as br;
 use pq_p3_transfer::blake2s_table::Blake2sTableAir;
-use pq_p3_transfer::prover::Tuning;
+use pq_p3_transfer::prover::{config_full as config, Tuning, COMPRESSIONS};
+use pq_p3_transfer::{public_values, sample, TransferAir};
 
 fn size<T: serde::Serialize>(p: &T) -> usize {
     bincode::serde::encode_to_vec(p, bincode::config::standard()).unwrap().len()
@@ -25,13 +23,13 @@ fn main() {
     let threads = std::env::var("RAYON_NUM_THREADS").unwrap_or_else(|_| std::thread::available_parallelism().map(|n| n.to_string()).unwrap_or_default());
 
     // one transaction proof, then count what checking it hashes
-    let t = sample(1, 2, 7);
-    let pv = br::public_values(&t);
-    let air = br::Blake2sRowsTransferAir::new();
+    let t = sample::transfer(1, 2, 7);
+    let pv = public_values(&t.public()).unwrap();
+    let air = TransferAir::new();
     let (pre, vk) = setup_preprocessed(&config(&tx_tuning, Some(0)), &air, air.log_rows).unwrap().unwrap();
     let c = config(&tx_tuning, None);
     let t0 = Instant::now();
-    let proof = prove_with_preprocessed(&c, &air, br::trace(&t, air.rows()), &pv, Some(&pre)).unwrap();
+    let proof = prove_with_preprocessed(&c, &air, t.trace(air.rows()), &pv, Some(&pre)).unwrap();
     let tx_prove = t0.elapsed().as_secs_f64();
     COMPRESSIONS.store(0, Ordering::Relaxed);
     verify_with_preprocessed(&c, &air, &proof, &pv, Some(&vk)).unwrap();

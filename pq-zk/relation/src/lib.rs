@@ -14,11 +14,10 @@ pub mod kdf;
 pub mod address;
 pub mod transfer;
 pub mod selfnote;
-pub mod poseidon2;
+pub mod blake2s;
 pub mod pqbytes;
 pub use pqbytes::Pq;
-use poseidon2::BYTES as PQ;
-mod poseidon2_constants;
+use blake2s::BYTES as PQ;
 pub use hash_to_point::hash_to_ec;
 
 #[cfg(feature = "json")]
@@ -108,7 +107,7 @@ pub struct PublicValues {
     pub path: u8,
 }
 
-/// legacy root (32), legacy key image (32), PQ owner and amount commitments (48 each), path.
+/// legacy root (32), legacy key image (32), PQ owner and amount commitments (32 each), path.
 pub const PUBLIC_VALUES_SIZE: usize = 32 * 2 + PQ * 2 + 1;
 
 impl PublicValues {
@@ -139,16 +138,6 @@ impl PublicValues {
 }
 
 // hashing
-
-/// 48 bytes, the size of a PQ value: Keccak-256 of the parts, then 16 bytes of Keccak-256 of "second" and the parts.
-pub fn keccak48(parts: &[&[u8]]) -> Pq {
-    let mut out = [0u8; PQ];
-    out[..32].copy_from_slice(&keccak(parts));
-    let mut second: Vec<&[u8]> = vec![b"second"];
-    second.extend_from_slice(parts);
-    out[32..].copy_from_slice(&keccak(&second)[..16]);
-    out
-}
 
 pub fn keccak(parts: &[&[u8]]) -> [u8; 32] {
     let mut k = Keccak::v256();
@@ -232,8 +221,8 @@ pub struct MigrationBatch {
     pub notes_hash: Pq,
 }
 
-/// A batch's public bytes: legacy root (32), notes hash (48), count (4), then per migration the legacy key image
-/// (32), the PQ owner and amount commitments (48 each) and the path.
+/// A batch's public bytes: legacy root (32), notes hash (32), count (4), then per migration the legacy key image
+/// (32), the PQ owner and amount commitments (32 each) and the path.
 pub const BATCH_HEADER: usize = 32 + PQ + 4;
 pub const BATCH_ITEM: usize = 32 + 2 * PQ + 1;
 
