@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <mutex>
 #include <chrono>
 
 static double now_s() {
@@ -477,29 +478,57 @@ static void dif_tail(Slot*, u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
 }
 #endif
 
-static void ntt_dif(Slot* c, u32* d, u64 n, u64 w, u32 omega, u32 one) {
-    // tw[j] = omega^j for j < n/2
-    u64 half = n / 2;
-    u32* tw = (u32*)malloc((half ? half : 1) * 4);
-    u32 x = one;
-    for (u64 j = 0; j < half; j++) {
-        tw[j] = x;
-        x = mmul(x, omega);
+// Powers of a base, tbl[j] = base^j for j < n, made on the device once and kept (they are few: one per NTT size
+// and root, and per coset shift).
+struct PowK {
+    u32* out;
+    u32 base, one;
+    DEV void operator()(u64 j) const { out[j] = mpow(base, j, one); }
+};
+#define MAX_POW_TABLES 64
+static struct {
+    u64 n;
+    u32 base;
+    u32* ptr;
+} g_pow[MAX_POW_TABLES];
+static int g_npow = 0;
+static std::mutex g_pow_mu;
+static const u32* powers(Slot* c, u64 n, u32 base, u32 one) {
+    std::lock_guard<std::mutex> g(g_pow_mu);
+    for (int i = 0; i < g_npow; i++)
+        if (g_pow[i].n >= n && g_pow[i].base == base) return g_pow[i].ptr;
+    if (g_npow == MAX_POW_TABLES) {
+        c->err = 1;
+        return 0;
     }
-    u32* dtw = (u32*)dalloc(c, half * 4);
-    h2d(c, dtw, tw, half * 4);
-    // the copy reads tw until the stream gets there
+    u32* p = 0;
+#ifdef __CUDACC__
+    if (cudaMalloc(&p, (n ? n : 1) * 4) != cudaSuccess) {
+        cudaGetLastError();
+        c->err = 1;
+        return 0;
+    }
+#else
+    p = (u32*)malloc((n ? n : 1) * 4);
+#endif
+    PowK k = {p, base, one};
+    launch(c, k, n);
+    // other slots may read the table as soon as it is listed
     dsync(c);
-    free(tw);
-    if (c->err) {
-        dfree(c, dtw);
-        return;
-    }
-    // Stages with half-size above 2^(TAIL_LOG-1) one launch each, then the rest in one launch.
-    unsigned log_n = 0;
-    while ((1ull << log_n) < n) log_n++;
-    unsigned k = log_n < TAIL_LOG ? log_n : TAIL_LOG;
-    u64 m = half;
+    if (c->err) return 0;
+    g_pow[g_npow++] = {n, base, p};
+    return p;
+}
+
+// DIF butterfly stages with half-sizes m_start, m_start/2, .., 1 of an NTT of size n (natural order in,
+// bit-reversed out after all log n stages). tw[j] = omega_n^j for j < n/2 at least. With m_start = n/2 this is the
+// whole NTT; with less, the same last stages run on each block of 2 m_start rows on its own.
+static void ntt_dif_from(Slot* c, u32* d, u64 n, u64 w, const u32* dtw, u64 m_start) {
+    if (c->err || m_start == 0) return;
+    unsigned log_b = 0;  // log of the block size 2 m_start
+    while ((1ull << log_b) < 2 * m_start) log_b++;
+    unsigned k = log_b < TAIL_LOG ? log_b : TAIL_LOG;
+    u64 m = m_start;
     u64 stop = (1ull << k) / 2;  // the tail does half-sizes up to this
     while (m >= 1 && m > stop) {
         if (m / 4 > stop && m >= 4) {
@@ -508,13 +537,38 @@ static void ntt_dif(Slot* c, u32* d, u64 n, u64 w, u32 omega, u32 one) {
             m /= 8;
         } else {
             DifStageK st = {d, dtw, w, m, n / (2 * m)};
-            launch(c, st, half * w);
+            launch(c, st, (n / 2) * w);
             m /= 2;
         }
     }
     if (k > 0) dif_tail(c, d, dtw, n, w, k);
-    dfree(c, dtw);
 }
+
+static void ntt_dif(Slot* c, u32* d, u64 n, u64 w, u32 omega, u32 one) {
+    const u32* dtw = powers(c, n / 2 ? n / 2 : 1, omega, one);
+    if (!c->err) ntt_dif_from(c, d, n, w, dtw, n / 2);
+}
+
+// After the inverse NTT (coefficients, bit-reversed): block j of the output (rows j*h .. j*h + h - 1) gets
+// coefficient i times (shift * g_big^bitrev(j))^i / h. A size-h NTT of each block then gives the LDE in
+// bit-reversed order: output row j*h + t is the point shift * g_big^bitrev(j) * g_small^bitrev(t), which is
+// shift * g_big^bitrev_N(j*h + t). The zero padding and the first log(N/h) stages of a size-N NTT are not needed.
+struct TwistK {
+    const u32* x;     // h rows, bit-reversed coefficients (times h)
+    u32* out;         // N rows
+    const u32* sp;    // shift^i, i < h
+    const u32* gp;    // g_big^k, k < N
+    u64 w, h, N;
+    unsigned log_h, added;
+    u32 inv_h;
+    DEV void operator()(u64 t) const {
+        u64 c = t % w, r = t / w;
+        u64 j = r >> log_h, i = r & (h - 1);
+        u64 e = (bitrev(j, added) * i) & (N - 1);
+        u32 f = mmul(mmul(sp[i], gp[e]), inv_h);
+        out[r * w + c] = mmul(x[bitrev(i, log_h) * w + c], f);
+    }
+};
 
 // Coset LDE of h rows by w columns (evaluations on the subgroup of size h) onto shift * K, |K| = h << added.
 // Output: (h << added) rows in bit-reversed order, as Plonky3's Radix2DitParallel stores them.
@@ -538,28 +592,20 @@ int p3g_lde(u32 si, const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift,
     // inverse NTT: twiddles of g_small^-1 = g_small^(h-1)
     if (!c->err) ntt_dif(c, d, h, w, mpow(g_small, h - 1, one), one);
 
-    // scale[i] = shift^i / h
-    u32* scale = (u32*)malloc(h * 4);
     // h in Montgomery form, by doubling one (h is a power of two), then 1/h = h^(p-2).
     u32 hm = one;
     for (unsigned i = 0; i < log_h; i++) hm = madd(hm, hm);
-    u32 x = mpow(hm, (u64)P - 2, one);
-    for (u64 i = 0; i < h; i++) {
-        scale[i] = x;
-        x = mmul(x, shift);
-    }
-    u32* dscale = (u32*)dalloc(c, h * 4);
-    h2d(c, dscale, scale, h * 4);
+    u32 inv_h = mpow(hm, (u64)P - 2, one);
+    const u32* sp = c->err ? 0 : powers(c, h, shift, one);
+    const u32* gp = c->err ? 0 : powers(c, big, g_big, one);
     u32* dbig = (u32*)dalloc(c, big * w * 4);
-    dzero(c, dbig, big * w * 4);
-    ScaleK sk = {d, dbig, dscale, w, log_h};
-    if (!c->err) launch(c, sk, h * w);
+    if (!c->err) {
+        TwistK tk = {d, dbig, sp, gp, w, h, big, log_h, added_bits, inv_h};
+        launch(c, tk, big * w);
+    }
     dfree(c, d);
-    dfree(c, dscale);
-    if (!c->err) ntt_dif(c, dbig, big, w, g_big, one);
-    // the scale copy has been read by now; the stream is in order
+    if (!c->err) ntt_dif_from(c, dbig, big, w, gp, h / 2);
     dsync(c);
-    free(scale);
     double t2 = now_s();
     c->t[1] += t2 - t1;
     if (out_buf) {
