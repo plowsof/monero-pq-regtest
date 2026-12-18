@@ -255,13 +255,18 @@ where
     // Transcript: Main trace commitment
 
     // Build PCS inputs for every instance and commit in a single batch.
-    let main_commit_inputs = instances
-        .iter()
-        .zip(ext_trace_domains.iter().cloned())
-        .map(|(inst, dom)| (dom, inst.trace.clone()))
-        .collect::<Vec<_>>();
-    let (main_commit, main_data) = pcs
-        .commit(main_commit_inputs)
+    let main_commit_inputs = info_span!("copy traces").in_scope(|| {
+        instances
+            .iter()
+            .zip(ext_trace_domains.iter().cloned())
+            .map(|(inst, dom)| {
+                let values: Vec<Val<SC>> = inst.trace.values.par_iter().copied().collect();
+                (dom, RowMajorMatrix::new(values, inst.trace.width))
+            })
+            .collect::<Vec<_>>()
+    });
+    let (main_commit, main_data) = info_span!("commit main traces")
+        .in_scope(|| pcs.commit(main_commit_inputs))
         .inspect_err(|_| transcript.abort())
         .map_err(|source| ProvingError::Pcs {
             phase: "trace commitment",
@@ -282,6 +287,7 @@ where
         transcript.lookup_phase(&all_lookups, &lookup_gadget);
 
     // Generate permutation traces for instances that have lookups.
+    let _perm_span = info_span!("permutation traces").entered();
     let mut permutation_commit_inputs = Vec::with_capacity(n_instances);
     instances
         .iter()
@@ -351,10 +357,11 @@ where
         check_lookups(&debug_instances);
     }
 
+    drop(_perm_span);
     // Commit all permutation traces (if any).
     let permutation_commit_and_data = if !permutation_commit_inputs.is_empty() {
         Some(
-            pcs.commit(permutation_commit_inputs)
+            info_span!("commit permutation traces").in_scope(|| pcs.commit(permutation_commit_inputs))
                 .inspect_err(|_| transcript.abort())
                 .map_err(|source| ProvingError::Pcs {
                     phase: "permutation commitment",
@@ -397,6 +404,7 @@ where
     // Each instance's quotient chunks are independent, so compute them in
     // parallel. `quotient_values` already parallelises over rows; with many
     // instances this fills the cores that a single instance leaves idle.
+    let _q_span = info_span!("quotients").entered();
     let per_instance: Result<Vec<InstanceQuotient<SC>>, PcsProverError<SC>> = (0..n_instances)
         .into_par_iter()
         .map(|i| {
@@ -518,9 +526,10 @@ where
         quotient_chunk_ranges.push((start, end));
     }
 
+    drop(_q_span);
     // Commit all quotient chunks in a single batch.
-    let (quotient_commit, quotient_data) = pcs
-        .commit_ldes(quotient_chunk_mats)
+    let (quotient_commit, quotient_data) = info_span!("commit quotient")
+        .in_scope(|| pcs.commit_ldes(quotient_chunk_mats))
         .inspect_err(|_| transcript.abort())
         .map_err(|source| ProvingError::Pcs {
             phase: "quotient commitment",
@@ -561,6 +570,7 @@ where
 
     // Build the opening rounds and produce the FRI opening proof.
     let opening_layout = p3_uni_stark::StarkOpeningLayout::new(SC::Pcs::ZK);
+    let _open_span = info_span!("open").entered();
     let opening_result = {
         let mut rounds = Vec::new();
 
@@ -779,6 +789,10 @@ where
     let permutation = permutation_commit_and_data
         .as_ref()
         .map(|(comm, _)| comm.clone());
+
+    // The committed LDEs are several GB; freeing them is timed on its own (a background free only moved the cost
+    // into page faults on the next allocation).
+    info_span!("free prover data").in_scope(|| drop((main_data, quotient_data, permutation_commit_and_data, opt_r_data)));
 
     // Assemble the final proof structure.
     Ok(BatchProof {

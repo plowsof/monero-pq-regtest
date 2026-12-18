@@ -296,6 +296,7 @@ pub struct Node {
 
 /// The kind of a proved node: its verifier, so nodes of the same shape share their parent's circuit wherever they
 /// sit in the tree (from the third level up a fold's tables stop changing).
+#[tracing::instrument(skip_all, name = "verifier kind")]
 fn verifier_kind(tag: u64, verifier: &CircuitVerifier<Outer>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -382,6 +383,7 @@ fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
     chain_leaf_with(&owner, a, prev)
 }
 
+#[tracing::instrument(skip_all, name = "chain leaf")]
 fn chain_leaf_with(owner: &LeafOwner<'_>, a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
     let private: Vec<Challenge> = prev.iter().map(|&v| Challenge::from(v)).collect();
     let out = owner.prove_with_private(a.input(), &private).map_err(err)?;
@@ -502,6 +504,7 @@ fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
     fold_with(&owner, a, b)
 }
 
+#[tracing::instrument(skip_all, name = "fold")]
 fn fold_with(owner: &FoldOwner, a: &Node, b: &Node) -> Result<Node, E> {
     let out = owner.prove(a.input(), b.input()).map_err(err)?;
     let n = a.statement[2 * CHAIN] + b.statement[2 * CHAIN];
@@ -545,6 +548,7 @@ fn fold_level(level: &[Node], serial: bool) -> Result<Vec<Node>, E> {
     }
 }
 
+#[tracing::instrument(skip_all, name = "shrink")]
 fn shrink(a: &Node) -> Result<Node, E> {
     let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, EXT>::new(
         a.source(),

@@ -28,6 +28,7 @@ serde_json = "1"
 hex = "0.4"
 rayon = "1"
 bincode = { version = "2", features = ["serde"] }
+tracing = "0.1"
 
 [dev-dependencies]
 tracing = "0.1"

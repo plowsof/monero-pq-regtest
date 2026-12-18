@@ -1,7 +1,7 @@
 From 4abc38eb1ef53550546224886c1fced48a6890af Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Mon, 14 Dec 2026 21:21:43 +0000
-Subject: [PATCH 1/6] Layers whose statement is derived from the child's
+Subject: [PATCH 1/7] Layers whose statement is derived from the child's
  verified statement
 
 ---
@@ -197,7 +197,7 @@ index fd61d101..812cc101 100644
 From d203568dd14b60697121b0de49e07d9c8ef178c8 Mon Sep 17 00:00:00 2001
 From: pq <pq@localhost>
 Date: Tue, 15 Dec 2026 04:53:39 +0000
-Subject: [PATCH 2/6] KoalaBear degree-8 recursion: base-field Poseidon2
+Subject: [PATCH 2/7] KoalaBear degree-8 recursion: base-field Poseidon2
  tables, backend and suites
 
 ---
@@ -1906,7 +1906,7 @@ index 1c858c87..9dc525f7 100644
 From 23881b7434ce513cd5eb77c14cd5156be5133864 Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Tue, 15 Dec 2026 06:42:21 +0000
-Subject: [PATCH 3/6] Hiding MMCS with a D=1 permutation over a wider
+Subject: [PATCH 3/7] Hiding MMCS with a D=1 permutation over a wider
  extension: claim salts, embed siblings
 
 Salt limbs get an ALU row so the WitnessChecks bus has a creator for them, and Merkle siblings are embedded one base value per slot even when the digest width divides the extension degree (degree 8).
@@ -2031,7 +2031,7 @@ index 3c9b2ca9..e9913487 100644
 From c508a6360109d7f46ecb100c22d7760726b5a573 Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Tue, 15 Dec 2026 22:57:34 +0000
-Subject: [PATCH 4/6] KoalaBear degree 8 with width-24 Poseidon2 and 12-element
+Subject: [PATCH 4/7] KoalaBear degree 8 with width-24 Poseidon2 and 12-element
  digests
 
 ---
@@ -3272,7 +3272,7 @@ index 0d91e0f7..13024c1e 100644
 From 8fab7c2db89623c9ff3d909336c6b207d90ebe87 Mon Sep 17 00:00:00 2001
 From: pq <pq@localhost>
 Date: Fri, 18 Dec 2026 11:07:19 +0000
-Subject: [PATCH 5/6] Spans in the trusted prove path; switch to skip native
+Subject: [PATCH 5/7] Spans in the trusted prove path; switch to skip native
  child checks
 
 ---
@@ -3442,7 +3442,7 @@ index 812cc101..02479226 100644
 From 7335d2f7caeb73befa2f1b20be58bd0531719912 Mon Sep 17 00:00:00 2001
 From: pq <pq@localhost>
 Date: Fri, 18 Dec 2026 12:15:03 +0000
-Subject: [PATCH 6/6] Table sizes event, circuit op profile, scope fix
+Subject: [PATCH 6/7] Table sizes event, circuit op profile, scope fix
 
 ---
  circuit-prover/src/batch_stark_prover.rs | 7 +++++++
@@ -3521,6 +3521,231 @@ index 02479226..3c8b4b4c 100644
          let circuit = builder.build().map_err(VerificationError::CircuitBuilder)?;
          let prep = prepare_prover_with_statement::<OutSC, BatchOnly, B, D>(
              &circuit,
+-- 
+2.34.1
+
+
+From c98d625010067377c63331cc582fc04c574cb99c Mon Sep 17 00:00:00 2001
+From: pq <pq@localhost>
+Date: Fri, 18 Dec 2026 12:53:31 +0000
+Subject: [PATCH 7/7] Skip switch covers contract capture and transcript
+ replay; ALU trace rows in parallel
+
+---
+ circuit-prover/src/air/alu_air.rs   | 146 ++++++++++++++--------------
+ recursion/src/backend/transcript.rs |   8 +-
+ recursion/src/prepared/input.rs     |   8 +-
+ 3 files changed, 84 insertions(+), 78 deletions(-)
+
+diff --git a/circuit-prover/src/air/alu_air.rs b/circuit-prover/src/air/alu_air.rs
+index b5be93b0..38ff4b0d 100644
+--- a/circuit-prover/src/air/alu_air.rs
++++ b/circuit-prover/src/air/alu_air.rs
+@@ -86,6 +86,7 @@ use p3_field::{BasedVectorSpace, Dup, Field, PrimeCharacteristicRing};
+ use p3_lookup::{Count, InteractionBuilder};
+ use p3_matrix::Matrix;
+ use p3_matrix::dense::RowMajorMatrix;
++use p3_maybe_rayon::prelude::*;
+ use tracing::instrument;
+ 
+ use super::alu_columns::{
+@@ -588,85 +589,86 @@ impl<F: Field + PrimeCharacteristicRing + Copy, const D: usize> AluAir<F, D> {
+         let mut values = F::zero_vec(width * row_count.max(1));
+ 
+         if let Some(ref schedule) = self.schedule {
+-            let mut prev_lane0_out = [F::ZERO; D];
+-            for (pos, entry) in schedule.iter().enumerate() {
+-                let row = pos / lanes;
+-                let lane = pos % lanes;
+-
+-                match entry {
+-                    ScheduleEntry::Op(i) => {
+-                        let mut cursor = row * width + lane * lane_width;
+-                        Self::write_operands(&mut values, &mut cursor, trace, *i);
+-                        if lane == 0 {
+-                            let out_start = row * width + 3 * D;
+-                            prev_lane0_out[..D].copy_from_slice(&values[out_start..out_start + D]);
+-                        }
++            // A row needs only the output of the lane-0 entry of the row before (zero after a separator), which
++            // the trace holds, so the rows are filled independently.
++            let lane0_out = |row: usize| -> [F; D] {
++                let mut out = [F::ZERO; D];
++                if row > 0 {
++                    let src = match &schedule[(row - 1) * lanes] {
++                        ScheduleEntry::Op(i) => Some(&trace.values[*i][3]),
++                        ScheduleEntry::PackedHorner(first_idx, k) => Some(&trace.values[first_idx + k - 1][3]),
++                        ScheduleEntry::Separator => None,
++                    };
++                    if let Some(v) = src {
++                        out.copy_from_slice(v.as_basis_coefficients_slice());
+                     }
+-                    ScheduleEntry::PackedHorner(first_idx, actual_k) => {
+-                        let k = *actual_k;
+-                        let k_max = self.horner_packed_steps;
+-                        let base = row * width + lane * lane_width;
+-                        let mut cursor = base;
+-
+-                        for operand in 0..3 {
+-                            let coeffs =
+-                                trace.values[*first_idx][operand].as_basis_coefficients_slice();
+-                            values[cursor..cursor + D].copy_from_slice(coeffs);
+-                            cursor += D;
++                }
++                out
++            };
++            let k_max = self.horner_packed_steps;
++            let self_lanes = self.lanes;
++            values.par_chunks_mut(width).take(row_count).enumerate().for_each(|(row, dst)| {
++                let prev_lane0_out = lane0_out(row);
++                for lane in 0..lanes {
++                    let Some(entry) = schedule.get(row * lanes + lane) else { break };
++                    match entry {
++                        ScheduleEntry::Op(i) => {
++                            let mut cursor = lane * lane_width;
++                            Self::write_operands(dst, &mut cursor, trace, *i);
+                         }
+-                        let last = first_idx + k - 1;
+-                        let out_last = trace.values[last][3].as_basis_coefficients_slice();
+-                        values[cursor..cursor + D].copy_from_slice(out_last);
+-
+-                        if lane == 0 {
+-                            let extra = row * width + self.lanes * lane_width;
+-                            let num_int = num_horner_intermediates(k_max);
+-                            let prev_ext =
+-                                ExtF::from_basis_coefficients_slice(&prev_lane0_out[..D]).unwrap();
+-                            let b = trace.values[*first_idx][1];
+-                            let mut step = 0usize;
+-                            let mut acc = prev_ext;
+-                            for s in 0..num_int {
+-                                let i0 = *first_idx + step;
+-                                let i1 = *first_idx + step + 1;
+-                                let v0 = &trace.values[i0];
+-                                if i1 < *first_idx + k {
+-                                    let v1 = &trace.values[i1];
+-                                    let o0 = acc * b + v0[2] - v0[0];
+-                                    acc = o0 * b + v1[2] - v1[0];
+-                                    step += 2;
+-                                } else {
+-                                    acc = acc * b + v0[2] - v0[0];
+-                                    step += 1;
+-                                }
+-                                let off = extra + s * D;
+-                                values[off..off + D]
+-                                    .copy_from_slice(acc.as_basis_coefficients_slice());
++                        ScheduleEntry::PackedHorner(first_idx, actual_k) => {
++                            let k = *actual_k;
++                            let mut cursor = lane * lane_width;
++                            for operand in 0..3 {
++                                let coeffs = trace.values[*first_idx][operand].as_basis_coefficients_slice();
++                                dst[cursor..cursor + D].copy_from_slice(coeffs);
++                                cursor += D;
+                             }
+-                            let ac_base = extra + num_int * D;
+-                            for t in 1..k {
+-                                let op_t = *first_idx + t;
+-                                let a_t = trace.values[op_t][0].as_basis_coefficients_slice();
+-                                let c_t = trace.values[op_t][2].as_basis_coefficients_slice();
+-                                let off = ac_base + 2 * (t - 1) * D;
+-                                values[off..off + D].copy_from_slice(a_t);
+-                                values[off + D..off + 2 * D].copy_from_slice(c_t);
++                            let last = first_idx + k - 1;
++                            let out_last = trace.values[last][3].as_basis_coefficients_slice();
++                            dst[cursor..cursor + D].copy_from_slice(out_last);
++
++                            if lane == 0 {
++                                let extra = self_lanes * lane_width;
++                                let num_int = num_horner_intermediates(k_max);
++                                let prev_ext = ExtF::from_basis_coefficients_slice(&prev_lane0_out[..D]).unwrap();
++                                let b = trace.values[*first_idx][1];
++                                let mut step = 0usize;
++                                let mut acc = prev_ext;
++                                for s in 0..num_int {
++                                    let i0 = *first_idx + step;
++                                    let i1 = *first_idx + step + 1;
++                                    let v0 = &trace.values[i0];
++                                    if i1 < *first_idx + k {
++                                        let v1 = &trace.values[i1];
++                                        let o0 = acc * b + v0[2] - v0[0];
++                                        acc = o0 * b + v1[2] - v1[0];
++                                        step += 2;
++                                    } else {
++                                        acc = acc * b + v0[2] - v0[0];
++                                        step += 1;
++                                    }
++                                    let off = extra + s * D;
++                                    dst[off..off + D].copy_from_slice(acc.as_basis_coefficients_slice());
++                                }
++                                let ac_base = extra + num_int * D;
++                                for t in 1..k {
++                                    let op_t = *first_idx + t;
++                                    let a_t = trace.values[op_t][0].as_basis_coefficients_slice();
++                                    let c_t = trace.values[op_t][2].as_basis_coefficients_slice();
++                                    let off = ac_base + 2 * (t - 1) * D;
++                                    dst[off..off + D].copy_from_slice(a_t);
++                                    dst[off + D..off + 2 * D].copy_from_slice(c_t);
++                                }
++                                let b_sq_ext = b * b;
++                                let b_sq_base = ac_base + 2 * (k_max - 1) * D;
++                                dst[b_sq_base..b_sq_base + D].copy_from_slice(b_sq_ext.as_basis_coefficients_slice());
+                             }
+-                            let b_sq_ext = b * b;
+-                            let b_sq_base = ac_base + 2 * (k_max - 1) * D;
+-                            values[b_sq_base..b_sq_base + D]
+-                                .copy_from_slice(b_sq_ext.as_basis_coefficients_slice());
+-                            let out_start = row * width + 3 * D;
+-                            prev_lane0_out[..D].copy_from_slice(&values[out_start..out_start + D]);
+-                        }
+-                    }
+-                    ScheduleEntry::Separator => {
+-                        if lane == 0 {
+-                            prev_lane0_out = [F::ZERO; D];
+                         }
++                        ScheduleEntry::Separator => {}
+                     }
+                 }
+-            }
++            });
+         } else {
+             for op_idx in 0..trace.values.len() {
+                 let row = op_idx / lanes;
+diff --git a/recursion/src/backend/transcript.rs b/recursion/src/backend/transcript.rs
+index 4c757012..5d22dd03 100644
+--- a/recursion/src/backend/transcript.rs
++++ b/recursion/src/backend/transcript.rs
+@@ -184,9 +184,11 @@ where
+     SymbolicExpressionExt<Val<SC>, SC::Challenge>:
+         Algebra<SymbolicExpression<Val<SC>>> + Algebra<SC::Challenge>,
+ {
+-    verifier
+-        .verify(proof, statement)
+-        .map_err(|error| VerificationError::InvalidProofShape(error.to_string()))?;
++    if crate::prepared::native_child_checks() {
++        verifier
++            .verify(proof, statement)
++            .map_err(|error| VerificationError::InvalidProofShape(error.to_string()))?;
++    }
+     let ReconstructedBatchTables {
+         airs,
+         trace_lens: _,
+diff --git a/recursion/src/prepared/input.rs b/recursion/src/prepared/input.rs
+index 9dc525f7..606f88c9 100644
+--- a/recursion/src/prepared/input.rs
++++ b/recursion/src/prepared/input.rs
+@@ -511,9 +511,11 @@ where
+     p3_air::SymbolicExpressionExt<Val<SC>, SC::Challenge>:
+         p3_field::Algebra<p3_air::SymbolicExpression<Val<SC>>> + p3_field::Algebra<SC::Challenge>,
+ {
+-    verifier
+-        .verify(proof, expected_statement)
+-        .map_err(|error| VerificationError::InvalidProofShape(error.to_string()))?;
++    if crate::prepared::native_child_checks() {
++        verifier
++            .verify(proof, expected_statement)
++            .map_err(|error| VerificationError::InvalidProofShape(error.to_string()))?;
++    }
+     let table_public_inputs = verifier
+         .table_public_values(expected_statement)
+         .map_err(|error| VerificationError::InvalidProofShape(error.to_string()))?;
 -- 
 2.34.1
 
