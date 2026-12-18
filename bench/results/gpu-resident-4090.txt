@@ -1,0 +1,92 @@
+RTX 4090 + EPYC 9654 (32 threads), 18 Dec 2026. 42 transfers; each proof's LDEs kept on the GPU from commit to opening (RESIDENT=1). bench/gpu-resident.sh
+CPU on the same box type: second block 37.8s, tail after the last transfer 5.4s, serial second block 61.8s, one fold 1.2s.
+
+## wall-gpu-42-RESIDENT1AGAIN1STREAM1SKIP_CHILD_CHECKS1.txt
+LDEs kept on the card from commit to opening
+  folded to 21: 12.4s, tables up to 2^17 rows
+  folded to 11: 5.0s, tables up to 2^17 rows
+  folded to 6: 2.1s, tables up to 2^17 rows
+  folded to 3: 1.9s, tables up to 2^17 rows
+  folded to 2: 1.7s, tables up to 2^17 rows
+  folded to 1: 1.6s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 7)
+  again: folded to 21: 11.0s, tables up to 2^17 rows
+  again: folded to 11: 3.5s, tables up to 2^17 rows
+  again: folded to 6: 963.5ms, tables up to 2^17 rows
+  again: folded to 3: 830.5ms, tables up to 2^17 rows
+  again: folded to 2: 525.8ms, tables up to 2^17 rows
+  again: folded to 1: 521.9ms, tables up to 2^17 rows
+second block with the circuits kept: folding 21.3s, verified
+while arriving (round 0): 23.8s before the last transfer, 2.5s after it, verified; circuits built (4, 7)
+while arriving (round 1): 23.8s before the last transfer, 2.5s after it, verified; circuits built (4, 7)
+42 transfer proofs 2.4s; block proof 697020 bytes, folding 29.8s; wall 32.2s
+  proofs: 245 on the card, 91 on the CPU
+  kept on the card: 750 commits (0 did not fit, on the CPU), 216 matrices copied back whole, 1114 reductions on the card, peak 15.2 GB
+  in the C code (summed over slots): LDE in 2.6s, kernels 9.7s, out 0.0s; trees in 0.6s, kernels 7.2s, out 1.0s; quotients gathered 8.8s, in 2.7s, kernel 7.1s, out 0.3s
+
+## wall-gpu-42-RESIDENT1FOLD_SERIAL1AGAIN1SKIP_CHILD_CHECKS1.txt
+LDEs kept on the card from commit to opening
+  folded to 21: 12.2s, tables up to 2^17 rows
+  folded to 11: 6.8s, tables up to 2^17 rows
+  folded to 6: 3.9s, tables up to 2^17 rows
+  folded to 3: 3.8s, tables up to 2^17 rows
+  folded to 2: 1.6s, tables up to 2^17 rows
+  folded to 1: 1.6s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 7)
+  again: folded to 21: 10.9s, tables up to 2^17 rows
+  again: folded to 11: 5.5s, tables up to 2^17 rows
+  again: folded to 6: 2.8s, tables up to 2^17 rows
+  again: folded to 3: 1.7s, tables up to 2^17 rows
+  again: folded to 2: 558.5ms, tables up to 2^17 rows
+  again: folded to 1: 543.2ms, tables up to 2^17 rows
+second block with the circuits kept: folding 27.6s, verified
+42 transfer proofs 2.4s; block proof 703836 bytes, folding 36.6s; wall 39.1s
+  proofs: 168 on the card, 0 on the CPU
+  kept on the card: 517 commits (0 did not fit, on the CPU), 0 matrices copied back whole, 758 reductions on the card, peak 5.8 GB
+  in the C code (summed over slots): LDE in 1.3s, kernels 4.3s, out 0.0s; trees in 0.4s, kernels 3.8s, out 0.5s; quotients gathered 0.0s, in 0.1s, kernel 3.4s, out 0.1s
+
+## wall-gpu-42-RESIDENT1P3GPU_PROOFS4AGAIN1STREAM1SKIP_CHILD_CHECKS1.txt
+LDEs kept on the card from commit to opening
+  folded to 21: 14.2s, tables up to 2^17 rows
+  folded to 11: 6.2s, tables up to 2^17 rows
+  folded to 6: 2.8s, tables up to 2^17 rows
+  folded to 3: 1.9s, tables up to 2^17 rows
+  folded to 2: 1.6s, tables up to 2^17 rows
+  folded to 1: 1.7s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 7)
+  again: folded to 21: 12.3s, tables up to 2^17 rows
+  again: folded to 11: 4.8s, tables up to 2^17 rows
+  again: folded to 6: 1.4s, tables up to 2^17 rows
+  again: folded to 3: 748.1ms, tables up to 2^17 rows
+  again: folded to 2: 532.0ms, tables up to 2^17 rows
+  again: folded to 1: 538.1ms, tables up to 2^17 rows
+second block with the circuits kept: folding 24.1s, verified
+while arriving (round 0): 23.9s before the last transfer, 2.6s after it, verified; circuits built (4, 7)
+while arriving (round 1): 24.0s before the last transfer, 2.5s after it, verified; circuits built (4, 7)
+42 transfer proofs 2.5s; block proof 686843 bytes, folding 33.9s; wall 36.4s
+  proofs: 231 on the card, 105 on the CPU
+  kept on the card: 708 commits (0 did not fit, on the CPU), 288 matrices copied back whole, 1048 reductions on the card, peak 11.3 GB
+  in the C code (summed over slots): LDE in 2.3s, kernels 7.7s, out 0.0s; trees in 0.6s, kernels 6.0s, out 0.6s; quotients gathered 12.1s, in 3.7s, kernel 6.7s, out 0.5s
+
+## wall-gpu-42-RESIDENT1P3GPU_PROOFS8AGAIN1STREAM1SKIP_CHILD_CHECKS1.txt
+LDEs kept on the card from commit to opening
+  folded to 21: 11.7s, tables up to 2^17 rows
+  folded to 11: 3.8s, tables up to 2^17 rows
+  folded to 6: 2.1s, tables up to 2^17 rows
+  folded to 3: 1.9s, tables up to 2^17 rows
+  folded to 2: 1.7s, tables up to 2^17 rows
+  folded to 1: 1.7s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 7)
+  again: folded to 21: 10.0s, tables up to 2^17 rows
+  again: folded to 11: 2.3s, tables up to 2^17 rows
+  again: folded to 6: 951.3ms, tables up to 2^17 rows
+  again: folded to 3: 729.4ms, tables up to 2^17 rows
+  again: folded to 2: 556.5ms, tables up to 2^17 rows
+  again: folded to 1: 553.2ms, tables up to 2^17 rows
+second block with the circuits kept: folding 19.0s, verified
+while arriving (round 0): 25.1s before the last transfer, 2.6s after it, verified; circuits built (4, 7)
+while arriving (round 1): 25.0s before the last transfer, 2.6s after it, verified; circuits built (4, 7)
+42 transfer proofs 2.4s; block proof 689772 bytes, folding 27.8s; wall 30.3s
+  proofs: 257 on the card, 79 on the CPU
+  kept on the card: 786 commits (0 did not fit, on the CPU), 252 matrices copied back whole, 1170 reductions on the card, peak 17.8 GB
+  in the C code (summed over slots): LDE in 2.7s, kernels 10.9s, out 0.0s; trees in 0.7s, kernels 8.0s, out 1.2s; quotients gathered 5.6s, in 2.5s, kernel 6.9s, out 0.5s
