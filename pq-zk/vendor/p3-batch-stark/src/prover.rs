@@ -404,6 +404,7 @@ where
     // Each instance's quotient chunks are independent, so compute them in
     // parallel. `quotient_values` already parallelises over rows; with many
     // instances this fills the cores that a single instance leaves idle.
+    let quotient_via_commit = !SC::Pcs::ZK && crate::gpu_hook::commit_quotient_evals();
     let _q_span = info_span!("quotients").entered();
     let per_instance: Result<Vec<InstanceQuotient<SC>>, PcsProverError<SC>> = (0..n_instances)
         .into_par_iter()
@@ -444,6 +445,38 @@ where
                     .len(),
             );
 
+            // Added in this copy: the quotient from traces kept on a device, when they all are.
+            let perm_vals: Vec<_> = lookup_terminals[i].iter().map(|t| t.0).collect();
+            let device = (|| {
+                let main = (pcs.device_handle(&main_data)?, i);
+                let perm = match permutation_data.filter(|_| !all_lookups[i].is_empty()) {
+                    Some(d) => Some((pcs.device_handle(d)?, perm_indices[i])),
+                    None => None,
+                };
+                let prep = match common.preprocessed.as_ref().and_then(|g| g.instances[i].as_ref()) {
+                    Some(meta) => {
+                        let d = prover_data.prover_only.preprocessed_prover_data.as_ref()?;
+                        Some((pcs.device_handle(d)?, meta.matrix_index))
+                    }
+                    None => None,
+                };
+                quotient_values_on_device::<SC, _, _>(
+                    airs[i],
+                    pub_vals[i],
+                    sym_layout,
+                    trace_domains[i],
+                    quotient_domain,
+                    crate::gpu_hook::DeviceSources { main, prep, perm },
+                    all_lookups[i],
+                    &perm_vals,
+                    &lookup_gadget,
+                    &challenges_per_instance[i],
+                    alpha,
+                )
+            })();
+            let q_values = match device {
+                Some(q) => q,
+                None => {
             // Evaluate the committed main trace on the quotient domain via LDE.
             let trace_on_quotient_domain =
                 pcs.get_evaluations_on_domain(&main_data, i, quotient_domain);
@@ -476,8 +509,7 @@ where
                 });
 
             // Compute quotient(x) = constraints(x) / Z_H(x) on the quotient domain.
-            let perm_vals: Vec<_> = lookup_terminals[i].iter().map(|t| t.0).collect();
-            let q_values = quotient_values(
+            quotient_values(
                 pcs,
                 airs[i],
                 pub_vals[i],
@@ -492,14 +524,19 @@ where
                 &challenges_per_instance[i],
                 preprocessed_on_quotient_domain.as_ref(),
                 alpha,
-            );
+            )
+                }
+            };
 
             // Flatten extension values to base field and split into degree-bounded chunks.
             let q_flat = RowMajorMatrix::new_col(q_values).flatten_to_base();
             let chunk_mats = quotient_domain.split_evals(n_chunks, q_flat);
             let chunk_domains = quotient_domain.split_domains(n_chunks);
 
-            // Compute low-degree extensions of each chunk for commitment.
+            // Compute low-degree extensions of each chunk for commitment (or leave that to `commit`).
+            if quotient_via_commit {
+                return Ok((chunk_domains, chunk_mats));
+            }
             let evals = chunk_domains.iter().zip(chunk_mats).map(|(d, m)| (*d, m));
             let ldes = pcs.get_quotient_ldes(evals, n_chunks)?;
 
@@ -529,7 +566,13 @@ where
     drop(_q_span);
     // Commit all quotient chunks in a single batch.
     let (quotient_commit, quotient_data) = info_span!("commit quotient")
-        .in_scope(|| pcs.commit_ldes(quotient_chunk_mats))
+        .in_scope(|| {
+            if quotient_via_commit {
+                pcs.commit(quotient_chunk_domains.iter().copied().zip(quotient_chunk_mats))
+            } else {
+                pcs.commit_ldes(quotient_chunk_mats)
+            }
+        })
         .inspect_err(|_| transcript.abort())
         .map_err(|source| ProvingError::Pcs {
             phase: "quotient commitment",
@@ -834,6 +877,97 @@ where
 ///
 /// The output is written directly into a pre-allocated buffer through
 /// disjoint mutable pointer access, avoiding an intermediate `collect`.
+/// Added in this copy (pq-zk/vendor): the quotient through the hook from traces kept on a device. `None`
+/// leaves it to [`quotient_values`], which gives the same values.
+#[allow(clippy::too_many_arguments)]
+fn quotient_values_on_device<SC, A, LG>(
+    air: &A,
+    public_values: &[Val<SC>],
+    layout: AirLayout,
+    trace_domain: Domain<SC>,
+    quotient_domain: Domain<SC>,
+    device: crate::gpu_hook::DeviceSources,
+    lookups: &[Lookup<Val<SC>>],
+    permutation_vals: &[SC::Challenge],
+    lookup_gadget: &LG,
+    permutation_challenges: &[SC::Challenge],
+    alpha: SC::Challenge,
+) -> Option<Vec<SC::Challenge>>
+where
+    SC: SGC,
+    A: Air<InteractionSymbolicBuilder<Val<SC>, SC::Challenge>>
+        + for<'a> Air<ProverConstraintFolderWithLookups<'a, SC>>,
+    LG: LookupProtocol + Sync,
+    SymbolicExpressionExt<Val<SC>, SC::Challenge>: Algebra<SC::Challenge>,
+{
+    let h = crate::gpu_hook::hook()?;
+    if crate::gpu_hook::check()
+        || !air.periodic_columns().is_empty()
+        || !air.public_boundary_io().is_empty()
+        || quotient_domain.first_point() != <Val<SC> as p3_field::Field>::GENERATOR
+    {
+        return None;
+    }
+    let quotient_size = quotient_domain.size();
+    let sels = trace_domain.selectors_on_coset(quotient_domain);
+    let qdb = log2_strict_usize(quotient_size) - log2_strict_usize(trace_domain.size());
+    let constraint_layout = get_constraint_layout(air, layout, lookups, lookup_gadget);
+    let (base_alpha_powers, ext_alpha_powers) = constraint_layout.decompose_alpha(alpha);
+    let (base, ext) =
+        crate::symbolic::get_symbolic_constraints::<Val<SC>, SC::Challenge, A, LG>(air, layout, lookups, lookup_gadget);
+    let base_alpha: Vec<SC::Challenge> = (0..base.len())
+        .map(|k| SC::Challenge::from_basis_coefficients_fn(|d| base_alpha_powers[d][k]))
+        .collect();
+    let prog = crate::gpu_hook::compile(
+        &base,
+        &ext,
+        &base_alpha,
+        &ext_alpha_powers,
+        public_values,
+        permutation_challenges,
+        permutation_vals,
+    )?;
+    let ext_degree = SC::Challenge::DIMENSION;
+    let ext_consts = crate::gpu_hook::ext_words::<Val<SC>, SC::Challenge>(&prog.ext_consts);
+    let base_consts = crate::gpu_hook::words(&prog.base_consts)?.to_vec();
+    let req = crate::gpu_hook::QuotientRequest {
+        field: core::any::type_name::<Val<SC>>(),
+        challenge: core::any::type_name::<SC::Challenge>(),
+        ext_degree,
+        code: &prog.code,
+        base_regs: prog.base_regs,
+        ext_regs: prog.ext_regs,
+        base_consts: &base_consts,
+        ext_consts: &ext_consts,
+        rows: quotient_size,
+        next_step: 1 << qdb,
+        main: &[],
+        main_width: layout.main_width,
+        prep: &[],
+        prep_width: layout.preprocessed_width,
+        perm: &[],
+        perm_width: 0,
+        perm_height: quotient_size,
+        selectors: [
+            crate::gpu_hook::words(&sels.is_first_row)?,
+            crate::gpu_hook::words(&sels.is_last_row)?,
+            crate::gpu_hook::words(&sels.is_transition)?,
+            crate::gpu_hook::words(&sels.inv_vanishing)?,
+        ],
+        device: Some(device),
+    };
+    let out = h(&req)?;
+    if out.len() != quotient_size * ext_degree {
+        return None;
+    }
+    Some(
+        out.chunks_exact(ext_degree)
+            // words() above succeeded, so Val is one u32.
+            .map(|c| SC::Challenge::from_basis_coefficients_fn(|d| unsafe { core::mem::transmute_copy::<u32, Val<SC>>(&c[d]) }))
+            .collect(),
+    )
+}
+
 #[instrument(name = "compute quotient polynomial", skip_all, level = "debug")]
 #[allow(clippy::too_many_arguments)]
 pub fn quotient_values<SC, A, Mat, LG>(
@@ -971,6 +1105,7 @@ where
                 crate::gpu_hook::words(&sels.is_transition)?,
                 crate::gpu_hook::words(&sels.inv_vanishing)?,
             ],
+            device: None,
         };
         let out = h(&req)?;
         if out.len() != quotient_size * ext_degree {

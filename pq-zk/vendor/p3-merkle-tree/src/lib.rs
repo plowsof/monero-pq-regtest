@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod builder;
+pub mod device;
 pub mod gpu_hook;
 mod hiding_mmcs;
 mod merkle_tree;

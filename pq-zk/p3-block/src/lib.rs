@@ -383,10 +383,23 @@ fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
     chain_leaf_with(&owner, a, prev)
 }
 
+/// One proof, on the GPU when there is room for all of it there and on the CPU otherwise (pq-p3-gpu, with
+/// LDEs kept on the card); the proof is the same either way.
+fn on_device<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(feature = "gpu")]
+    {
+        pq_p3_gpu::proof_scope(f)
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        f()
+    }
+}
+
 #[tracing::instrument(skip_all, name = "chain leaf")]
 fn chain_leaf_with(owner: &LeafOwner<'_>, a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
     let private: Vec<Challenge> = prev.iter().map(|&v| Challenge::from(v)).collect();
-    let out = owner.prove_with_private(a.input(), &private).map_err(err)?;
+    let out = on_device(|| owner.prove_with_private(a.input(), &private)).map_err(err)?;
     let next = link(prev, &a.statement);
     let verifier = owner.verifier();
     let kind = verifier_kind(1, &verifier);
@@ -435,7 +448,7 @@ fn bundle_link(bundle: &Node, prev: &[F; CHAIN]) -> Result<Node, E> {
     )
     .map_err(err)?;
     let private: Vec<Challenge> = prev.iter().map(|&v| Challenge::from(v)).collect();
-    let out = owner.prove_with_private(bundle.input(), &private).map_err(err)?;
+    let out = on_device(|| owner.prove_with_private(bundle.input(), &private)).map_err(err)?;
     let next = link(prev, &bundle.statement);
     let verifier = owner.verifier();
     let kind = verifier_kind(1, &verifier);
@@ -506,7 +519,7 @@ fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
 
 #[tracing::instrument(skip_all, name = "fold")]
 fn fold_with(owner: &FoldOwner, a: &Node, b: &Node) -> Result<Node, E> {
-    let out = owner.prove(a.input(), b.input()).map_err(err)?;
+    let out = on_device(|| owner.prove(a.input(), b.input())).map_err(err)?;
     let n = a.statement[2 * CHAIN] + b.statement[2 * CHAIN];
     let statement = [&a.statement[..CHAIN], &b.statement[CHAIN..2 * CHAIN], &[n]].concat();
     let verifier = owner.verifier();
@@ -557,7 +570,7 @@ fn shrink(a: &Node) -> Result<Node, E> {
         ProveNextLayerParams::default(),
     )
     .map_err(err)?;
-    let out = owner.prove(a.input()).map_err(err)?;
+    let out = on_device(|| owner.prove(a.input())).map_err(err)?;
     let verifier = owner.verifier();
     let kind = verifier_kind(3, &verifier);
     Ok(Node { proof: out.0, verifier, statement: a.statement.clone(), kind })

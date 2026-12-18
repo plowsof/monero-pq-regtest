@@ -97,6 +97,10 @@ fn main() {
             // only the quotient through the kernels, each checked against the CPU's
             pq_p3_gpu::enable_quotient_only();
             pq_p3_gpu::check_quotients(true);
+        } else if std::env::var_os("RESIDENT").is_some() {
+            // each proof's LDEs kept on the card from commit to opening
+            pq_p3_gpu::enable_resident();
+            println!("LDEs kept on the card from commit to opening");
         } else {
             pq_p3_gpu::enable();
         }
@@ -177,6 +181,10 @@ fn main() {
         println!("  pq-p3-gpu: {} LDEs ({lde:.1}s), {} trees (gathered {stage:.1}s, C {tree:.1}s), waiting for a slot {wait:.1}s (summed over threads), {} fell back to the CPU", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1, pq_p3_gpu::fallbacks());
         let (q, qt) = pq_p3_gpu::quotients();
         println!("  quotients: {q} through the kernels ({qt:.1}s), {} checked equal to the CPU's", pq_p3_gpu::quotients_checked());
+        let [commits, declined, downloads, reduces, peak] = pq_p3_gpu::resident_stats();
+        let (pg, pc) = pq_p3_gpu::proof_counts();
+        println!("  proofs: {pg} on the card, {pc} on the CPU");
+        println!("  kept on the card: {commits} commits ({declined} did not fit, on the CPU), {downloads} matrices copied back whole, {reduces} reductions on the card, peak {:.1} GB", peak as f64 / 1e9);
         let c = pq_p3_gpu::c_times();
         println!(
             "  in the C code (summed over slots): LDE in {:.1}s, kernels {:.1}s, out {:.1}s; trees in {:.1}s, kernels {:.1}s, out {:.1}s; quotients gathered {:.1}s, in {:.1}s, kernel {:.1}s, out {:.1}s",

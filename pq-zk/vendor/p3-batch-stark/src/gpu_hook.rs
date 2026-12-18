@@ -66,6 +66,29 @@ pub struct QuotientRequest<'a> {
     pub perm_height: usize,
     /// is_first_row, is_last_row, is_transition, inv_vanishing: at least `rows` values each
     pub selectors: [&'a [u32]; 4],
+    /// Added: the traces as matrices kept on a device, `(handle, matrix)` each, in place of `main`, `prep` and
+    /// `perm` (left empty). Each is a bit-reversed LDE on the coset the quotient domain is a prefix of: row r
+    /// of the quotient domain is row bitrev(r) of its first `rows` rows. Widths come from the device.
+    pub device: Option<DeviceSources>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DeviceSources {
+    pub main: (u64, usize),
+    pub prep: Option<(u64, usize)>,
+    pub perm: Option<(u64, usize)>,
+}
+
+static QUOTIENT_EVALS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// With `on`, a non-hiding PCS commits the quotient chunks with `commit`, which computes their LDEs (on a
+/// device when it can), in place of `get_quotient_ldes` then `commit_ldes`: the same commitment.
+pub fn set_commit_quotient_evals(on: bool) {
+    QUOTIENT_EVALS.store(on, Ordering::SeqCst);
+}
+
+pub(crate) fn commit_quotient_evals() -> bool {
+    QUOTIENT_EVALS.load(Ordering::SeqCst)
 }
 
 /// Returns the quotient, `rows` extension values of D words, or None to leave it to the CPU.

@@ -4,14 +4,15 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use itertools::Itertools;
-use p3_commit::{BatchOpening, BatchOpeningRef, Mmcs};
+use p3_commit::{BatchOpening, BatchOpeningRef, DeviceLde, Mmcs};
+use p3_matrix::dense::RowMajorMatrix;
 use p3_field::PackedValue;
 use p3_matrix::{Dimensions, Matrix};
 use p3_symmetric::{CryptographicHasher, PseudoCompressionFunction};
 use p3_util::log2_ceil_usize;
 use serde::{Deserialize, Serialize};
 
-use super::{check_widths, collect_opening_row, validate_commit_reachable_heights};
+use super::{check_widths, validate_commit_reachable_heights};
 use crate::MerkleTreeError::{
     CapMismatch, EmptyBatch, IndexOutOfBounds, WrongBatchSize, WrongHeight,
 };
@@ -85,16 +86,7 @@ where
         let log_max_height = log2_ceil_usize(max_height);
 
         // Get the matrix rows encountered along the path from the cap to the given leaf index.
-        let openings = prover_data
-            .leaves
-            .iter()
-            .map(|matrix| {
-                let log2_height = log2_ceil_usize(matrix.height());
-                let bits_reduced = log_max_height - log2_height;
-                let reduced_index = index >> bits_reduced;
-                collect_opening_row(matrix.row(reduced_index).unwrap(), matrix.width())
-            })
-            .collect_vec();
+        let openings = prover_data.opening_rows(index, log_max_height);
 
         // Only include siblings up to (but not including) the cap layer.
         let num_layers = prover_data.digest_layers.len();
@@ -103,19 +95,7 @@ where
             .saturating_sub(1)
             .saturating_sub(effective_cap_height);
 
-        let mut proof = Vec::new();
-        let mut idx = index;
-        for layer_idx in 0..proof_levels {
-            let step = prover_data.arity_schedule[layer_idx];
-            let group_start = (idx / step) * step;
-            let pos_in_group = idx % step;
-            for k in 0..step {
-                if k != pos_in_group {
-                    proof.push(prover_data.digest_layers[layer_idx][group_start + k]);
-                }
-            }
-            idx /= step;
-        }
+        let proof = prover_data.path_siblings(index, proof_levels);
 
         BatchOpening::new(openings, proof)
     }
@@ -124,7 +104,96 @@ where
         &self,
         prover_data: &'a Self::ProverData<M>,
     ) -> Vec<&'a M> {
+        if let Some(d) = &prover_data.device {
+            // Device trees are only made with M = RowMajorMatrix<P::Value> (commit_ldes_on_device).
+            assert_eq!(
+                core::any::type_name::<M>(),
+                core::any::type_name::<RowMajorMatrix<P::Value>>(),
+                "device tree read as another matrix type"
+            );
+            return d.host().iter().map(|m| unsafe { &*(m as *const RowMajorMatrix<P::Value>).cast::<M>() }).collect();
+        }
         prover_data.leaves.iter().collect()
+    }
+
+    fn get_matrix_heights<M: Matrix<P::Value>>(&self, prover_data: &Self::ProverData<M>) -> Vec<usize> {
+        prover_data.leaf_heights()
+    }
+
+    fn device_handle<M>(&self, prover_data: &Self::ProverData<M>) -> Option<u64> {
+        prover_data.device.as_ref().map(|d| d.handle)
+    }
+
+    fn commit_ldes_on_device(
+        &self,
+        jobs: &[DeviceLde<'_>],
+    ) -> Option<(Self::Commitment, Self::ProverData<RowMajorMatrix<P::Value>>)> {
+        use core::any::type_name;
+        use core::mem::{size_of, transmute_copy};
+        let hooks = crate::device::hooks()?;
+        if jobs.is_empty() || size_of::<P::Value>() != 4 || size_of::<PW::Value>() != 4 {
+            return None;
+        }
+        if jobs.iter().any(|j| j.field != type_name::<P::Value>()) {
+            return None;
+        }
+        let shapes: Vec<crate::device::ShapeOnly> = jobs
+            .iter()
+            .map(|j| crate::device::ShapeOnly(Dimensions { height: j.height << j.added_bits, width: j.width }))
+            .collect();
+        if validate_commit_reachable_heights(
+            shapes.iter().map(|s| <crate::device::ShapeOnly as Matrix<P::Value>>::height(s)),
+        )
+        .is_err()
+        {
+            return None;
+        }
+        let builder =
+            crate::builder::TreeBuilder::<P, PW, H, C, crate::device::ShapeOnly, N, DIGEST_ELEMS>::new(
+                &self.hash,
+                &self.compress,
+                &shapes,
+            );
+        let base = shapes.as_ptr() as usize;
+        let size = size_of::<crate::device::ShapeOnly>();
+        let layers = builder
+            .layers
+            .iter()
+            .map(|l| crate::device::DeviceLayer {
+                arity: l.arity,
+                computed: l.computed,
+                padded: padded_len(l.computed, N),
+                matrices: l.matrices.iter().map(|&m| (m as *const _ as usize - base) / size).collect(),
+            })
+            .collect();
+        let types = crate::gpu_hook::HookTypes {
+            field: type_name::<P::Value>(),
+            digest_word: type_name::<PW::Value>(),
+            hasher: type_name::<H>(),
+            compressor: type_name::<C>(),
+            arity: N,
+            digest_elems: DIGEST_ELEMS,
+        };
+        let done = (hooks.commit)(&crate::device::DeviceCommitRequest { types: &types, jobs, layers })?;
+        let digest_layers: Vec<Vec<[PW::Value; DIGEST_ELEMS]>> = done
+            .layers
+            .iter()
+            .map(|w| {
+                w.chunks_exact(DIGEST_ELEMS)
+                    // Sizes checked above.
+                    .map(|d| core::array::from_fn(|i| unsafe { transmute_copy::<u32, PW::Value>(&d[i]) }))
+                    .collect()
+            })
+            .collect();
+        let dims = shapes.iter().map(|s| s.0).collect();
+        let tree = MerkleTree::from_device(
+            digest_layers,
+            builder.arity_schedule(),
+            crate::device::DeviceLeaves::new(done.handle, dims),
+        );
+        let effective_cap_height = self.cap_height.min(tree.num_layers().saturating_sub(1));
+        let cap = tree.cap(effective_cap_height);
+        Some((cap, tree))
     }
 
     /// Verifies an opened batch of rows with respect to a given commitment (Merkle cap).
