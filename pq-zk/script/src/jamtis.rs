@@ -395,6 +395,9 @@ pub fn make(to: &Address, self_key: &[u8; 32], outs: &[(To, u64)], coins: [u8; 6
     let e: [u8; 32] = coins[32..].try_into().unwrap();
     let ct_x = MontgomeryPoint::mul_base_clamped(e).to_bytes();
     let ss_x = MontgomeryPoint(to.keys.dfr_pub).mul_clamped(e).to_bytes();
+    if ss_x == [0; 32] {
+        return Err("the address's X25519 key is a small-order point".into());
+    }
     let ss = combine(ss_m.as_slice(), &ss_x, &ct_x, &to.keys.dfr_pub);
     let ct = [ct_m.as_slice(), &ct_x].concat();
     let mut tag = to.tag;
@@ -442,6 +445,10 @@ fn find_with_secret(dfr: &[u8; 32], notes: &[&[u8]]) -> ([u8; 32], Vec<usize>) {
     }
     let ct_x = &notes[0][CT_M..CT_LEN];
     let x = MontgomeryPoint(ct_x.try_into().unwrap()).mul_clamped(*dfr).to_bytes();
+    // A small-order ciphertext gives a zero secret, which anyone can compute: abort, as Jamtis does.
+    if x == [0; 32] {
+        return ([0; 32], Vec::new());
+    }
     let hits = (0..notes.len()).filter(|&i| view_tag(&x, ct_x, i) == tag_of(notes[i])).collect();
     (x, hits)
 }
@@ -601,6 +608,22 @@ mod tests {
             let (mut c, _) = pay(&alice, &bob, 0);
             c[out].0[pos] ^= 1;
             assert!(scan_received(&bob.view, &seen(&c)).0.is_empty(), "output {out} byte {pos}");
+        }
+    }
+
+    #[test]
+    fn small_order_points_are_refused() {
+        let alice = Keys::from_master(&[1; 32]);
+        let bob = Keys::from_master(&[2; 32]);
+        // u = 0 and u = 1 are small-order points on Curve25519
+        for u in [[0u8; 32], { let mut p = [0u8; 32]; p[0] = 1; p }] {
+            let (mut c, _) = pay(&alice, &bob, 0);
+            c[0].0[CT_M..CT_LEN].copy_from_slice(&u);
+            let notes: Vec<&[u8]> = c.iter().map(|o| o.0.as_slice()).collect();
+            assert!(find_received(&bob.view.dfr, &notes).is_empty());
+            let mut to = decode_address(&bob.view.address_gen().address(0, Network::Main)).unwrap().0;
+            to.keys.dfr_pub = u;
+            assert!(make(&to, &[3; 32], &[(To::Recipient, 1), (To::Payer, 0)], [7; 64]).is_err());
         }
     }
 
