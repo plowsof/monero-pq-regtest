@@ -77,6 +77,10 @@ fn main() {
         println!("LDEs and Merkle trees: pq-p3-gpu, {}", if pq_p3_gpu::is_gpu() { "on the GPU" } else { "its kernels on the CPU" });
     }
 
+    if std::env::var_os("SKIP_CHILD_CHECKS").is_some() {
+        skip_native_child_checks(true);
+        println!("native child checks skipped");
+    }
     let sampler = std::thread::spawn(|| {
         let mut inner: HashMap<String, Acc> = HashMap::new();
         let mut path: HashMap<String, Acc> = HashMap::new();
@@ -112,7 +116,17 @@ fn main() {
     let t1 = Instant::now();
     let root = prove_block(&leaves, &mut |s| println!("  {s}")).unwrap();
     let fold_time = t1.elapsed();
-    let wall = t0.elapsed().as_secs_f64();
+    let expected = block_statement(leaves.iter().map(|l| &l.statement[..]));
+    verify(&root, &expected).unwrap();
+    println!("block proof verified; circuits built (chain, fold): {:?}", circuits_built());
+    if std::env::var_os("AGAIN").is_some() {
+        let t = Instant::now();
+        let again = prove_block(&leaves, &mut |_| {}).unwrap();
+        let second = t.elapsed();
+        verify(&again, &expected).unwrap();
+        println!("second block with the circuits kept: folding {second:.1?}, verified");
+    }
+    let wall = (leaf_time + fold_time).as_secs_f64();
     STOP.store(true, Ordering::Relaxed);
     let (inner, path) = sampler.join().unwrap();
     println!("{n} transfer proofs {leaf_time:.1?}; block proof {} bytes, folding {fold_time:.1?}; wall {wall:.1}s", proof_bytes(&root));

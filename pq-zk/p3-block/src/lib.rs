@@ -7,6 +7,8 @@
 
 
 use p3_circuit_prover::{BatchStarkProof, CircuitVerifier};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use p3_recursion::builtin_config::*;
 use p3_challenger::{CanObserve, CanSample, DuplexChallenger};
 use p3_circuit::{CircuitBuilder, StateTransitionLayout};
@@ -68,14 +70,29 @@ pub fn inner_config() -> Inner {
 /// are proven: 128.7 bits for a folding layer, 131 for the root. The query term sets both; the commit term is
 /// near 2^-160 at the 2^16 to 2^17 rows these layers have, so the rows do not change them.
 pub fn outer_config(log_blowup: u32, queries: u32) -> Outer {
+    outer_config_with(log_blowup, queries, 16, 0)
+}
+
+/// The folding layers' config. For benchmarks, FOLD_LOG_BLOWUP, FOLD_QUERIES, FOLD_POW and FOLD_CAP (Merkle cap
+/// height) override it; the caller must keep it at 128 proven bits (bench/soundness.py).
+fn fold_config() -> Outer {
+    static P: std::sync::OnceLock<(u32, u32, u32, u32)> = std::sync::OnceLock::new();
+    let &(b, q, w, c) = P.get_or_init(|| {
+        let v = |k: &str, d: u32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+        (v("FOLD_LOG_BLOWUP", FOLD.0), v("FOLD_QUERIES", FOLD.1), v("FOLD_POW", 16), v("FOLD_CAP", 0))
+    });
+    outer_config_with(b, q, w, c)
+}
+
+fn outer_config_with(log_blowup: u32, queries: u32, pow: u32, cap: u32) -> Outer {
     #[cfg(not(feature = "d8"))]
     let c = {
-        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, 0, 3, queries, 0, pow, cap, cap, 0, 0);
         koala_bear_d4_poseidon2_binary(&d, &VerifierLimits::default())
     };
     #[cfg(feature = "d8")]
     let c = {
-        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2W24BinaryFri, log_blowup, 0, 3, queries, 0, 16, 0, 0, 0, 0);
+        let d = FriConfigV1::new(SuiteIdV1::KoalaBearD8Poseidon2W24BinaryFri, log_blowup, 0, 3, queries, 0, pow, cap, cap, 0, 0);
         koala_bear_d8_poseidon2_w24_binary(&d, &VerifierLimits::default())
     };
     c.expect("outer descriptor")
@@ -216,6 +233,7 @@ pub struct Leaf {
     commit: Commit,
     /// Leaves of one kind (same shape, so the same preprocessed commitment) share a circuit.
     kind: u64,
+    shape: pq_p3_transfer::Shape,
 }
 
 impl Leaf {
@@ -230,7 +248,14 @@ impl Leaf {
         let key = prover::compute_key(shape).map_err(err)?;
         let commit: Commit = recode(&key.commitment)?;
         let kind = kind_of(&[0, shape.inputs as u64, shape.outputs as u64]);
-        Ok(Leaf { air: TransferAir::new(shape, None), proof, statement: public_values(&public).ok_or("statement")?, commit, kind })
+        Ok(Leaf {
+            air: TransferAir::new(shape, None),
+            proof,
+            statement: public_values(&public).ok_or("statement")?,
+            commit,
+            kind,
+            shape,
+        })
     }
 
     pub fn prove(t: &Transfer) -> Result<Self, String> {
@@ -290,10 +315,41 @@ fn err(e: impl std::fmt::Debug) -> E {
 
 type LeafOwner<'a> = TrustedPreparedLayer<'a, Inner, Outer, TransferAir, Backend, EXT>;
 
-fn leaf_owner(a: &Leaf) -> Result<LeafOwner<'_>, E> {
+/// Prepared circuits kept for the life of the process: they depend only on the kinds of their children (and the
+/// fixed configuration), so a node builds each once, not once a block.
+struct Owners {
+    airs: HashMap<u64, &'static TransferAir>,
+    leaves: HashMap<u64, Arc<LeafOwner<'static>>>,
+    folds: HashMap<(u64, u64), Arc<FoldOwner>>,
+}
+
+fn owners() -> std::sync::MutexGuard<'static, Owners> {
+    static O: std::sync::OnceLock<Mutex<Owners>> = std::sync::OnceLock::new();
+    O.get_or_init(|| Mutex::new(Owners { airs: HashMap::new(), leaves: HashMap::new(), folds: HashMap::new() }))
+        .lock()
+        .unwrap()
+}
+
+/// How many prepared circuits this process has built (chain, fold): for benchmarks.
+pub fn circuits_built() -> (usize, usize) {
+    let o = owners();
+    (o.leaves.len(), o.folds.len())
+}
+
+fn static_air(a: &Leaf) -> &'static TransferAir {
+    *owners().airs.entry(a.kind).or_insert_with(|| Box::leak(Box::new(TransferAir::new(a.shape, None))))
+}
+
+fn leaf_owner(a: &Leaf) -> Result<LeafOwner<'static>, E> {
     TrustedPreparedLayer::new_derived(
-        a.source(),
-        outer_config(FOLD.0, FOLD.1),
+        TrustedPreparedSource::UniStark {
+            config: inner_config(),
+            air: static_air(a),
+            preprocessed_commit: Some(a.commit.clone()),
+            proof: &a.proof,
+            public_inputs: &a.statement,
+        },
+        fold_config(),
         backend(),
         ProveNextLayerParams::default(),
         chain_layout().statement_schema(),
@@ -303,7 +359,15 @@ fn leaf_owner(a: &Leaf) -> Result<LeafOwner<'_>, E> {
 }
 
 fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
-    chain_leaf_with(&leaf_owner(a)?, a, prev)
+    let cached = owners().leaves.get(&a.kind).cloned();
+    let owner = match cached {
+        Some(o) => o,
+        None => {
+            let o = Arc::new(leaf_owner(a)?);
+            owners().leaves.entry(a.kind).or_insert(o).clone()
+        }
+    };
+    chain_leaf_with(&owner, a, prev)
 }
 
 fn chain_leaf_with(owner: &LeafOwner<'_>, a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
@@ -324,13 +388,23 @@ fn chain_leaves(leaves: &[Leaf], prevs: &[[F; CHAIN]], serial: bool) -> Result<V
     let mut kinds: Vec<u64> = leaves.iter().map(|l| l.kind).collect();
     kinds.sort_unstable();
     kinds.dedup();
-    let firsts: Vec<&Leaf> = kinds.iter().map(|k| leaves.iter().find(|l| l.kind == *k).unwrap()).collect();
-    let owners: Vec<LeafOwner<'_>> = if serial {
-        firsts.iter().map(|l| leaf_owner(l)).collect::<Result<_, _>>()?
-    } else {
-        firsts.par_iter().map(|l| leaf_owner(l)).collect::<Result<_, _>>()?
+    let missing: Vec<&Leaf> = {
+        let o = owners();
+        kinds.iter().filter(|k| !o.leaves.contains_key(*k)).map(|k| leaves.iter().find(|l| l.kind == *k).unwrap()).collect()
     };
-    let one = |(l, p): (&Leaf, &[F; CHAIN])| chain_leaf_with(&owners[kinds.binary_search(&l.kind).unwrap()], l, p);
+    let built: Vec<(u64, LeafOwner<'static>)> = if serial {
+        missing.iter().map(|l| Ok((l.kind, leaf_owner(l)?))).collect::<Result<_, E>>()?
+    } else {
+        missing.par_iter().map(|l| Ok((l.kind, leaf_owner(l)?))).collect::<Result<_, E>>()?
+    };
+    let table: Vec<Arc<LeafOwner<'static>>> = {
+        let mut o = owners();
+        for (k, w) in built {
+            o.leaves.entry(k).or_insert_with(|| Arc::new(w));
+        }
+        kinds.iter().map(|k| o.leaves[k].clone()).collect()
+    };
+    let one = |(l, p): (&Leaf, &[F; CHAIN])| chain_leaf_with(&table[kinds.binary_search(&l.kind).unwrap()], l, p);
     if serial {
         leaves.iter().zip(prevs).map(one).collect()
     } else {
@@ -342,7 +416,7 @@ fn chain_leaves(leaves: &[Leaf], prevs: &[[F; CHAIN]], serial: bool) -> Result<V
 fn bundle_link(bundle: &Node, prev: &[F; CHAIN]) -> Result<Node, E> {
     let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, EXT>::new_derived(
         bundle.source(),
-        outer_config(FOLD.0, FOLD.1),
+        fold_config(),
         backend(),
         ProveNextLayerParams::default(),
         chain_layout().statement_schema(),
@@ -401,7 +475,7 @@ fn fold_owner(a: &Node, b: &Node) -> Result<FoldOwner, E> {
     TrustedPreparedAggregation::new_state_transition(
         a.source(),
         b.source(),
-        outer_config(FOLD.0, FOLD.1),
+        fold_config(),
         backend(),
         ProveNextLayerParams::default(),
         chain_layout(),
@@ -410,7 +484,16 @@ fn fold_owner(a: &Node, b: &Node) -> Result<FoldOwner, E> {
 }
 
 fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
-    fold_with(&fold_owner(a, b)?, a, b)
+    let key = (a.kind, b.kind);
+    let cached = owners().folds.get(&key).cloned();
+    let owner = match cached {
+        Some(o) => o,
+        None => {
+            let o = Arc::new(fold_owner(a, b)?);
+            owners().folds.entry(key).or_insert(o).clone()
+        }
+    };
+    fold_with(&owner, a, b)
 }
 
 fn fold_with(owner: &FoldOwner, a: &Node, b: &Node) -> Result<Node, E> {
@@ -427,13 +510,26 @@ fn fold_level(level: &[Node], serial: bool) -> Result<Vec<Node>, E> {
     let mut keys: Vec<(u64, u64)> = pairs.iter().map(|c| (c[0].kind, c[1].kind)).collect();
     keys.sort_unstable();
     keys.dedup();
-    let firsts: Vec<&[Node]> = keys.iter().map(|k| *pairs.iter().find(|c| (c[0].kind, c[1].kind) == *k).unwrap()).collect();
-    let owners: Vec<FoldOwner> = if serial {
-        firsts.iter().map(|c| fold_owner(&c[0], &c[1])).collect::<Result<_, _>>()?
-    } else {
-        firsts.par_iter().map(|c| fold_owner(&c[0], &c[1])).collect::<Result<_, _>>()?
+    let missing: Vec<&[Node]> = {
+        let o = owners();
+        keys.iter()
+            .filter(|k| !o.folds.contains_key(*k))
+            .map(|k| *pairs.iter().find(|c| (c[0].kind, c[1].kind) == *k).unwrap())
+            .collect()
     };
-    let one = |c: &&[Node]| fold_with(&owners[keys.binary_search(&(c[0].kind, c[1].kind)).unwrap()], &c[0], &c[1]);
+    let built: Vec<((u64, u64), FoldOwner)> = if serial {
+        missing.iter().map(|c| Ok(((c[0].kind, c[1].kind), fold_owner(&c[0], &c[1])?))).collect::<Result<_, E>>()?
+    } else {
+        missing.par_iter().map(|c| Ok(((c[0].kind, c[1].kind), fold_owner(&c[0], &c[1])?))).collect::<Result<_, E>>()?
+    };
+    let table: Vec<Arc<FoldOwner>> = {
+        let mut o = owners();
+        for (k, w) in built {
+            o.folds.entry(k).or_insert_with(|| Arc::new(w));
+        }
+        keys.iter().map(|k| o.folds[k].clone()).collect()
+    };
+    let one = |c: &&[Node]| fold_with(&table[keys.binary_search(&(c[0].kind, c[1].kind)).unwrap()], &c[0], &c[1]);
     if serial {
         pairs.iter().map(one).collect()
     } else {
@@ -454,6 +550,12 @@ fn shrink(a: &Node) -> Result<Node, E> {
 }
 
 /// One proof for all the leaves, in order. The leaves, and then each level's pairs, are proved in parallel.
+/// Skip the native re-check of each child proof inside a fold (the fold's circuit checks it anyway; a bad child
+/// then fails as a bad fold proof instead of an early error).
+pub fn skip_native_child_checks(skip: bool) {
+    p3_recursion::prepared::set_skip_native_child_checks(skip);
+}
+
 /// `log` gets a line per layer.
 pub fn prove_block(leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node, E> {
     prove_block_from([F::ZERO; CHAIN], leaves, log)

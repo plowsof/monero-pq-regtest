@@ -1,0 +1,60 @@
+# 42 transfers, CPU only, EPYC 9474F box (31 threads). bench/cpu-profile.sh, examples/wall.rs
+
+## Before (spans added, nothing changed)
+### wall-cpu-42-FOLD_SERIAL1
+  folded to 21: 46.5s, tables up to 2^18 rows
+  folded to 11: 25.4s, tables up to 2^18 rows
+  folded to 6: 13.5s, tables up to 2^18 rows
+  folded to 3: 11.2s, tables up to 2^18 rows
+  folded to 2: 4.8s, tables up to 2^18 rows
+  folded to 1: 4.4s, tables up to 2^18 rows
+  root re-proved small: 3.9s, tables up to 2^17 rows
+42 transfer proofs 3.6s; block proof 715004 bytes, folding 120.4s; wall 124.0s
+wall 124.15 s, peak 7105984 KB
+### wall-cpu-42-PARALLEL1
+  folded to 21: 19.9s, tables up to 2^18 rows
+  folded to 11: 12.5s, tables up to 2^18 rows
+  folded to 6: 8.0s, tables up to 2^18 rows
+  folded to 3: 6.0s, tables up to 2^18 rows
+  folded to 2: 4.7s, tables up to 2^18 rows
+  folded to 1: 4.3s, tables up to 2^18 rows
+  root re-proved small: 3.9s, tables up to 2^17 rows
+42 transfer proofs 3.5s; block proof 724988 bytes, folding 63.6s; wall 67.0s
+wall 67.67 s, peak 43899184 KB
+
+## Native child checks skipped; circuits kept for the process
+### wall-cpu-42-AGAIN1SKIP_CHILD_CHECKS1
+  folded to 21: 20.1s, tables up to 2^18 rows
+  folded to 11: 12.3s, tables up to 2^18 rows
+  folded to 6: 8.2s, tables up to 2^18 rows
+  folded to 3: 5.8s, tables up to 2^18 rows
+  folded to 2: 4.1s, tables up to 2^18 rows
+  folded to 1: 3.9s, tables up to 2^18 rows
+  root re-proved small: 3.7s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+second block with the circuits kept: folding 46.7s, verified
+42 transfer proofs 3.7s; block proof 720428 bytes, folding 62.6s; wall 66.3s
+wall 114.17 s, peak 48327580 KB
+### wall-cpu-42-AGAIN1
+  folded to 21: 19.8s, tables up to 2^18 rows
+  folded to 11: 12.7s, tables up to 2^18 rows
+  folded to 6: 7.8s, tables up to 2^18 rows
+  folded to 3: 6.6s, tables up to 2^18 rows
+  folded to 2: 4.1s, tables up to 2^18 rows
+  folded to 1: 4.1s, tables up to 2^18 rows
+  root re-proved small: 3.8s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+second block with the circuits kept: folding 48.7s, verified
+42 transfer proofs 3.5s; block proof 719756 bytes, folding 63.2s; wall 66.8s
+wall 116.73 s, peak 55246784 KB
+### wall-cpu-42-FOLD_SERIAL1SKIP_CHILD_CHECKS1
+  folded to 21: 41.5s, tables up to 2^18 rows
+  folded to 11: 22.5s, tables up to 2^18 rows
+  folded to 6: 12.6s, tables up to 2^18 rows
+  folded to 3: 10.2s, tables up to 2^18 rows
+  folded to 2: 4.7s, tables up to 2^18 rows
+  folded to 1: 4.6s, tables up to 2^18 rows
+  root re-proved small: 3.6s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+42 transfer proofs 3.2s; block proof 716012 bytes, folding 109.6s; wall 112.9s
+wall 113.41 s, peak 14493784 KB
