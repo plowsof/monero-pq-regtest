@@ -45,6 +45,7 @@ use pq_relation::transfer::TransferPublic;
 
 pub mod blake2s;
 pub mod blake2s_config;
+pub mod blake2s_rows;
 pub mod prover;
 pub mod sample;
 

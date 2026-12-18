@@ -18,7 +18,7 @@ pub const IV: [[u16; 2]; 8] = [
 pub const ROUNDS: usize = 10;
 
 /// The BLAKE2s message schedule (RFC 7693).
-pub(crate) const SIGMA: [[usize; 16]; 10] = [
+pub const SIGMA: [[usize; 16]; 10] = [
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
     [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
@@ -32,7 +32,7 @@ pub(crate) const SIGMA: [[usize; 16]; 10] = [
 ];
 
 /// The message words in the order round `r` uses them.
-pub(crate) fn schedule<T: Clone>(m: &[T; 16], r: usize) -> [T; 16] {
+pub fn schedule<T: Clone>(m: &[T; 16], r: usize) -> [T; 16] {
     core::array::from_fn(|i| m[SIGMA[r][i]].clone())
 }
 

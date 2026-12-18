@@ -9,8 +9,9 @@ mod air;
 mod columns;
 mod constants;
 mod generation;
+pub mod rows;
 
 pub use air::*;
 pub use columns::*;
-pub use constants::{iv, BITS_PER_LIMB, ROUNDS, U32_LIMBS};
+pub use constants::{iv, schedule, BITS_PER_LIMB, ROUNDS, SIGMA, U32_LIMBS};
 pub use generation::*;

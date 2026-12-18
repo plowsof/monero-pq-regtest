@@ -70,6 +70,11 @@ pub fn generate_trace_rows_for_perm<F: PrimeField64>(row: &mut Blake2sCols<F>, i
     row.outputs[3] = array::from_fn(|i| u32_to_bits_le(h[4 + i] ^ hi[i]));
 }
 
+/// One round on `state`, written to `round_data`.
+pub fn generate_round_pub<F: PrimeField64>(round_data: &mut FullRound<F>, state: &mut [[u32; 4]; 4], m_vec: &[u32; 16]) {
+    generate_trace_row_for_round(round_data, state, m_vec);
+}
+
 fn generate_trace_row_for_round<F: PrimeField64>(
     round_data: &mut FullRound<F>,
     state: &mut [[u32; 4]; 4],

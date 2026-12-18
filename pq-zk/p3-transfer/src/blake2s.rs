@@ -109,7 +109,7 @@ fn chain(tag: u32, c: [u32; 3]) -> Digest {
     h
 }
 
-fn block(a: &Digest, b: &Digest) -> [u32; 16] {
+pub(crate) fn block(a: &Digest, b: &Digest) -> [u32; 16] {
     core::array::from_fn(|i| if i < 8 { a[i] } else { b[i - 8] })
 }
 
@@ -149,7 +149,7 @@ pub struct Transfer {
     pub notes_hash: Digest,
 }
 
-fn amount_words(a: u64) -> [u32; 3] {
+pub(crate) fn amount_words(a: u64) -> [u32; 3] {
     [a as u32, (a >> 32) as u32, 0]
 }
 
@@ -234,7 +234,7 @@ impl Transfer {
         pv
     }
 
-    fn padded(&self) -> Transfer {
+    pub(crate) fn padded(&self) -> Transfer {
         let mut t = self.clone();
         let z = [0; 8];
         t.inputs.resize(

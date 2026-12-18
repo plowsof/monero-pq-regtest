@@ -22,7 +22,7 @@ impl Blake2sAir {
     /// either boolean (for b, d) or < 2^16 (for a, c). This both range checks all x', x''
     /// and auxiliary variables as well as checking the relevant constraints between
     /// them to conclude that the outputs are correct given the inputs.
-    fn quarter_round_function<AB: AirBuilder>(
+    pub(crate) fn quarter_round_function<AB: AirBuilder>(
         &self,
         builder: &mut AB,
         trace: &QuarterRound<'_, <AB as AirBuilder>::Var, <AB as AirBuilder>::Expr>,
@@ -208,6 +208,19 @@ impl Blake2sAir {
         // Along with the two m_vector elements in the 14 and 15 positions.
         let trace_diagonal_3 = self.full_round_to_diagonal_quarter_round(round_data, m_vector, 3);
         self.quarter_round_function(builder, &trace_diagonal_3);
+    }
+}
+
+impl Blake2sAir {
+    /// One round's constraints: `round_data` from `input`, with the message words `m_vector` in round order.
+    pub fn verify_round_pub<AB: AirBuilder>(
+        &self,
+        builder: &mut AB,
+        input: &Blake2sState<AB::Var>,
+        round_data: &FullRound<AB::Var>,
+        m_vector: &[[AB::Expr; 2]; 16],
+    ) {
+        self.verify_round(builder, input, round_data, m_vector);
     }
 }
 
