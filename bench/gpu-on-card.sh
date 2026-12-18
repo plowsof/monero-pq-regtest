@@ -1,8 +1,8 @@
 #!/bin/bash
-# LDEs and Merkle trees on the GPU (pq-zk/p3-gpu), on a rented box: the kernels' equality tests on the GPU,
+# LDEs and Merkle trees on the GPU (pq-zk/p3-gpu), LDE outputs kept on the card for the tree, on a rented box:
 # then the block proof of 2 and of 42 transfers on the CPU only and with the GPU.
 # Upload src.tar.gz (pq-zk without target dirs), recursion.tar.gz (the patched Plonky3-recursion) and this
-# script to /root, then: nohup bash /root/gpu-stage1.sh &
+# script to /root, then: nohup bash /root/gpu-on-card.sh &
 # Results in /root/out; /root/out/DONE when finished. The box destroys itself 10 minutes after DONE, and
 # at the latest when the onstart command's cap runs out.
 set -u
@@ -47,12 +47,12 @@ B=/root/pq-zk/p3-block
 run() {
 	step "$1, $2 transfers"
 	FOLD_SERIAL=1 /usr/bin/time -f "wall %e s, peak %M KB" timeout 2400 $B/t-$1/release/pq-p3-block $2 2>&1 |
-		grep -E "pq-p3-gpu|block proof|folded|re-proved|chained|fold|wall|panicked|error"
+		grep -E "pq-p3-gpu|C code|block proof|folded|re-proved|chained|fold|wall|panicked|error"
 }
 run cpu 2; run gpu 2; run cpu 2; run gpu 2
-run gpu 42; run cpu 42
+run gpu 42
 
 step DONE
 touch "$OUT/DONE"
-sleep 600
+sleep 300
 destroy

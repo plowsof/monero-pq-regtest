@@ -1,6 +1,6 @@
 LDEs and Merkle trees on an RTX 4090, LDE outputs kept on the card for the tree, tiled NTT (pq-zk/p3-gpu, commit 1b2140b),
-against the CPU only on the same box (AMD EPYC 7B13, 17 threads, AVX2), vast.ai, 2026-12-18. Script bench/gpu-stage2.sh.
-CPU only, 42 transfers, on the same kind of box earlier the same day: 266.3 s (gpu-stage1-4090.txt).
+against the CPU only on the same box (AMD EPYC 7B13, 17 threads, AVX2), vast.ai, 2026-12-18. Script bench/gpu-on-card.sh.
+CPU only, 42 transfers, on the same kind of box earlier the same day: 266.3 s (gpu-hooks-4090.txt).
 
 
 === 03:41:36 machine

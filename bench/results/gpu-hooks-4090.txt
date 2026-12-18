@@ -1,5 +1,5 @@
 LDEs and Merkle trees on an RTX 4090 through pq-zk/p3-gpu (copy to the card and back on every call), against the
-CPU only (AMD EPYC 7B13, 17 threads, AVX2), vast.ai, 2026-12-18. Script bench/gpu-stage1.sh, then profiling runs.
+CPU only (AMD EPYC 7B13, 17 threads, AVX2), vast.ai, 2026-12-18. Script bench/gpu-hooks.sh, then profiling runs.
 
 
 === 02:46:39 machine
