@@ -334,11 +334,12 @@ struct Owners {
     airs: HashMap<u64, &'static TransferAir>,
     leaves: HashMap<u64, Arc<LeafOwner<'static>>>,
     folds: HashMap<(u64, u64), Arc<FoldOwner>>,
+    shrinks: HashMap<u64, Arc<ShrinkOwner>>,
 }
 
 fn owners() -> std::sync::MutexGuard<'static, Owners> {
     static O: std::sync::OnceLock<Mutex<Owners>> = std::sync::OnceLock::new();
-    O.get_or_init(|| Mutex::new(Owners { airs: HashMap::new(), leaves: HashMap::new(), folds: HashMap::new() }))
+    O.get_or_init(|| Mutex::new(Owners { airs: HashMap::new(), leaves: HashMap::new(), folds: HashMap::new(), shrinks: HashMap::new() }))
         .lock()
         .unwrap()
 }
@@ -561,15 +562,22 @@ fn fold_level(level: &[Node], serial: bool) -> Result<Vec<Node>, E> {
     }
 }
 
+type ShrinkOwner = TrustedPreparedLayer<'static, Outer, Outer, BatchOnly, Backend, EXT>;
+
+/// The root re-proved small; its prepared circuit kept per kind of child, as the folds' are.
 #[tracing::instrument(skip_all, name = "shrink")]
 fn shrink(a: &Node) -> Result<Node, E> {
-    let owner = TrustedPreparedLayer::<_, _, BatchOnly, _, EXT>::new(
-        a.source(),
-        outer_config(ROOT.0, ROOT.1),
-        backend(),
-        ProveNextLayerParams::default(),
-    )
-    .map_err(err)?;
+    let cached = owners().shrinks.get(&a.kind).cloned();
+    let owner = match cached {
+        Some(o) => o,
+        None => {
+            let o = Arc::new(
+                ShrinkOwner::new(a.source(), outer_config(ROOT.0, ROOT.1), backend(), ProveNextLayerParams::default())
+                    .map_err(err)?,
+            );
+            owners().shrinks.entry(a.kind).or_insert(o).clone()
+        }
+    };
     let out = on_device(|| owner.prove(a.input())).map_err(err)?;
     let verifier = owner.verifier();
     let kind = verifier_kind(3, &verifier);
