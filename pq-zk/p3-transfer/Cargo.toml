@@ -35,3 +35,7 @@ d8 = []
 # a bigger blowup and fewer queries: still 128 proven bits at degree 8 (bench/soundness.py), smaller proofs
 blowup64 = ["d8"]
 blowup256 = ["d8"]
+
+[dev-dependencies]
+p3-blake3-air = "0.9.0-rc.2"
+pq-blake2s-air = { path = "../blake2s-air" }
