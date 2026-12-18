@@ -4,6 +4,11 @@ use pq_p3_block::*;
 
 fn main() {
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(4);
+    #[cfg(feature = "gpu")]
+    {
+        pq_p3_gpu::enable();
+        println!("LDEs and Merkle trees: pq-p3-gpu, {}", if pq_p3_gpu::is_gpu() { "on the GPU" } else { "its kernels on the CPU" });
+    }
     let shapes = [(1, 2), (2, 2), (1, 1), (2, 1)];
     let t = std::time::Instant::now();
     let leaves: Vec<Leaf> = (0..n)
@@ -22,6 +27,13 @@ fn main() {
     assert_eq!(root.statement, expected);
     verify(&root, &expected).unwrap();
     println!("block proof: {} bytes for {n} transfers; folding {prove:.1?}; check {:.1?}", proof_bytes(&root), t.elapsed());
+    #[cfg(feature = "gpu")]
+    {
+        let [lde, stage, tree, wait] = pq_p3_gpu::times();
+        println!("  pq-p3-gpu did {} LDEs ({lde:.1}s) and {} Merkle trees (rows gathered {stage:.1}s, C code {tree:.1}s); waiting for the GPU {wait:.1}s; {} matrices found on the card", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1, pq_p3_gpu::cache_hits());
+        let c = pq_p3_gpu::c_times();
+        println!("  in the C code: LDE copy in {:.1}s, kernels {:.1}s, copy out {:.1}s; trees copy in {:.1}s, kernels {:.1}s, copy out {:.1}s", c[0], c[1], c[2], c[3], c[4], c[5]);
+    }
     let sz = |v: Result<Vec<u8>, postcard::Error>| v.map(|v| v.len()).unwrap_or(0);
     let p = &root.proof;
     println!(

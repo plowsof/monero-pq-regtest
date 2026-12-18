@@ -124,3 +124,5 @@ __pycache__/
 !pq-zk/relation/src/bin/
 pq-zk/*/target-native/
 pq-zk/gpu-bench/target/
+pq-zk/*/target-gpu/
+pq-zk/p3-gpu/target/

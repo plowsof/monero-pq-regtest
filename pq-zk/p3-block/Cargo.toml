@@ -9,6 +9,7 @@ description = "One proof for a block's PQ transfers: the dedicated transfer STAR
 [dependencies]
 pq-p3-transfer = { path = "../p3-transfer" }
 pq-relation = { path = "../relation" }
+pq-p3-gpu = { path = "../p3-gpu", optional = true }
 p3-recursion = { git = "https://github.com/Plonky3/Plonky3-recursion", rev = "3a69ba61" }
 p3-circuit = { git = "https://github.com/Plonky3/Plonky3-recursion", rev = "3a69ba61" }
 p3-circuit-prover = { git = "https://github.com/Plonky3/Plonky3-recursion", rev = "3a69ba61" }
@@ -42,6 +43,9 @@ p3-whir = "0.9.0-rc.2"
 d8 = ["pq-p3-transfer/d8"]
 blowup64 = ["d8", "pq-p3-transfer/blowup64"]
 blowup256 = ["d8", "pq-p3-transfer/blowup256"]
+# LDEs and Merkle trees through pq-p3-gpu (on the CPU, to test, unless cuda); the proofs do not change
+gpu = ["dep:pq-p3-gpu"]
+cuda = ["gpu", "pq-p3-gpu/cuda"]
 
 [profile.release]
 opt-level = 3
@@ -55,3 +59,9 @@ p3-circuit-prover = { path = "../../../Plonky3-recursion/circuit-prover" }
 p3-poseidon-circuit-cols = { path = "../../../Plonky3-recursion/poseidon-circuit-cols" }
 p3-poseidon1-circuit-air = { path = "../../../Plonky3-recursion/poseidon1-circuit-air" }
 p3-poseidon2-circuit-air = { path = "../../../Plonky3-recursion/poseidon2-circuit-air" }
+
+# p3-dft and p3-merkle-tree with a hook each (pq-zk/vendor), for the gpu feature; unused without it.
+[patch.crates-io]
+p3-dft = { path = "../vendor/p3-dft" }
+p3-merkle-tree = { path = "../vendor/p3-merkle-tree" }
+p3-matrix = { path = "../vendor/p3-matrix" }

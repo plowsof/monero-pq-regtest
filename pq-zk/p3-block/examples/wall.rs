@@ -1,0 +1,126 @@
+//! Where the wall time goes: wall [N transfers] [same]
+//! Every 5 ms a sampler thread notes which spans the main thread is inside and how much CPU time the
+//! process used since the last sample. Per span (the innermost one open on the main thread, and the span
+//! path from the top) it prints the wall time and the average number of cores busy meanwhile.
+//! Work that the main thread hands to rayon counts against the span the main thread waits in.
+use pq_p3_block::*;
+use pq_p3_transfer::sample;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
+use tracing::span::{Attributes, Id};
+use tracing::Subscriber;
+use tracing_subscriber::layer::{Context, Layer};
+use tracing_subscriber::prelude::*;
+use tracing_subscriber::registry::LookupSpan;
+
+static STACK: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static STOP: AtomicBool = AtomicBool::new(false);
+
+struct Name(String);
+
+struct Main(ThreadId);
+
+impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Main {
+    fn on_new_span(&self, _: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
+        let span = ctx.span(id).unwrap();
+        let m = span.metadata();
+        let name = format!("{}::{}", m.target().split("::").next().unwrap(), m.name());
+        span.extensions_mut().insert(Name(name));
+    }
+    fn on_enter(&self, id: &Id, ctx: Context<'_, S>) {
+        if std::thread::current().id() == self.0 {
+            let span = ctx.span(id).unwrap();
+            let name = span.extensions().get::<Name>().unwrap().0.clone();
+            STACK.lock().unwrap().push(name);
+        }
+    }
+    fn on_exit(&self, _: &Id, _: Context<'_, S>) {
+        if std::thread::current().id() == self.0 {
+            STACK.lock().unwrap().pop();
+        }
+    }
+}
+
+/// CPU seconds this process used so far (user + system)
+fn cpu() -> f64 {
+    let s = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let after = s.rsplit(')').next().unwrap_or("");
+    let f: Vec<&str> = after.split_whitespace().collect();
+    // fields 14 and 15 of the line; after the name, state is the first
+    let t = |i: usize| f.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    (t(11) + t(12)) / 100.0
+}
+
+#[derive(Default, Clone, Copy)]
+struct Acc {
+    wall: f64,
+    cpu: f64,
+}
+
+fn main() {
+    let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+    tracing_subscriber::registry()
+        .with(Main(std::thread::current().id()).with_filter(tracing_subscriber::filter::LevelFilter::DEBUG))
+        .init();
+    #[cfg(feature = "gpu")]
+    {
+        pq_p3_gpu::enable();
+        println!("LDEs and Merkle trees: pq-p3-gpu, {}", if pq_p3_gpu::is_gpu() { "on the GPU" } else { "its kernels on the CPU" });
+    }
+
+    let sampler = std::thread::spawn(|| {
+        let mut inner: HashMap<String, Acc> = HashMap::new();
+        let mut path: HashMap<String, Acc> = HashMap::new();
+        let (mut t, mut c) = (Instant::now(), cpu());
+        while !STOP.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+            let stack = STACK.lock().unwrap().clone();
+            let (t2, c2) = (Instant::now(), cpu());
+            let (dw, dc) = ((t2 - t).as_secs_f64(), c2 - c);
+            (t, c) = (t2, c2);
+            let leaf = stack.last().cloned().unwrap_or_else(|| "(no span)".into());
+            let p = if stack.is_empty() { "(no span)".into() } else { stack.iter().take(5).cloned().collect::<Vec<_>>().join(" > ") };
+            for (m, k) in [(&mut inner, leaf), (&mut path, p)] {
+                let a = m.entry(k).or_default();
+                a.wall += dw;
+                a.cpu += dc;
+            }
+        }
+        (inner, path)
+    });
+
+    // "same" as the second argument: every transfer 1 in, 2 out; else four shapes in turn
+    let same = std::env::args().nth(2).as_deref() == Some("same");
+    let shapes = if same { [(1, 2); 4] } else { [(1, 2), (2, 2), (1, 1), (2, 1)] };
+    let t0 = Instant::now();
+    let leaves: Vec<Leaf> = (0..n)
+        .map(|i| {
+            let (a, b) = shapes[i % shapes.len()];
+            Leaf::prove(&sample::transfer(a, b, i as u64 + 1)).unwrap()
+        })
+        .collect();
+    let leaf_time = t0.elapsed();
+    let t1 = Instant::now();
+    let root = prove_block(&leaves, &mut |s| println!("  {s}")).unwrap();
+    let fold_time = t1.elapsed();
+    let wall = t0.elapsed().as_secs_f64();
+    STOP.store(true, Ordering::Relaxed);
+    let (inner, path) = sampler.join().unwrap();
+    println!("{n} transfer proofs {leaf_time:.1?}; block proof {} bytes, folding {fold_time:.1?}; wall {wall:.1}s", proof_bytes(&root));
+    #[cfg(feature = "gpu")]
+    {
+        let [lde, stage, tree, wait] = pq_p3_gpu::times();
+        println!("  pq-p3-gpu: {} LDEs ({lde:.1}s), {} trees (gathered {stage:.1}s, C {tree:.1}s), waiting for a slot {wait:.1}s (summed over threads), {} fell back to the CPU", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1, pq_p3_gpu::fallbacks());
+    }
+    for (title, m, rows) in [("innermost span open on the main thread", inner, 40), ("span path from the top (5 deep)", path, 60)] {
+        let mut v: Vec<_> = m.into_iter().collect();
+        v.sort_by(|a, b| b.1.wall.partial_cmp(&a.1.wall).unwrap());
+        println!("\n{title}\n{:>8} {:>6} {:>6}  span", "wall s", "wall%", "cores");
+        for (k, a) in v.iter().take(rows) {
+            println!("{:>8.1} {:>5.1}% {:>6.1}  {k}", a.wall, 100.0 * a.wall / wall, if a.wall > 0.0 { a.cpu / a.wall } else { 0.0 });
+        }
+    }
+}
