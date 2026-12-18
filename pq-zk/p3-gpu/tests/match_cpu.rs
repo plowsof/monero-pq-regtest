@@ -1,0 +1,120 @@
+//! Every kernel result must equal Plonky3's CPU result exactly. Without the cuda feature the kernels
+//! run on the CPU; with it, on the GPU (run there with `cargo test --release --features cuda`).
+
+use std::sync::Mutex;
+
+use p3_commit::Mmcs;
+use p3_dft::{Radix2DitParallel, TwoAdicSubgroupDft};
+use p3_field::{Field, PrimeCharacteristicRing};
+use p3_koala_bear::{default_koalabear_poseidon2_24, KoalaBear};
+use p3_matrix::bitrev::BitReversibleMatrix;
+use p3_matrix::dense::RowMajorMatrix;
+use p3_merkle_tree::{MerkleTreeHidingMmcs, MerkleTreeMmcs};
+use p3_symmetric::{PaddingFreeSponge, Permutation, TruncatedPermutation};
+use pq_p3_gpu::{Compress24, Hash24};
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
+
+type F = KoalaBear;
+type P = <F as Field>::Packing;
+
+// The hooks are global: one test at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn rand_mat(rng: &mut StdRng, h: usize, w: usize) -> RowMajorMatrix<F> {
+    RowMajorMatrix::new((0..h * w).map(|_| rng.random()).collect(), w)
+}
+
+#[test]
+fn permutation_matches() {
+    let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let perm = default_koalabear_poseidon2_24();
+    let mut rng = StdRng::seed_from_u64(1);
+    let mut states: Vec<[F; 24]> = (0..50).map(|_| core::array::from_fn(|_| rng.random())).collect();
+    states.push([F::ZERO; 24]);
+    let want: Vec<_> = states.iter().map(|s| perm.permute(*s)).collect();
+    pq_p3_gpu::permute_batch(&mut states);
+    assert!(states == want, "Poseidon2-24 differs");
+}
+
+#[test]
+fn lde_matches() {
+    let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    pq_p3_gpu::set_min_words(0);
+    let dft = Radix2DitParallel::<F>::default();
+    let mut rng = StdRng::seed_from_u64(2);
+    for &(log_h, w, added) in &[(0, 3, 1), (1, 1, 1), (3, 5, 1), (5, 7, 2), (8, 3, 3), (10, 2, 1), (6, 40, 2)] {
+        let mat = rand_mat(&mut rng, 1 << log_h, w);
+        let shift = F::GENERATOR;
+        pq_p3_gpu::disable();
+        let cpu = dft.coset_lde_batch(mat.clone(), added, shift).bit_reverse_rows();
+        let before = pq_p3_gpu::calls().0;
+        pq_p3_gpu::enable();
+        let gpu = dft.coset_lde_batch(mat, added, shift).bit_reverse_rows();
+        pq_p3_gpu::disable();
+        assert!(pq_p3_gpu::calls().0 > before, "the hook was not used");
+        assert!(cpu.values == gpu.values, "LDE differs at log_h {log_h}, width {w}, added {added}");
+    }
+}
+
+/// Heights on Plonky3's ladder ceil(max / 2^k), several matrices a height, widths around one rate.
+fn tree_inputs(rng: &mut StdRng) -> Vec<Vec<RowMajorMatrix<F>>> {
+    let shapes: &[&[(usize, usize)]] = &[
+        &[(64, 7)],
+        &[(64, 12)],
+        &[(64, 24), (64, 5)],
+        &[(64, 13), (32, 3), (16, 30), (16, 1), (4, 9)],
+        &[(48, 11), (24, 4), (12, 2), (3, 17)],
+        &[(1, 5)],
+        &[(2, 25), (1, 3)],
+        &[(256, 156), (128, 40), (32, 8)],
+    ];
+    shapes.iter().map(|s| s.iter().map(|&(h, w)| rand_mat(rng, h, w)).collect()).collect()
+}
+
+fn check<M: Mmcs<F>>(mmcs_cpu: &M, mmcs_gpu: &M, inputs: Vec<RowMajorMatrix<F>>)
+where
+    M::Commitment: PartialEq + core::fmt::Debug,
+    M::Proof: PartialEq + core::fmt::Debug,
+{
+    let max_h = inputs.iter().map(|m| m.values.len() / m.width).max().unwrap();
+    pq_p3_gpu::disable();
+    let (c_cpu, d_cpu) = mmcs_cpu.commit(inputs.clone());
+    let before = pq_p3_gpu::calls().1;
+    pq_p3_gpu::enable();
+    let (c_gpu, d_gpu) = mmcs_gpu.commit(inputs);
+    pq_p3_gpu::disable();
+    assert!(pq_p3_gpu::calls().1 > before, "the hook was not used");
+    assert_eq!(c_cpu, c_gpu, "commitment differs");
+    for i in [0, max_h / 3, max_h - 1] {
+        let a = mmcs_cpu.open_batch(i, &d_cpu);
+        let b = mmcs_gpu.open_batch(i, &d_gpu);
+        assert!(a.opened_values == b.opened_values, "opened rows differ at {i}");
+        assert_eq!(a.opening_proof, b.opening_proof, "Merkle path differs at {i}");
+    }
+}
+
+#[test]
+fn merkle_matches() {
+    let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    pq_p3_gpu::set_min_words(0);
+    let perm = default_koalabear_poseidon2_24();
+    let mut rng = StdRng::seed_from_u64(3);
+    for inputs in tree_inputs(&mut rng) {
+        for cap in [0, 1] {
+            let plain = || MerkleTreeMmcs::<P, P, Hash24, Compress24, 2, 12>::new(
+                PaddingFreeSponge::new(perm.clone()), TruncatedPermutation::new(perm.clone()), cap);
+            let max_h = inputs.iter().map(|m| m.values.len() / m.width).max().unwrap();
+            if max_h >= 2 << cap || cap == 0 {
+                check(&plain(), &plain(), inputs.clone());
+            }
+            // Salted, as the block prover's inner proofs: the same seed both times.
+            let salted = || MerkleTreeHidingMmcs::<P, P, Hash24, Compress24, StdRng, 2, 12, 4>::new(
+                PaddingFreeSponge::new(perm.clone()), TruncatedPermutation::new(perm.clone()), cap,
+                StdRng::seed_from_u64(9));
+            if max_h >= 2 << cap || cap == 0 {
+                check(&salted(), &salted(), inputs.clone());
+            }
+        }
+    }
+}

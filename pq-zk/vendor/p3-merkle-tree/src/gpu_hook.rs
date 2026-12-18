@@ -1,0 +1,57 @@
+//! Added to this copy of p3-merkle-tree (pq-zk/vendor): a hook that lets another crate hash a
+//! Merkle tree elsewhere, such as on a GPU. With no hook set nothing changes.
+//!
+//! The tree's shape (layers, arities, which matrices join which layer) is planned here as always;
+//! the hook only computes the digests, and must return exactly the layers the CPU code would:
+//! layer 0 hashes the rows of its matrices with the hasher, each layer above compresses `arity`
+//! children (the rest of the `N` slots zero) and, if it has matrices, compresses that with the
+//! hash of the matching row (zero past their height). Every layer is padded with zero digests.
+//! Field elements are passed as their 32-bit words (Montgomery form for MontyField31 fields).
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+/// One matrix, readable a band of rows at a time.
+pub struct HookMatrix<'a> {
+    pub height: usize,
+    pub width: usize,
+    /// Copy rows `first..first + out.len() / width` into `out`, row-major.
+    pub copy_rows: Box<dyn Fn(usize, &mut [u32]) + Sync + 'a>,
+}
+
+pub struct HookLayer<'a> {
+    /// Children folded into each node: 0 at the leaves.
+    pub arity: usize,
+    /// Nodes computed in this layer, before padding.
+    pub computed: usize,
+    /// Length of the layer after padding with zero digests.
+    pub padded: usize,
+    /// Matrices hashed into this layer, all of one height, in insertion order.
+    pub matrices: Vec<HookMatrix<'a>>,
+}
+
+/// `core::any::type_name` of every type the digests depend on.
+pub struct HookTypes {
+    pub field: &'static str,
+    pub digest_word: &'static str,
+    pub hasher: &'static str,
+    pub compressor: &'static str,
+    pub arity: usize,
+    pub digest_elems: usize,
+}
+
+/// Returns every layer, each `padded * digest_elems` words, or `None` to leave the work to the CPU code.
+pub type TreeHook = fn(&HookTypes, &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>>;
+
+static HOOK: AtomicUsize = AtomicUsize::new(0);
+
+/// Set the hook, or remove it with `None`.
+pub fn set_tree_hook(hook: Option<TreeHook>) {
+    HOOK.store(hook.map_or(0, |f| f as usize), Ordering::SeqCst);
+}
+
+pub(crate) fn hook() -> Option<TreeHook> {
+    let raw = HOOK.load(Ordering::SeqCst);
+    (raw != 0).then(|| unsafe { core::mem::transmute::<usize, TreeHook>(raw) })
+}

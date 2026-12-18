@@ -804,8 +804,6 @@ dependencies = [
 [[package]]
 name = "p3-dft"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17bacf8fba4636e78e56fb82cd52594c1980d43231e2506985c2eed24fa4da1c"
 dependencies = [
  "itertools",
  "p3-field",
@@ -973,8 +971,6 @@ dependencies = [
 [[package]]
 name = "p3-merkle-tree"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76c3255f4483fff346c8d6cd390b3ce585af080acdd14ed550462cd34c59e836"
 dependencies = [
  "itertools",
  "p3-commit",
@@ -1391,6 +1387,7 @@ dependencies = [
  "p3-uni-stark",
  "p3-whir",
  "postcard",
+ "pq-p3-gpu",
  "pq-p3-transfer",
  "pq-relation",
  "rand",
@@ -1399,6 +1396,19 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "pq-p3-gpu"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "p3-dft",
+ "p3-field",
+ "p3-koala-bear",
+ "p3-merkle-tree",
+ "p3-symmetric",
+ "rayon",
 ]
 
 [[package]]
