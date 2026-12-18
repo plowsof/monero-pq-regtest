@@ -14,9 +14,9 @@
 //! | +0 | apk | kps | kgi | 0 |
 //! | +1 | owner (saved) | row above | rho | 0 |
 //! | +2 | amount in | r | 0 | amount limbs |
-//! | +3 | leaf | saved owner | row above | 0 |
+//! | +3 | leaf (saved) | saved owner | row above | 0 |
 //! | +4..+35 | node, level 0..31 | row above, or sibling | the other | 0 |
-//! | +36 | key image | kgi | 0 | index low 16 bits, high 16 bits |
+//! | +36 | key image | kgi | saved leaf | 0 |
 //! | +37..+39 | limbs 1 to 3 of the amount in, 16 bits each (limb 0 is checked on its own row) | | | |
 //! | for each output: | amount out, then its limbs 1 to 3 | r | 0 | amount limbs |
 //! | then 3 rows | balance check, one 16-bit limb carry a row | | | |
@@ -90,9 +90,7 @@ const B_LIMB: usize = 5 + DEPTH;
 const C_K: usize = P2W;
 const C_G: usize = C_K + D;
 const C_BIT: usize = C_G + D;
-const C_IDX_LO: usize = C_BIT + 1;
-const C_IDX_HI: usize = C_IDX_LO + 1;
-const C_SAVED: usize = C_IDX_HI + 1;
+const C_SAVED: usize = C_BIT + 1;
 const C_ACC: usize = C_SAVED + D;
 // 16 bits: of one amount limb, or of one carry (6 bits) on the balance rows
 const C_BITS: usize = C_ACC + 4;
@@ -117,15 +115,13 @@ const N_APK: usize = 10;
 const N_OWNER: usize = 11;
 const N_LEAF: usize = 12;
 const N_NODE: usize = 13;
-const N_POW_LO: usize = 14;
-const N_POW_HI: usize = 15;
-const S_LIMB: usize = 16;
-const S_SHIFT: usize = 17;
-const N_AMOUNT: usize = 18;
-const S_BAL0: usize = 19;
-const S_BAL1: usize = 20;
-const S_BAL2: usize = 21;
-const S_TARGETS: usize = 22;
+const S_LIMB: usize = 14;
+const S_SHIFT: usize = 15;
+const N_AMOUNT: usize = 16;
+const S_BAL0: usize = 17;
+const S_BAL1: usize = 18;
+const S_BAL2: usize = 19;
+const S_TARGETS: usize = 20;
 
 // public values
 const PV_ROOT: usize = 0;
@@ -299,7 +295,15 @@ impl Transfer {
             pq_root: self.pq_root,
             fee: self.fee,
             notes_hash: self.notes_hash,
-            key_images: self.inputs.iter().map(|i| p2::to_bytes(&p2::key_image(&r(&i.image_key), i.leaf_index))).collect(),
+            key_images: self
+                .inputs
+                .iter()
+                .map(|i| {
+                    let owner = p2::owner_commitment(&p2::apk(&r(&i.spend_key), &r(&i.image_key)), &r(&i.rho));
+                    let leaf = p2::leaf(&owner, &p2::amount_commitment(i.amount, &r(&i.randomness)));
+                    p2::to_bytes(&p2::key_image(&r(&i.image_key), &leaf))
+                })
+                .collect(),
             outputs: self
                 .outputs
                 .iter()
@@ -334,6 +338,7 @@ impl Transfer {
 
         let mut inputs: Vec<[F; W]> = Vec::with_capacity(rows);
         let mut owners = Vec::new();
+        let mut leaves = Vec::new();
         for i in &this.inputs {
             let (k, g) = (r(&i.spend_key), r(&i.image_key));
             let apk = p2::apk(&k, &g);
@@ -350,14 +355,12 @@ impl Transfer {
                 inputs.push(state(p2::TAG_NODE, &a, &b, &Z7));
                 cur = p2::node(&a, &b);
             }
-            let mut c = Z7;
-            c[0] = i.leaf_index & 0xffff;
-            c[1] = i.leaf_index >> 16;
-            inputs.push(state(p2::TAG_KEY_IMAGE, &g, &Z, &c));
+            inputs.push(state(p2::TAG_KEY_IMAGE, &g, &p2::leaf(&owner, &amount_c), &Z7));
             for _ in 0..3 {
                 inputs.push([F::ZERO; W]);
             }
             owners.push(owner);
+            leaves.push(p2::leaf(&owner, &amount_c));
         }
         for o in &this.outputs {
             inputs.push(state(p2::TAG_AMOUNT, &r(&o.randomness), &Z, &p2::limbs(o.amount)));
@@ -370,7 +373,6 @@ impl Transfer {
         }
 
         let mut values = vec![F::ZERO; rows * WIDTH];
-        let (mut idx_lo, mut idx_hi) = (0u32, 0u32);
         let mut saved = Z;
         let (mut k, mut g) = (Z, Z);
         let mut acc = [0i64; 4];
@@ -385,26 +387,17 @@ impl Transfer {
             if in_block && at == B_APK {
                 k = r(&this.inputs[input].spend_key);
                 g = r(&this.inputs[input].image_key);
-                idx_lo = 0;
-                idx_hi = 0;
             }
             if in_block && (B_NODE..B_NODE + DEPTH).contains(&at) {
                 let level = at - B_NODE;
                 let bit = (this.inputs[input].leaf_index >> level) & 1;
                 v[C_BIT] = F::from_u32(bit);
-                if level < 16 {
-                    idx_lo += bit << level;
-                } else {
-                    idx_hi += bit << (level - 16);
-                }
             }
             for t in 0..D {
                 v[C_K + t] = F::from_u32(k[t]);
                 v[C_G + t] = F::from_u32(g[t]);
                 v[C_SAVED + t] = F::from_u32(saved[t]);
             }
-            v[C_IDX_LO] = F::from_u32(idx_lo);
-            v[C_IDX_HI] = F::from_u32(idx_hi);
             for j in 0..4 {
                 v[C_ACC + j] = F::from_i64(acc[j]);
             }
@@ -455,6 +448,9 @@ impl Transfer {
             }
             if in_block && at == B_OWNER {
                 saved = owners[input];
+            }
+            if in_block && at == B_LEAF {
+                saved = leaves[input];
             }
             // both rows of the permutation carry the other columns; the second has the amounts after this one
             let (pa, pb) = permutation_rows(inputs[row]);
@@ -527,16 +523,12 @@ impl BaseAir<F> for TransferAir {
             set(base + B_AMOUNT, S_SIGN, F::ONE);
             set(base + B_AMOUNT, S_TAG, F::from_u32(p2::TAG_AMOUNT));
             set(base + B_LEAF, S_LEAF, F::ONE);
+            set(base + B_LEAF, S_SAVE, F::ONE);
             set(base + B_LEAF, S_TAG, F::from_u32(p2::TAG_LEAF));
             for level in 0..DEPTH {
                 let row = base + B_NODE + level;
                 set(row, S_NODE, F::ONE);
                 set(row, S_TAG, F::from_u32(p2::TAG_NODE));
-                if level < 16 {
-                    set(row - 1, N_POW_LO, F::from_u32(1 << level));
-                } else {
-                    set(row - 1, N_POW_HI, F::from_u32(1 << (level - 16)));
-                }
             }
             set(base + B_NODE + DEPTH - 1, S_ROOT, F::ONE);
             set(base + B_KEY_IMAGE, S_KEY_IMAGE, F::ONE);
@@ -575,7 +567,7 @@ impl BaseAir<F> for TransferAir {
         // first row: what reads the permutation's input; second: what reads its output or the next permutation
         let first = [S_APK, S_OWNER, S_AMOUNT, S_LEAF, S_NODE, S_KEY_IMAGE, S_SIGN, S_TAG, S_LIMB];
         let second =
-            [S_ROOT, S_SAVE, N_APK, N_OWNER, N_LEAF, N_NODE, N_POW_LO, N_POW_HI, S_SHIFT, N_AMOUNT, S_BAL0, S_BAL1, S_BAL2];
+            [S_ROOT, S_SAVE, N_APK, N_OWNER, N_LEAF, N_NODE, S_SHIFT, N_AMOUNT, S_BAL0, S_BAL1, S_BAL2];
         let mut out = vec![F::ZERO; 2 * rows * pw];
         for row in 0..rows {
             let src = &v[row * pw..(row + 1) * pw];
@@ -683,8 +675,6 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         for j in 0..4 {
             builder.when_first_row().assert_zero(col(C_ACC + j));
         }
-        builder.when_first_row().assert_zero(col(C_IDX_LO));
-        builder.when_first_row().assert_zero(col(C_IDX_HI));
 
         // apk = H(kps, kgi); unused inputs are zero
         for i in 0..D {
@@ -713,14 +703,12 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
         for i in C0 + 4..TAG {
             builder.when(sel(S_AMOUNT)).assert_zero(inp[i].clone());
         }
-        // key image = H(kgi, leaf index), the index that the Merkle path's bits make
+        // key image = H(kgi, leaf), the leaf saved on its row; it does not depend on the leaf's place in the tree
         for i in 0..D {
             builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[i].clone(), col(C_G + i));
-            builder.when(sel(S_KEY_IMAGE)).assert_zero(inp[B0 + i].clone());
+            builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[B0 + i].clone(), col(C_SAVED + i));
         }
-        builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[C0].clone(), col(C_IDX_LO));
-        builder.when(sel(S_KEY_IMAGE)).assert_eq(inp[C0 + 1].clone(), col(C_IDX_HI));
-        for i in C0 + 2..TAG {
+        for i in C0..TAG {
             builder.when(sel(S_KEY_IMAGE)).assert_zero(inp[i].clone());
         }
 
@@ -817,8 +805,6 @@ impl<AB: AirBuilder<F = F>> Air<AB> for TransferAir {
             t.assert_zero(sel(N_LEAF) * (inp_next[B0 + i].clone() - out[i].clone()));
         }
         // the leaf index from the path's bits, from zero at each input
-        t.assert_eq(col_next(C_IDX_LO), keep.clone() * col(C_IDX_LO) + sel(N_POW_LO) * col_next(C_BIT));
-        t.assert_eq(col_next(C_IDX_HI), keep * col(C_IDX_HI) + sel(N_POW_HI) * col_next(C_BIT));
         // amounts in minus amounts out, by limb
         for j in 0..4 {
             t.assert_eq(col_next(C_ACC + j), col(C_ACC + j) + sel(S_SIGN) * inp[C0 + j].clone());

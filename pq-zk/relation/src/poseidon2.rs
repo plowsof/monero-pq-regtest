@@ -130,13 +130,13 @@ pub fn leaf(owner: &Digest, amount_c: &Digest) -> Digest {
 pub fn node(left: &Digest, right: &Digest) -> Digest {
     hash(TAG_NODE, left, right, &Z7)
 }
-/// One key image per output: the leaf index (below 2^32) fixes the output, the generate-image key kgi the owner.
-/// kgi alone makes key images, so a view-all wallet sees spends; spending also needs kps.
-pub fn key_image(k: &Digest, index: u32) -> Digest {
-    let mut c = Z7;
-    c[0] = index & 0xffff;
-    c[1] = index >> 16;
-    hash(TAG_KEY_IMAGE, k, &Z, &c)
+/// One key image per output: the leaf (its owner and amount commitments) fixes the output, the generate-image key
+/// kgi the owner. It does not depend on where the output sits in the tree, so a transaction can spend an output that
+/// is not in the tree yet (chaining, pre-signed transactions). kgi alone makes key images, so a view-all wallet sees
+/// spends; spending also needs kps. Two outputs with the same leaf would share a key image: wallets bind each
+/// output's randomness to the transaction's input context, so a sender cannot repeat a leaf.
+pub fn key_image(k: &Digest, leaf: &Digest) -> Digest {
+    hash(TAG_KEY_IMAGE, k, leaf, &Z7)
 }
 
 /// 48 bytes on the wire to a digest: 12 little-endian u32, each below p (None otherwise).
@@ -195,6 +195,6 @@ mod tests {
     #[test]
     fn domains_differ() {
         let k: Digest = [5; DIGEST];
-        assert_ne!(apk(&k, &k), key_image(&k, 0));
+        assert_ne!(apk(&k, &k), key_image(&k, &k));
     }
 }
