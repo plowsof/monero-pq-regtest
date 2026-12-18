@@ -1,4 +1,4 @@
-//! Where the wall time goes: wall [N transfers]
+//! Where the wall time goes: wall [N transfers] [same]
 //! Every 5 ms a sampler thread notes which spans the main thread is inside and how much CPU time the
 //! process used since the last sample. Per span (the innermost one open on the main thread, and the span
 //! path from the top) it prints the wall time and the average number of cores busy meanwhile.
@@ -92,7 +92,9 @@ fn main() {
         (inner, path)
     });
 
-    let shapes = [(1, 2), (2, 2), (1, 1), (2, 1)];
+    // "same" as the second argument: every transfer 1 in, 2 out; else four shapes in turn
+    let same = std::env::args().nth(2).as_deref() == Some("same");
+    let shapes = if same { [(1, 2); 4] } else { [(1, 2), (2, 2), (1, 1), (2, 1)] };
     let t0 = Instant::now();
     let leaves: Vec<Leaf> = (0..n)
         .map(|i| {

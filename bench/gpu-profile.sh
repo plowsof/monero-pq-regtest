@@ -38,16 +38,21 @@ nvcc --version | tail -1
 
 step build
 B=/root/pq-zk/p3-block
-(cd $B && CARGO_TARGET_DIR=t-cpu cargo build -q --release --features d8 --example wall) || echo "CPU build FAILED"
+(cd $B && CARGO_TARGET_DIR=t-cpu cargo build -q --release --features d8 --example wall --bin pq-p3-block) || echo "CPU build FAILED"
 (cd $B && CARGO_TARGET_DIR=t-gpu cargo build -q --release --features d8,cuda --example wall) || echo "GPU build FAILED"
 
+step "the block proof checks, 8 transfers"
+$B/t-cpu/release/pq-p3-block 8 2>&1 | grep -E "block proof|check|panicked|error"
+
+# FOLD_SERIAL=1: one circuit at a time; without it the pairs of a level are proved at once
 run() {
-	step "$1, $2 transfers"
-	FOLD_SERIAL=1 /usr/bin/time -f "wall %e s, peak %M KB" timeout 1200 $B/t-$1/release/examples/wall $2 2>&1 | tee "$OUT/wall-$1-$2.txt"
+	step "$1, $2 transfers, $3"
+	env $3 /usr/bin/time -f "wall %e s, peak %M KB" timeout 1200 $B/t-$1/release/examples/wall $2 2>&1 | tee "$OUT/wall-$1-$2-${3%%=*}.txt"
 }
-run gpu 2
-run gpu 42
-run cpu 42
+run cpu 42 FOLD_SERIAL=1
+run gpu 42 FOLD_SERIAL=1
+run cpu 42 PARALLEL=1
+run gpu 42 PARALLEL=1
 
 step DONE
 touch "$OUT/DONE"

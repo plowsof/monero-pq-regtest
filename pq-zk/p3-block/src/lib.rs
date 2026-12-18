@@ -93,13 +93,17 @@ pub const FOLD: (u32, u32) = (2, 114);
 pub const ROOT: (u32, u32) = (4, 58);
 
 #[cfg(not(feature = "d8"))]
-fn backend() -> p3_recursion::FriRecursionBackendForExt<4> {
+type Backend = p3_recursion::FriRecursionBackendForExt<4>;
+#[cfg(not(feature = "d8"))]
+fn backend() -> Backend {
     FriRecursionBackend::<16, 8>::new(Poseidon2Config::KOALA_BEAR_D4_W16).for_extension_degree::<4>()
 }
 /// Degree 8 hashes with the base-field width-24 Poseidon2 table, challenger included (as the library's degree 5
 /// does with width 16).
 #[cfg(feature = "d8")]
-fn backend() -> p3_recursion::FriRecursionBackendD8<WIDTH, RATE> {
+type Backend = p3_recursion::FriRecursionBackendD8<WIDTH, RATE>;
+#[cfg(feature = "d8")]
+fn backend() -> Backend {
     FriRecursionBackend::<WIDTH, RATE>::new_d8(Poseidon2Config::KOALA_BEAR_D1_W24)
 }
 
@@ -210,6 +214,8 @@ pub struct Leaf {
     pub proof: Proof<Inner>,
     pub statement: Vec<F>,
     commit: Commit,
+    /// Leaves of one kind (same shape, so the same preprocessed commitment) share a circuit.
+    kind: u64,
 }
 
 impl Leaf {
@@ -222,12 +228,9 @@ impl Leaf {
         let proof: Proof<Inner> = recode(&proof)?;
         let shape = pq_p3_transfer::Shape { inputs: public.key_images.len(), outputs: public.outputs.len() };
         let key = prover::compute_key(shape).map_err(err)?;
-        Ok(Leaf {
-            air: TransferAir::new(shape, None),
-            proof,
-            statement: public_values(&public).ok_or("statement")?,
-            commit: recode(&key.commitment)?,
-        })
+        let commit: Commit = recode(&key.commitment)?;
+        let kind = kind_of(&[0, shape.inputs as u64, shape.outputs as u64]);
+        Ok(Leaf { air: TransferAir::new(shape, None), proof, statement: public_values(&public).ok_or("statement")?, commit, kind })
     }
 
     pub fn prove(t: &Transfer) -> Result<Self, String> {
@@ -259,6 +262,16 @@ pub struct Node {
     pub proof: BatchStarkProof<Outer>,
     pub verifier: CircuitVerifier<Outer>,
     pub statement: Vec<F>,
+    /// Which circuit made the proof: nodes of the same kind have the same verifier, so one prepared circuit
+    /// folds every pair of the same two kinds.
+    pub kind: u64,
+}
+
+fn kind_of(parts: &[u64]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    parts.hash(&mut h);
+    h.finish()
 }
 
 impl Node {
@@ -275,8 +288,10 @@ fn err(e: impl std::fmt::Debug) -> E {
     format!("{e:?}")
 }
 
-fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
-    let owner = TrustedPreparedLayer::<_, _, TransferAir, _, EXT>::new_derived(
+type LeafOwner<'a> = TrustedPreparedLayer<'a, Inner, Outer, TransferAir, Backend, EXT>;
+
+fn leaf_owner(a: &Leaf) -> Result<LeafOwner<'_>, E> {
+    TrustedPreparedLayer::new_derived(
         a.source(),
         outer_config(FOLD.0, FOLD.1),
         backend(),
@@ -284,7 +299,14 @@ fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
         chain_layout().statement_schema(),
         link_in_circuit,
     )
-    .map_err(err)?;
+    .map_err(err)
+}
+
+fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
+    chain_leaf_with(&leaf_owner(a)?, a, prev)
+}
+
+fn chain_leaf_with(owner: &LeafOwner<'_>, a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
     let private: Vec<Challenge> = prev.iter().map(|&v| Challenge::from(v)).collect();
     let out = owner.prove_with_private(a.input(), &private).map_err(err)?;
     let next = link(prev, &a.statement);
@@ -292,7 +314,28 @@ fn chain_leaf(a: &Leaf, prev: &[F; CHAIN]) -> Result<Node, E> {
         proof: out.0,
         verifier: owner.verifier(),
         statement: [&prev[..], &next[..], &[F::ONE]].concat(),
+        kind: a.kind,
     })
+}
+
+/// Each leaf checked and chained to the one before; one prepared circuit per kind of leaf.
+fn chain_leaves(leaves: &[Leaf], prevs: &[[F; CHAIN]], serial: bool) -> Result<Vec<Node>, E> {
+    use rayon::prelude::*;
+    let mut kinds: Vec<u64> = leaves.iter().map(|l| l.kind).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let firsts: Vec<&Leaf> = kinds.iter().map(|k| leaves.iter().find(|l| l.kind == *k).unwrap()).collect();
+    let owners: Vec<LeafOwner<'_>> = if serial {
+        firsts.iter().map(|l| leaf_owner(l)).collect::<Result<_, _>>()?
+    } else {
+        firsts.par_iter().map(|l| leaf_owner(l)).collect::<Result<_, _>>()?
+    };
+    let one = |(l, p): (&Leaf, &[F; CHAIN])| chain_leaf_with(&owners[kinds.binary_search(&l.kind).unwrap()], l, p);
+    if serial {
+        leaves.iter().zip(prevs).map(one).collect()
+    } else {
+        leaves.par_iter().zip(prevs.par_iter()).map(one).collect()
+    }
 }
 
 /// A mempool bundle (a block-style proof of some transfers, its chain from zero) as one link of a block's chain.
@@ -313,6 +356,7 @@ fn bundle_link(bundle: &Node, prev: &[F; CHAIN]) -> Result<Node, E> {
         proof: out.0,
         verifier: owner.verifier(),
         statement: [&prev[..], &next[..], &[bundle.statement[2 * CHAIN]]].concat(),
+        kind: kind_of(&[1, bundle.kind]),
     })
 }
 
@@ -339,7 +383,7 @@ pub fn prove_block_from_bundles(bundles: &[Node], log: &mut dyn FnMut(String)) -
     while level.len() > 1 {
         let t = std::time::Instant::now();
         let odd = if level.len() % 2 == 1 { level.pop() } else { None };
-        let mut next: Vec<Node> = level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?;
+        let mut next: Vec<Node> = fold_level(&level, false)?;
         next.extend(odd);
         level = next;
         log(format!("folded to {}: {:.1?}{}", level.len(), t.elapsed(), rows(&level)));
@@ -350,8 +394,11 @@ pub fn prove_block_from_bundles(bundles: &[Node], log: &mut dyn FnMut(String)) -
     Ok(root)
 }
 
-fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
-    let owner = TrustedPreparedAggregation::<_, _, BatchOnly, BatchOnly, _, EXT>::new_state_transition(
+type FoldOwner =
+    TrustedPreparedAggregation<'static, 'static, Outer, Outer, BatchOnly, BatchOnly, Backend, EXT>;
+
+fn fold_owner(a: &Node, b: &Node) -> Result<FoldOwner, E> {
+    TrustedPreparedAggregation::new_state_transition(
         a.source(),
         b.source(),
         outer_config(FOLD.0, FOLD.1),
@@ -359,11 +406,39 @@ fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
         ProveNextLayerParams::default(),
         chain_layout(),
     )
-    .map_err(err)?;
+    .map_err(err)
+}
+
+fn fold_nodes(a: &Node, b: &Node) -> Result<Node, E> {
+    fold_with(&fold_owner(a, b)?, a, b)
+}
+
+fn fold_with(owner: &FoldOwner, a: &Node, b: &Node) -> Result<Node, E> {
     let out = owner.prove(a.input(), b.input()).map_err(err)?;
     let n = a.statement[2 * CHAIN] + b.statement[2 * CHAIN];
     let statement = [&a.statement[..CHAIN], &b.statement[CHAIN..2 * CHAIN], &[n]].concat();
-    Ok(Node { proof: out.0, verifier: owner.verifier(), statement })
+    Ok(Node { proof: out.0, verifier: owner.verifier(), statement, kind: kind_of(&[2, a.kind, b.kind]) })
+}
+
+/// The pairs of a level folded; one prepared circuit per pair of kinds.
+fn fold_level(level: &[Node], serial: bool) -> Result<Vec<Node>, E> {
+    use rayon::prelude::*;
+    let pairs: Vec<&[Node]> = level.chunks(2).collect();
+    let mut keys: Vec<(u64, u64)> = pairs.iter().map(|c| (c[0].kind, c[1].kind)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let firsts: Vec<&[Node]> = keys.iter().map(|k| *pairs.iter().find(|c| (c[0].kind, c[1].kind) == *k).unwrap()).collect();
+    let owners: Vec<FoldOwner> = if serial {
+        firsts.iter().map(|c| fold_owner(&c[0], &c[1])).collect::<Result<_, _>>()?
+    } else {
+        firsts.par_iter().map(|c| fold_owner(&c[0], &c[1])).collect::<Result<_, _>>()?
+    };
+    let one = |c: &&[Node]| fold_with(&owners[keys.binary_search(&(c[0].kind, c[1].kind)).unwrap()], &c[0], &c[1]);
+    if serial {
+        pairs.iter().map(one).collect()
+    } else {
+        pairs.par_iter().map(one).collect()
+    }
 }
 
 fn shrink(a: &Node) -> Result<Node, E> {
@@ -375,7 +450,7 @@ fn shrink(a: &Node) -> Result<Node, E> {
     )
     .map_err(err)?;
     let out = owner.prove(a.input()).map_err(err)?;
-    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: a.statement.clone() })
+    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: a.statement.clone(), kind: kind_of(&[3, a.kind]) })
 }
 
 /// One proof for all the leaves, in order. The leaves, and then each level's pairs, are proved in parallel.
@@ -391,7 +466,6 @@ pub fn chain_end(statement: &[F]) -> [F; CHAIN] {
 
 /// A block proof whose chain starts at `start` (the previous block's end).
 pub fn prove_block_from(start: [F; CHAIN], leaves: &[Leaf], log: &mut dyn FnMut(String)) -> Result<Node, E> {
-    use rayon::prelude::*;
     if leaves.is_empty() {
         return Err("no transfers".into());
     }
@@ -404,20 +478,12 @@ pub fn prove_block_from(start: [F; CHAIN], leaves: &[Leaf], log: &mut dyn FnMut(
     }
     // FOLD_SERIAL=1: one circuit at a time (each still proved on every thread), for comparison
     let serial = std::env::var("FOLD_SERIAL").is_ok();
-    let mut level: Vec<Node> = if serial {
-        leaves.iter().zip(&prevs).map(|(l, p)| chain_leaf(l, p)).collect::<Result<_, _>>()?
-    } else {
-        leaves.par_iter().zip(prevs.par_iter()).map(|(l, p)| chain_leaf(l, p)).collect::<Result<_, _>>()?
-    };
+    let mut level: Vec<Node> = chain_leaves(leaves, &prevs, serial)?;
     log(format!("{} transfer proofs checked and chained: {:.1?}{}", leaves.len(), t.elapsed(), rows(&level)));
     while level.len() > 1 {
         let t = std::time::Instant::now();
         let odd = if level.len() % 2 == 1 { level.pop() } else { None };
-        let mut next: Vec<Node> = if serial {
-            level.chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?
-        } else {
-            level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?
-        };
+        let mut next: Vec<Node> = fold_level(&level, serial)?;
         next.extend(odd);
         level = next;
         log(format!("folded to {}: {:.1?}{}", level.len(), t.elapsed(), rows(&level)));
@@ -472,7 +538,6 @@ impl Accumulator {
 /// transfer of the range, so the block proofs can be dropped. Pairs are folded in parallel, then the root is
 /// re-proved small. Blocks out of order, or not chained, cannot be folded.
 pub fn prove_range(blocks: Vec<Node>, log: &mut dyn FnMut(String)) -> Result<Node, E> {
-    use rayon::prelude::*;
     if blocks.is_empty() {
         return Err("no blocks".into());
     }
@@ -485,7 +550,7 @@ pub fn prove_range(blocks: Vec<Node>, log: &mut dyn FnMut(String)) -> Result<Nod
     while level.len() > 1 {
         let t = std::time::Instant::now();
         let odd = if level.len() % 2 == 1 { level.pop() } else { None };
-        let mut next: Vec<Node> = level.par_chunks(2).map(|c| fold_nodes(&c[0], &c[1])).collect::<Result<_, _>>()?;
+        let mut next: Vec<Node> = fold_level(&level, false)?;
         next.extend(odd);
         level = next;
         log(format!("blocks folded to {}: {:.1?}{}", level.len(), t.elapsed(), rows(&level)));
