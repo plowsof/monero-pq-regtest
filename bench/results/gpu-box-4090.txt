@@ -1,0 +1,185 @@
+CPU with and without AVX2, and a GPU, on one rented box: RTX 4090 24 GB + AMD EPYC 7B13 (Zen 3, AVX2, no AVX-512),
+17.5 CPUs allotted (RAYON_NUM_THREADS=18), vast.ai, 2026-12-18. Script: bench/gpu-box.sh, then the extra runs below.
+plain = default build; native = RUSTFLAGS="-C target-cpu=native". Our prover runs on the CPU only.
+ICICLE's GPU backend needs a licence from Ingonyama's server, which refused connections, so its GPU lines failed;
+the GPU figures come from OpenVM's open-source CUDA code (stark-backend, Apache-2.0).
+
+=== 01:29:56 machine
+name, memory.total [MiB], driver_version
+NVIDIA GeForce RTX 4090, 24564 MiB, 580.105.08
+CPU(s):                                  256
+Model name:                              AMD EPYC 7B13 64-Core Processor
+Thread(s) per core:                      2
+has avx2
+no avx512f
+               total        used        free      shared  buff/cache   available
+Mem:            1007          40         215           1         751         960
+=== 01:29:56 tools
+debconf: delaying package configuration, since apt-utils is not installed
+info: downloading installer
+warn: it looks like you have an existing rustup settings file at:
+warn: /root/.rustup/settings.toml
+info: profile set to minimal
+info: default host tuple is x86_64-unknown-linux-gnu
+warn: Updating existing toolchain, profile choice will be ignored
+info: syncing channel updates for stable-x86_64-unknown-linux-gnu
+info: default toolchain set to stable-x86_64-unknown-linux-gnu
+babybear
+babykoala
+bls12_377
+bls12_381
+bn254
+bw6_761
+cuda
+goldilocks
+grumpkin
+koalabear
+m31
+stark252
+=== 01:30:51 build
+error: linking with `cc` failed: exit status: 1
+          collect2: error: ld returned 1 exit status
+gpu-bench build FAILED
+=== 01:36:43 transfer proof, one thread (wallet)
+-- plain
+blowup  16, 58 queries, 2^9 rows: proof 264111 bytes, made in 1.48 s, checked in 26.2 ms (best of 3)
+  peak 43932 KB
+-- native
+blowup  16, 58 queries, 2^9 rows: proof 268047 bytes, made in 0.25 s, checked in 19.0 ms (best of 3)
+  peak 43680 KB
+-- plain
+blowup  64, 38 queries, 2^9 rows: proof 215923 bytes, made in 5.52 s, checked in 10.5 ms (best of 3)
+  peak 162460 KB
+-- native
+blowup  64, 38 queries, 2^9 rows: proof 215059 bytes, made in 0.87 s, checked in 6.5 ms (best of 3)
+  peak 162712 KB
+=== 01:37:10 block proof of 2 transfers, every thread
+-- plain
+2 transfer proofs, 526126 bytes: 448.8ms
+  2 transfer proofs checked and chained: 2.1s, tables up to 2^14 rows
+  folded to 1: 12.0s, tables up to 2^18 rows
+  root re-proved small: 19.2s, tables up to 2^17 rows
+block proof: 722060 bytes for 2 transfers; folding 33.3s; check 33.6ms
+  parts: stark 721778 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 728536
+  table 0: 2^9 rows, width 8, permutation 16
+  table 1: 2^8 rows, width 8, permutation 16
+  table 2: 2^17 rows, width 152, permutation 80
+  table 3: 2^16 rows, width 240, permutation 160
+  table 4: 2^13 rows, width 8, permutation 80
+  table 5: 2^0 rows, width 25, permutation 208
+refused for a changed statement
+wall 33.95 s, peak 6665216 KB
+-- native
+2 transfer proofs, 523534 bytes: 227.7ms
+  2 transfer proofs checked and chained: 818.6ms, tables up to 2^14 rows
+  folded to 1: 5.6s, tables up to 2^18 rows
+  root re-proved small: 6.1s, tables up to 2^17 rows
+block proof: 719852 bytes for 2 transfers; folding 12.6s; check 21.8ms
+  parts: stark 719570 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 726328
+  table 0: 2^9 rows, width 8, permutation 16
+  table 1: 2^8 rows, width 8, permutation 16
+  table 2: 2^17 rows, width 152, permutation 80
+  table 3: 2^16 rows, width 240, permutation 160
+  table 4: 2^13 rows, width 8, permutation 80
+  table 5: 2^0 rows, width 25, permutation 208
+refused for a changed statement
+wall 12.89 s, peak 6648192 KB
+=== 01:37:57 block proof of 42 transfers (a full block), every thread, one circuit at a time
+42 transfer proofs, 11125254 bytes: 4.9s
+  42 transfer proofs checked and chained: 26.3s, tables up to 2^14 rows
+  folded to 21: 107.5s, tables up to 2^18 rows
+  folded to 11: 63.1s, tables up to 2^18 rows
+  folded to 6: 30.0s, tables up to 2^18 rows
+  folded to 3: 17.5s, tables up to 2^18 rows
+  folded to 2: 6.1s, tables up to 2^18 rows
+  folded to 1: 6.0s, tables up to 2^18 rows
+  root re-proved small: 5.5s, tables up to 2^17 rows
+block proof: 719708 bytes for 42 transfers; folding 262.0s; check 23.7ms
+  parts: stark 719426 | non-primitive tables 175 (3 entries, 25 public values) | rest (common data, sizes) 107 | artifact 726184
+  table 0: 2^9 rows, width 8, permutation 16
+  table 1: 2^8 rows, width 8, permutation 16
+  table 2: 2^17 rows, width 152, permutation 80
+  table 3: 2^16 rows, width 240, permutation 160
+  table 4: 2^13 rows, width 8, permutation 80
+  table 5: 2^0 rows, width 25, permutation 208
+refused for a changed statement
+wall 267.23 s, peak 7204968 KB
+=== 01:42:24 LDE and Merkle hashing: CPU (Plonky3, native) vs GPU (ICICLE)
+-- shape 18 32 4
+cpu (Plonky3): table 2^18 x 32, blowup 2^4 -> 2^22 rows (537 MB)
+  LDE: 0.067 s
+  Merkle tree: 0.488 s (16777215 permutations, 34.38 M/s)
+  Poseidon2 width 24, raw: 34.76 M permutations/s
+called `Result::unwrap()` on an `Err` value: IcicleError { code: , message: None }
+-- shape 17 64 4
+cpu (Plonky3): table 2^17 x 64, blowup 2^4 -> 2^21 rows (537 MB)
+  LDE: 0.079 s
+  Merkle tree: 0.306 s (14680063 permutations, 48.04 M/s)
+  Poseidon2 width 24, raw: 34.26 M permutations/s
+called `Result::unwrap()` on an `Err` value: IcicleError { code: , message: None }
+-- shape 16 128 4
+cpu (Plonky3): table 2^16 x 128, blowup 2^4 -> 2^20 rows (537 MB)
+  LDE: 0.072 s
+  Merkle tree: 0.229 s (12582911 permutations, 54.92 M/s)
+  Poseidon2 width 24, raw: 32.96 M permutations/s
+called `Result::unwrap()` on an `Err` value: IcicleError { code: , message: None }
+-- shape 18 32 6
+cpu (Plonky3): table 2^18 x 32, blowup 2^6 -> 2^24 rows (2147 MB)
+  LDE: 0.232 s
+  Merkle tree: 1.648 s (67108863 permutations, 40.72 M/s)
+  Poseidon2 width 24, raw: 33.35 M permutations/s
+called `Result::unwrap()` on an `Err` value: IcicleError { code: , message: None }
+=== 01:43:33 done
+
+=== OpenVM field benchmark on the 4090 (benchmarks/fields, field_bench): Poseidon2, width 16, states in registers
+| KB Poseidon2 | 117.951 ms | 3.6 G permutations/s |
+
+=== 01:44:12 block proof of 2 transfers again, nothing else running
+-- plain
+wall 33.53 s, peak 6681356 KB
+  folded to 1: 12.1s, tables up to 2^18 rows
+  root re-proved small: 18.8s, tables up to 2^17 rows
+block proof: 722204 bytes for 2 transfers; folding 33.0s; check 33.4ms
+-- native
+wall 13.50 s, peak 6688396 KB
+  folded to 1: 6.3s, tables up to 2^18 rows
+  root re-proved small: 6.0s, tables up to 2^17 rows
+block proof: 728108 bytes for 2 transfers; folding 13.1s; check 23.8ms
+-- plain
+wall 34.74 s, peak 6666328 KB
+  folded to 1: 12.3s, tables up to 2^18 rows
+  root re-proved small: 19.8s, tables up to 2^17 rows
+block proof: 725036 bytes for 2 transfers; folding 34.1s; check 33.9ms
+-- native
+wall 12.54 s, peak 6636240 KB
+  folded to 1: 5.6s, tables up to 2^18 rows
+  root re-proved small: 5.8s, tables up to 2^17 rows
+block proof: 717548 bytes for 2 transfers; folding 12.2s; check 21.7ms
+=== 01:45:46 build OpenVM uniform_runner (CPU, native) and (CUDA)
+-rwxr-xr-x 2 root root  3760576 Dec 18 01:46 t-cpu/release/uniform_runner
+-rwxr-xr-x 2 root root 11551920 Dec 18 01:47 t-gpu/release/uniform_runner
+=== 01:47:08 cpu --num-airs 1 --cols-per-air 152 --log-rows-per-air 17
+Done proving, time: 23.090706791s
+Verifies!
+wall 23.46 s, peak 5252492 KB
+=== 01:47:31 gpu --num-airs 1 --cols-per-air 152 --log-rows-per-air 17
+Done proving, time: 280.619963ms
+Verifies!
+wall 0.84 s, peak 229816 KB
+=== 01:47:32 cpu --num-airs 2 --cols-per-air 200 --log-rows-per-air 17
+Done proving, time: 34.428839457s
+Verifies!
+wall 35.17 s, peak 8781156 KB
+=== 01:48:07 gpu --num-airs 2 --cols-per-air 200 --log-rows-per-air 17
+Done proving, time: 342.461732ms
+Verifies!
+wall 0.94 s, peak 357448 KB
+=== 01:48:08 cpu --num-airs 4 --cols-per-air 100 --log-rows-per-air 20
+Done proving, time: 163.875931284s
+Verifies!
+wall 167.40 s, peak 52286972 KB
+=== 01:50:55 gpu --num-airs 4 --cols-per-air 100 --log-rows-per-air 20
+Done proving, time: 2.375189578s
+Verifies!
+wall 4.05 s, peak 1809284 KB
+=== 01:51:00 extra done

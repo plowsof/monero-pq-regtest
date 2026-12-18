@@ -1,0 +1,26 @@
+[package]
+name = "pq-gpu-bench"
+version = "0.1.0"
+edition = "2021"
+description = "The two steps that take most proving time, at one size, on CPU (Plonky3) and GPU (ICICLE): coset LDE and Poseidon2 hashing"
+
+[workspace]
+
+[dependencies]
+p3-dft = { version = "0.9.0-rc.2", features = ["parallel"] }
+p3-field = "0.9.0-rc.2"
+p3-koala-bear = "0.9.0-rc.2"
+p3-matrix = "0.9.0-rc.2"
+p3-merkle-tree = "0.9.0-rc.2"
+p3-commit = "0.9.0-rc.2"
+p3-symmetric = "0.9.0-rc.2"
+rand = { version = "0.10.1", features = ["std_rng"] }
+icicle-runtime = { git = "https://github.com/ingonyama-zk/icicle", tag = "v4.0.0", optional = true }
+icicle-core = { git = "https://github.com/ingonyama-zk/icicle", tag = "v4.0.0", optional = true }
+icicle-koalabear = { git = "https://github.com/ingonyama-zk/icicle", tag = "v4.0.0", optional = true }
+
+[features]
+icicle = ["dep:icicle-runtime", "dep:icicle-core", "dep:icicle-koalabear"]
+
+[profile.release]
+debug = false

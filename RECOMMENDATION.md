@@ -14,16 +14,16 @@ Details and sources: [BENCHMARKS.md](BENCHMARKS.md).
 | chain growth a year | 28 GB | **17 GB**, computed |
 | what a wallet sends | 1.5 KB | 269 KB (268 KB proof), measured; 219 KB at blowup 64 |
 | relay a day per node | ~1.1 GB, simulated | **6.7 to 8.2 GB**, simulated; about 1.5 GB with optional bundles later |
-| a wallet makes a transaction | 0.06 s | 1.4 s on a laptop, measured (5.4 s at blowup 64) |
+| a wallet makes a transaction | 0.06 s | 0.37 s on a laptop with AVX2, measured (1.3 s at blowup 64) |
 | a new node checks a year | 11.1 million transactions | **365 day proofs**, 40 ms each, measured |
-| new roles | none | provers, about $11 a day for the whole network; nothing waits for them |
+| new roles | none | provers, about $4 a day for the whole network on CPUs, likely under $1 on GPUs (estimated); nothing waits for them |
 
 Four steps, in order of value:
 
 1. **Relay that announces first, then fetches once.** Required. Without it a PQ node would relay about 188 GB a day.
    monerod's `master` has it since 2026-12-10 (Tx Relay v2), not yet released.
 2. **One proof per day, with pruning.** Chain growth below today's.
-3. **Blowup 64**, if phones prove in about 15 s. 18% less to relay.
+3. **Blowup 64**, if phones prove in a few seconds (1.3 s on a laptop). 18% less to relay.
 4. **Mempool bundles**: later, optional, only if steps 1 to 3 are not enough.
 
 ![Relay: fix how transactions travel first; bundles only if that is not enough](bench/charts/relay-recommendation.png)
@@ -155,7 +155,9 @@ If no prover runs, nothing stops: nodes keep the transactions' own proofs, the c
 unchanged. Provers decide nothing (proof-of-work still picks the chain, and every node checks every proof), so this is
 not a finality layer.
 
-**Who proves.** About 67 hours of a 2016 server a day, or about $11 a day rented, for the whole network. Start with
+**Who proves.** About 52 hours of 18 CPU cores a day with AVX2, about $4 a day rented, for the whole network; a
+GPU port of the prover might make it about an hour of one GPU (estimated from OpenVM's prover, 70-100 times
+faster on a GPU than on the CPU). Start with
 funded volunteers; a fee share for the first valid πday of each day can come later, as a consensus change, if they
 prove unreliable.
 
@@ -165,9 +167,9 @@ for every πday.
 ## 3. Blowup 64
 
 The transaction proof was cut from 292 KB to 268 KB by spreading each hash over two rows of the table (full
-end-to-end test passing). A bigger blowup cuts it to 218 KB at the same 128 proven bits, for 5.4 s and 162 MB in the
-wallet on a laptop instead of 1.4 s and 44 MB. Relay falls from 8.2 to 6.7 GB a day. Worth it if phones prove in
-about 15 s; not measured yet. Further cuts were tried (WHIR, Merkle caps, path deduplication) and gave nothing; the
+end-to-end test passing). A bigger blowup cuts it to 218 KB at the same 128 proven bits, for 1.3 s and 162 MB in the
+wallet on a laptop instead of 0.37 s and 44 MB (AVX2). Relay falls from 8.2 to 6.7 GB a day. Worth it if phones prove in
+a few seconds; not measured yet. Further cuts were tried (WHIR, Merkle caps, path deduplication) and gave nothing; the
 floor for hash-based proofs at 128 proven bits looks like 170 to 200 KB.
 
 ## 4. Bundles: later, and optional

@@ -57,7 +57,7 @@ proof systems this PoC chose. "Proof in every transaction" is the simplest; the 
 | safe against a quantum computer | **no** | yes | yes | yes |
 | on chain per transaction | 1.5 KB | 269 KB | 18.8 KB, computed | **1.5 KB**, computed (notes and statement; the proofs are about 24 bytes) |
 | chain growth a year | 28 GB | 3.0 TB | 208 GB, computed | **17 GB**, computed |
-| a wallet makes a transaction in | **0.06 s** | 1.4 s | 1.4 s | 1.4 s |
+| a wallet makes a transaction in | **0.06 s** | 0.37 s (laptop, AVX2) | 0.37 s | 0.37 s |
 | a node checks | **13 ms** a transaction | 14 ms a transaction | 14 ms a relayed transaction; 41-56 ms a block, with the verifier for its number of transactions, made once ahead of time | the same as it happens; a new node syncing checks one πday a day (40 ms each) |
 | sync one year: proofs to check | 11.1 million transactions | 11.1 million proofs | 263,000 block proofs | **365 πday proofs** |
 | extra work per block (for a prover: anyone, not only the miner; mining is unchanged) | **none** | **none** | making the block proof: about 6 minutes of one server, so split across machines or mempool bundles | the same, + 9.4 s to add it to the day's proof |
@@ -81,6 +81,48 @@ fixed verifier for every πday, folding only blocks deep enough not to be reorga
 ![Full node size](bench/charts/chain-growth.png)
 
 ![Chain growth a year, each design and each smaller proof](bench/charts/growth-steps.png)
+
+## Speed: the CPU's vector instructions, and GPUs
+
+Every timing in this file before 2026-12-18 was made without the CPU's vector instructions. Plonky3 uses AVX2 (or
+AVX-512, or NEON on ARM) only when the build allows it, and nothing here allowed it, so its fields ran one number at
+a time. `pq-zk/.cargo/config.toml` now builds x86 code for `x86-64-v3` (AVX2; Intel Haswell, 2013, and later).
+Phones are ARM, where NEON is always on, so they likely ran fast already (not measured).
+
+Measured again ([p3-block2-profile.txt](bench/results/p3-block2-profile.txt), [gpu-box-4090.txt](bench/results/gpu-box-4090.txt)):
+
+| | before | with AVX2 | machine |
+|---|---|---|---|
+| wallet: transfer proof, blowup 16, one thread | 1.41 s | **0.37 s** | laptop, i5-10210U |
+| wallet: transfer proof, blowup 64, one thread | 5.43 s | **1.26 s** | laptop |
+| wallet: transfer proof, blowup 16 / 64, one thread | 1.48 s / 5.52 s | **0.25 s / 0.87 s** | rented AMD EPYC 7B13, 2021 |
+| block proof, 2 transfers | 252.7 s (2 threads) | **65.2 s** | laptop |
+| block proof, 2 transfers | 33.0-34.1 s | **12.2-13.1 s** | EPYC, 18 cores |
+| block proof, 42 transfers (a full block) | 368 s on 72 threads of a 2016 Xeon | **262 s on 18 cores**, peak 7.2 GB | EPYC |
+
+A day's 720 blocks of 42 transfers then take about 52 hours of 18 cores, against about 74 hours of 36 cores before:
+2.8 times less work, so about $4 a day instead of $11 at the same price per core (estimated).
+
+**Where the time goes** (laptop, 2-transfer block, Plonky3's own timing spans, AVX2): Merkle hashing with Poseidon2
+42%, the LDE's Fourier transforms 18%, the quotient polynomial 12%, FRI 8%, the rest 21%. Moving only hashing and
+the transforms to a GPU could at most make proving 2.5 times faster.
+
+**A whole prover on a GPU** is much faster. OpenVM's STARK prover (stark-backend, Apache-2.0, audited) builds for the
+CPU or for CUDA; the same synthetic circuit on one rented box, RTX 4090 against 18 EPYC cores with AVX2, every proof
+verified:
+
+| circuit | CPU | RTX 4090 | GPU faster by |
+|---|---|---|---|
+| 1 table, 2^17 rows x 152 columns (like this block proof's largest table) | 23.1 s | **0.28 s** | 82x |
+| 2 tables, 2^17 x 200 | 34.4 s | **0.34 s** | 100x |
+| 4 tables, 2^20 x 100 | 163.9 s, 52 GB | **2.4 s**, 5 GB on the card | 69x |
+
+On the same GPU, OpenVM's KoalaBear Poseidon2 kernel runs 3.6 billion width-16 permutations a second; this prover's
+CPU code, 34 million width-24 ones on the 18 cores. Our CPU prover is about twice as fast as OpenVM's on a similar
+table (12.6 s against 23.1 s), so a full GPU port of it might prove a full block in about 5 to 8 s on one RTX 4090:
+estimated, not measured. Then proving every block of a day is about an hour of one GPU. Our prover has no GPU code
+yet; ICICLE (Ingonyama) was tried for the GPU steps, but its CUDA backend needs a licence from Ingonyama's server,
+which refused connections.
 
 ## Recommendation
 
@@ -107,7 +149,7 @@ proof replaces which blocks, and so a clear prize if provers are ever paid per p
 |---|---|---|---|
 | single proofs, each transaction downloaded once per node | 8.2 GB, computed | none | at launch |
 | relay that announces transaction hashes, so peers fetch only what they lack | keeps it at 8.2 GB; today's push relay would make it about 188 GB, simulated | relay protocol work | at launch; a prerequisite |
-| blowup 64 | 6.7 GB, computed | wallet 5.4 s and 162 MB on a laptop | at launch, if phones prove in about 15 s (not measured) |
+| blowup 64 | 6.7 GB, computed | wallet 1.3 s and 162 MB on a laptop (AVX2) | at launch, if phones prove in a few seconds (not measured) |
 | optional mempool bundles, nodes seeing transactions only in bundles (below) | 1.5 GB with 3 bundlers waiting 2 minutes, 4.5 GB waiting 30 s, simulated | a transaction is checked 1 to 3 minutes after it is sent instead of about 14 s; servers; merging overlapping bundles (not in this library) | later |
 
 ![Relay: fix how transactions travel first; bundles only if that is not enough](bench/charts/relay-recommendation.png)
@@ -128,7 +170,7 @@ once (1.5 KB) and the bundle later costs about the same, but relays unchecked da
 every node instead of being dropped by the first. Bundles only keeps today's rule that nothing unchecked is relayed. Conflicting spends sent to two bundlers stay a risk. EIP-8288, where the idea comes from, is a draft; no
 chain runs it yet.
 
-**Provers:** start with funded volunteers: about $11 a day for the whole network on rented servers
+**Provers:** start with funded volunteers: about $4 a day for the whole network on rented servers with AVX2 (it was $11 before; see [Speed](#speed-the-cpus-vector-instructions-and-gpus)), and likely under $1 with a GPU prover, estimated
 ([What keeping up costs](#from-lean-ethereum-one-proof-a-day-and-bundles-in-the-mempool)). A fee share for the first
 valid πday of each day could come later, if volunteers prove unreliable; it is a consensus change. Provers decide
 nothing: proof-of-work still picks the chain, and every node checks every proof, so this is not a finality layer.
@@ -141,7 +183,7 @@ bound (refuted); further work on proof size, which is near its floor for hash-ba
 |---|---|---|
 | chain growth a year | 28 GB | **17 GB**, computed |
 | relay a day per node | about 1 GB (simulated; the chain grows 77 MB a day) | 6.7 to 8.2 GB at launch with announce-then-fetch; about 1.5 GB with bundles later; simulated |
-| a wallet makes a transaction | **0.06 s** | 1.4 s (blowup 16) to 5.4 s (blowup 64), laptop |
+| a wallet makes a transaction | **0.06 s** | 0.37 s (blowup 16) to 1.3 s (blowup 64), laptop with AVX2 |
 | sync a year: what a node checks | 11.1 million transactions | **365 πday proofs** |
 
 What it does not solve: at launch, relay traffic is about 8 times today's real relay traffic, about 200 to 250 GB a month for a node. Unmetered
@@ -327,7 +369,7 @@ Mining itself is unchanged in all of them: RandomX on a CPU with 2 GB. Proving i
 
 | step | who | split across machines? | at today's volume |
 |---|---|---|---|
-| transfer proof | the sender's wallet | no need: 1.4 s on a laptop | one per wallet |
+| transfer proof | the sender's wallet | no need: 0.37 s on a laptop | one per wallet |
 | block proof | anyone | yes, three ways: blocks are independent (each needs only the previous block's chain end, which any node computes); within a block, folding is a tree whose pairs are independent; and mempool bundles split it among relays | 2 current servers taking turns on blocks (about 4 of the 2016 ones), or 4 bundle makers and one to join their bundles |
 | adding it to the day's proof | anyone | no need: one desktop keeps up (the two steps above) | one machine |
 | checking | every node | no need: 40-54 ms a proof | - |
@@ -480,7 +522,7 @@ The wallet's side is the same in every PQ design.
 
 | | Monero today | PQ (all designs) |
 |---|---|---|
-| make a transaction | **0.06 s** | 1.4 s on a laptop, one thread |
+| make a transaction | **0.06 s** | 0.37 s on a laptop, one thread (AVX2; 1.4 s without) |
 | peak RAM | **12 MB** | 44 MB |
 | transaction sent | **1.5 KB** | 269 KB (268 KB proof + 1.2 KB notes) |
 | scan a 2-output transaction that is not yours | 135 us | **64 us** (one X25519 for the view tags; a match then costs one ML-KEM-768 decapsulation) |

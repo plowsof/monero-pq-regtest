@@ -15,7 +15,7 @@ block), with a PQ transaction of 1 input and 2 outputs:
 |---|---|---|---|---|
 | on chain per transaction | 1.5 KB | 269 KB | 18.8 KB | **1.5 KB** |
 | chain growth a year | 28 GB | 3.0 TB | 208 GB | **17 GB** |
-| a wallet makes a transaction in | **0.06 s** | 1.4 s | 1.4 s | 1.4 s |
+| a wallet makes a transaction in | **0.06 s** | 0.37 s | 0.37 s | 0.37 s |
 | a node checks | **13 ms** a transaction | 14 ms a transaction | 54 ms a block | 54 ms a block; 40 ms a day when syncing |
 
 hf16_pq specifies the migration; its payment protocol and proof system are still open, and the transfer proofs and
