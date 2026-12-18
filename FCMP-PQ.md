@@ -37,7 +37,8 @@ The proof side follows the sketch closely. The key exchange and spend authorizat
 | one recursive proof that trails the chain tip, folding each new block into the last | one proof per block (folded from its transaction proofs), then one proof per day of blocks | similar aim; a single running proof is the next step |
 
 **Hash:** Poseidon2 on KoalaBear for everything inside the proofs (tree, commitments, key images, FRI and Merkle
-commitments). Blake2b only for the wallet's own derivations outside the proofs, as in Jamtis.
+commitments). Blake2b only for the wallet's own derivations outside the proofs, as in Jamtis. A transaction proof
+with BLAKE2s in place of Poseidon everywhere is built for comparison: see [Poseidon2 or BLAKE2s](#poseidon2-or-blake2s).
 
 ## Where the wallet departs from Jamtis-383
 
@@ -144,32 +145,45 @@ Same block, same build, CPU then GPU, 18 December 2026, from a clean checkout of
 
 ## Poseidon2 or BLAKE2s
 
-A real BLAKE2s transaction proof costs 15 times the size and 11 times the proving time of the Poseidon2 one. That is
-an upper bound for this way of building it.
+A transaction proof with no Poseidon at all, BLAKE2s in the relation and in the proof's own commitments and
+transcript, is 424 KB: 1.6 times the Poseidon2 proof, and 10 times its proving time. Recursion over BLAKE2s
+proofs is not built yet.
 
-[pq-zk/p3-transfer/src/blake2s.rs](pq-zk/p3-transfer/src/blake2s.rs) is the same relation (same inputs, outputs,
-tree depth 32, balance and key images) with every hash a BLAKE2s-256 compression: tags in the salt, the rest in the
-personalization, checked against the `blake2` crate. The BLAKE2s AIR ([pq-zk/blake2s-air](pq-zk/blake2s-air)) is
-adapted from Plonky3's BLAKE3 AIR: one compression a row, words as bits, 12,560 columns. A 1-in, 2-out transfer
-proves and verifies, and a wrong root, a wrong key image or an unbalanced transfer is refused. It still makes the key
-image from the leaf index; the leaf form is the same single hash, so the cost does not change.
+[pq-zk/p3-transfer/src/blake2s_rows.rs](pq-zk/p3-transfer/src/blake2s_rows.rs) is the same relation as the Poseidon2
+one (same inputs, outputs, tree depth 32, balance, key image `H(kgi, leaf)`) with every hash a BLAKE2s-256
+compression: tags in the salt, the rest in the personalization. The BLAKE2s AIR
+([pq-zk/blake2s-air/src/rows.rs](pq-zk/blake2s-air/src/rows.rs)) takes half a round a row, 22 rows a hash, so the
+table is 691 columns by 4,096 rows. The commitments and the transcript use BLAKE2s too
+([blake2s_config.rs](pq-zk/p3-transfer/src/blake2s_config.rs)). Checked against the `blake2` crate; a transfer proves
+and verifies, and a wrong root, a wrong key image, an unbalanced transfer, a changed message limb, round bit or
+digest bit is refused.
 
-Measured on an AMD EPYC 7B13, 18 December 2026 ([bench/blake2s-cost.sh](bench/blake2s-cost.sh)):
+The proof opens every column at each of its 58 queries, so its size follows the table's width. The first version
+did a whole compression a row (12,621 columns, 3.9 MB); spreading each hash over 22 narrow rows cut that by 9 times,
+and proving time stayed the same.
 
-| transaction proof | size | prove, 1 thread | prove, 32 threads | verify |
+Measured on a 2019 laptop, 2 threads, 18 December 2026
+([examples/hash_cost.rs](pq-zk/p3-transfer/examples/hash_cost.rs)); all at 128 proven bits or more:
+
+| transaction proof | columns | size | prove | verify |
 |---|---|---|---|---|
-| Poseidon2 (what the PoC uses) | 260 KB | 0.23 s | 0.05 s | 11-17 ms |
-| BLAKE2s, every hash in the relation | 3.9 MB | 2.54 s | 0.28 s | 102 ms |
+| Poseidon2 (what the PoC uses) | 244 | 261 KB | 0.22 s | 12 ms |
+| BLAKE2s, a compression a row, Poseidon2 commitments | 12,621 | 3.9 MB | 2.9 s | 162 ms |
+| BLAKE2s, a compression a row, no Poseidon | 12,621 | 3.9 MB | 2.4 s | 74 ms |
+| BLAKE2s, a round a row, no Poseidon | 1,555 | 660 KB | 2.3 s | 12 ms |
+| **BLAKE2s, half a round a row, no Poseidon** | **691** | **424 KB** | **2.2 s** | **11 ms** |
+| same, blowup 32, 42 queries, 24 grinding bits | 691 | 340 KB | 4.8 s | 10 ms |
+| same, blowup 64, 38 queries | 691 | 327 KB | 7.7 s | 10 ms |
+
+Where the 424 KB goes: 300 KB of query openings (each about half table row and half Merkle path, since a BLAKE2s
+digest is 32 bytes and a path about 16 levels), 72 KB of FRI folding, 49 KB of values at the random point.
 
 What this does not cover:
 
-- The proof's own commitments (FRI and Merkle trees) still use Poseidon2. Switching them to BLAKE2s costs little
-  for the prover, since BLAKE2s is fast on a CPU.
-- Recursion is where BLAKE2s costs most: a block proof must check each transaction proof's Merkle paths. With
-  BLAKE2s commitments that is a few thousand BLAKE2s compressions per transaction proof inside the block circuit
-  (58 queries, several trees, 13 levels each), in place of cheap Poseidon2 permutations. Not built.
-- A smarter BLAKE2s AIR (32-bit limbs with lookup tables in place of bits) would be several times narrower. Not
-  built either.
+- Recursion is where BLAKE2s costs most: a block proof must check each transaction proof's Merkle paths and
+  transcript. Estimate: 10,000-15,000 BLAKE2s compressions per transaction proof inside the block circuit, at 22 rows
+  each, in place of cheap Poseidon2 permutations. Not built.
+- A BLAKE2s AIR with 32-bit limbs and lookup tables in place of bits would be narrower again. Not built.
 
 The Ethereum Foundation's Poseidon bounties broke the first reduced-round Poseidon2 instances on KoalaBear
 ([ePrint 2026/150](https://eprint.iacr.org/2026/150)), and its 2026 round moved to Poseidon1 with a full MDS matrix
@@ -185,8 +199,8 @@ measured here.
    enough against the burning bug, or should nodes also refuse a leaf that is already in the tree?
 3. **Spend authorization.** Is SPHINCS+ inside the STARK the priority for the next step, ahead of the single running
    proof?
-4. **Hash.** BLAKE2s costs 15 times the size of a transaction proof (measured above), and more in recursion.
-   Would Poseidon1 on KoalaBear be acceptable, or is a bit-oriented hash required?
+4. **Hash.** A transaction proof with no Poseidon at all is now 424 KB against 261 KB, with 10 times the proving
+   time (measured above); recursion over it is not built. Is that acceptable, or would Poseidon1 on KoalaBear be?
 5. **Hash width.** The sketch has 248-bit digests; the PoC uses 372 bits so that the generic collision bound is not
    the limit at 128 bits. Is 248 meant as enough?
 6. **Order of forks.** If FCMP++ with Jamtis-383 comes first, the turnstile has to prove Helios-383 outputs instead
