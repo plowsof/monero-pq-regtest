@@ -925,9 +925,11 @@ where
             }
             v
         };
+        let t_gather = crate::gpu_hook::now();
         let main = gather(trace_on_quotient_domain);
         let prep = preprocessed_on_quotient_domain.map(gather).unwrap_or_default();
         let perm = opt_permutation_on_quotient_domain.map(gather).unwrap_or_default();
+        crate::gpu_hook::add_gather(t_gather);
         let w = |v: &[Val<SC>]| crate::gpu_hook::words(v).map(|x| x.to_vec());
         let ext_consts = crate::gpu_hook::ext_words::<Val<SC>, SC::Challenge>(&prog.ext_consts);
         let base_consts = w(&prog.base_consts)?;

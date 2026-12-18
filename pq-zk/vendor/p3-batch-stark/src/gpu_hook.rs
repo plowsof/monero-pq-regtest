@@ -89,6 +89,35 @@ pub fn checked() -> usize {
     CHECKED.load(Ordering::SeqCst)
 }
 
+/// A clock in microseconds, set by the hook's crate (this crate has no std): to time the gathering below.
+pub type Clock = fn() -> u64;
+static CLOCK: AtomicUsize = AtomicUsize::new(0);
+static GATHER_US: AtomicUsize = AtomicUsize::new(0);
+
+pub fn set_clock(c: Option<Clock>) {
+    CLOCK.store(c.map_or(0, |f| f as usize), Ordering::SeqCst);
+}
+
+pub(crate) fn now() -> u64 {
+    match CLOCK.load(Ordering::SeqCst) {
+        0 => 0,
+        // Only ever stored from a Clock.
+        p => {
+            let f = unsafe { core::mem::transmute::<usize, Clock>(p) };
+            f()
+        }
+    }
+}
+
+pub(crate) fn add_gather(since: u64) {
+    GATHER_US.fetch_add((now().saturating_sub(since)) as usize, Ordering::Relaxed);
+}
+
+/// Seconds spent copying the traces on the quotient domain into plain rows for the hook (summed over threads).
+pub fn gather_seconds() -> f64 {
+    GATHER_US.load(Ordering::Relaxed) as f64 / 1e6
+}
+
 pub(crate) fn count_checked() {
     CHECKED.fetch_add(1, Ordering::SeqCst);
 }

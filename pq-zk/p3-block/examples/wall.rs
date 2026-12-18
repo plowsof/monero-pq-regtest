@@ -122,6 +122,11 @@ fn main() {
         println!("  pq-p3-gpu: {} LDEs ({lde:.1}s), {} trees (gathered {stage:.1}s, C {tree:.1}s), waiting for a slot {wait:.1}s (summed over threads), {} fell back to the CPU", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1, pq_p3_gpu::fallbacks());
         let (q, qt) = pq_p3_gpu::quotients();
         println!("  quotients: {q} through the kernels ({qt:.1}s), {} checked equal to the CPU's", pq_p3_gpu::quotients_checked());
+        let c = pq_p3_gpu::c_times();
+        println!(
+            "  in the C code (summed over slots): LDE in {:.1}s, kernels {:.1}s, out {:.1}s; trees in {:.1}s, kernels {:.1}s, out {:.1}s; quotients gathered {:.1}s, in {:.1}s, kernel {:.1}s, out {:.1}s",
+            c[0], c[1], c[2], c[3], c[4], c[5], pq_p3_gpu::quotient_gather_seconds(), c[6], c[7], c[8]
+        );
     }
     for (title, m, rows) in [("innermost span open on the main thread", inner, 40), ("span path from the top (5 deep)", path, 60)] {
         let mut v: Vec<_> = m.into_iter().collect();

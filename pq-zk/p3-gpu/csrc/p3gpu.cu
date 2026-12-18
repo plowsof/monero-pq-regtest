@@ -130,7 +130,7 @@ struct Slot {
     int err;
     u32* pin;
     size_t pin_words;
-    double t[6];  // seconds: LDE copy in, kernels, copy out; tree copy in, kernels, copy out
+    double t[9];  // seconds: LDE copy in, kernels, copy out; tree copy in, kernels, copy out; quotient the same
 };
 static Slot g_slot[MAX_SLOTS];
 
@@ -697,23 +697,27 @@ int p3g_quotient(u32 si, const u32* code, u64 n_ins, const u32* bconst, u64 n_bc
     u32* dinv = (u32*)dalloc(c, rows * 4);
     h2d(c, dinv, sel[3], rows * 4);
     u32* dout = (u32*)dalloc(c, rows * QD * 4);
+    dsync(c);
     double t1 = now_s();
-    c->t[0] += t1 - t0;
+    c->t[6] += t1 - t0;
     QuotientK k = {(const u32*)up[0].d, n_ins, (const u32*)up[1].d, (const u32*)up[2].d, rows, next,
                    (const u32*)up[3].d, mw, (const u32*)up[4].d, pw, (const u32*)up[5].d, permw, permh,
                    {(const u32*)up[6].d, (const u32*)up[7].d, (const u32*)up[8].d, dinv}, w, dout};
     if (!c->err) launch(c, k, rows);
+    dsync(c);
+    double t2 = now_s();
+    c->t[7] += t2 - t1;
     d2h(c, out, dout, rows * QD * 4);
     dsync(c);
     for (int i = 0; i < 9; i++) dfree(c, up[i].d);
     dfree(c, dinv);
     dfree(c, dout);
-    c->t[1] += now_s() - t1;
+    c->t[8] += now_s() - t2;
     return c->err;
 }
 
 void p3g_times(double* out) {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 9; i++) {
         out[i] = 0;
         for (int k = 0; k < MAX_SLOTS; k++) out[i] += g_slot[k].t[i];
     }

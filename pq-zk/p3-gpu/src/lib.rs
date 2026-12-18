@@ -191,6 +191,7 @@ fn init() {
         let diag: Vec<u32> = diag24().iter().map(|&x| word(x)).collect();
         let rc = unsafe { p3g_init(ei.as_ptr(), ef.as_ptr(), int.as_ptr(), diag.as_ptr()) };
         assert_eq!(rc, 0, "p3-gpu: could not set the Poseidon2 constants");
+        p3_batch_stark::gpu_hook::set_clock(Some(clock_us));
         let n = std::env::var("P3GPU_SLOTS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(4);
         let n = n.clamp(1, unsafe { p3g_max_slots() });
         *SLOTS.free.lock().unwrap() = (0..n).rev().collect();
@@ -198,6 +199,16 @@ fn init() {
 }
 
 /// Run LDEs and Merkle trees through the kernels from now on.
+fn clock_us() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64
+}
+
+/// Seconds p3-batch-stark spent gathering the traces for the quotient hook (summed over threads).
+pub fn quotient_gather_seconds() -> f64 {
+    p3_batch_stark::gpu_hook::gather_seconds()
+}
+
 pub fn enable() {
     init();
     set_lde_hook(Some(lde_hook));
@@ -230,9 +241,9 @@ pub fn quotients_checked() -> usize {
     p3_batch_stark::gpu_hook::checked()
 }
 
-/// Seconds in the C code: LDE copy in, kernels, copy out; tree copy in, kernels, copy out.
-pub fn c_times() -> [f64; 6] {
-    let mut t = [0f64; 6];
+/// Seconds in the C code, summed over slots: LDE copy in, kernels, copy out; tree the same; quotient the same.
+pub fn c_times() -> [f64; 9] {
+    let mut t = [0f64; 9];
     unsafe { p3g_times(t.as_mut_ptr()) };
     t
 }
