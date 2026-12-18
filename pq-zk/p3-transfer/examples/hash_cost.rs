@@ -54,6 +54,25 @@ fn main() {
         println!("BLAKE2s transfer proof (167 hashes + relation, {} columns), 2^{} rows: {} bytes, made in {:.2} s, checked in {:.1} ms",
             b2::WIDTH, air.log_rows, best.2, best.0, best.1);
     }
+    {
+        let t = b2::sample(1, 2, 7);
+        let pv = t.public_values();
+        let air = b2::Blake2sTransferAir::new();
+        let cb = pq_p3_transfer::blake2s_config::config(&tu, None);
+        let (pre, vk) = setup_preprocessed(&pq_p3_transfer::blake2s_config::config(&tu, Some(0)), &air, air.log_rows).unwrap().unwrap();
+        let mut best = (f64::MAX, f64::MAX, 0);
+        for _ in 0..3 {
+            let trace = t.trace(air.rows());
+            let t0 = Instant::now();
+            let proof = prove_with_preprocessed(&cb, &air, trace, &pv, Some(&pre)).unwrap();
+            let pm = t0.elapsed().as_secs_f64();
+            let t0 = Instant::now();
+            verify_with_preprocessed(&cb, &air, &proof, &pv, Some(&vk)).unwrap();
+            best = (best.0.min(pm), best.1.min(t0.elapsed().as_secs_f64() * 1e3), size(&proof));
+        }
+        println!("BLAKE2s transfer proof, no Poseidon (BLAKE2s commitments and transcript; 167 hashes + relation, {} columns), 2^{} rows: {} bytes, made in {:.2} s, checked in {:.1} ms",
+            b2::WIDTH, air.log_rows, best.2, best.0, best.1);
+    }
     println!("Poseidon2 transfer proof (256 hashes + relation), 2^{} rows: {} bytes, made in {:.2} s, checked in {:.1} ms",
         air.log_rows, best.2, best.0, best.1);
 

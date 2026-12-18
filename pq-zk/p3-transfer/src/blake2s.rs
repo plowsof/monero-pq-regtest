@@ -669,6 +669,24 @@ mod tests {
     }
 
     #[test]
+    fn a_transfer_proves_with_no_poseidon() {
+        use crate::blake2s_config::config;
+        use crate::prover::Tuning;
+        use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed};
+        let t = sample(2, 3, 3);
+        let pv = t.public_values();
+        let air = Blake2sTransferAir::new();
+        let tu = Tuning::default();
+        let (pre, vk) = setup_preprocessed(&config(&tu, Some(0)), &air, air.log_rows).unwrap().unwrap();
+        let c = config(&tu, None);
+        let proof = prove_with_preprocessed(&c, &air, t.trace(air.rows()), &pv, Some(&pre)).unwrap();
+        assert!(verify_with_preprocessed(&c, &air, &proof, &pv, Some(&vk)).is_ok());
+        let mut bad = pv.clone();
+        bad[PV_ROOT] += F::ONE;
+        assert!(verify_with_preprocessed(&c, &air, &proof, &bad, Some(&vk)).is_err());
+    }
+
+    #[test]
     fn a_wrong_root_is_refused() {
         let mut t = sample(1, 2, 3);
         let mut pv = t.public_values();
