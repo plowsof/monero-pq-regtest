@@ -113,7 +113,7 @@ fn main() {
     #[cfg(feature = "gpu")]
     {
         let [lde, stage, tree, wait] = pq_p3_gpu::times();
-        println!("  pq-p3-gpu: {} LDEs ({lde:.1}s), {} trees (gathered {stage:.1}s, C {tree:.1}s), waiting {wait:.1}s", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1);
+        println!("  pq-p3-gpu: {} LDEs ({lde:.1}s), {} trees (gathered {stage:.1}s, C {tree:.1}s), waiting for a slot {wait:.1}s (summed over threads), {} fell back to the CPU", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1, pq_p3_gpu::fallbacks());
     }
     for (title, m, rows) in [("innermost span open on the main thread", inner, 40), ("span path from the top (5 deep)", path, 60)] {
         let mut v: Vec<_> = m.into_iter().collect();

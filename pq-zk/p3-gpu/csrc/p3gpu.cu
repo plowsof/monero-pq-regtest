@@ -12,8 +12,6 @@
 #include <string.h>
 #include <chrono>
 
-// Seconds spent: LDE copy in, kernels, copy out; tree copy in, kernels, copy out.
-static double g_t[6];
 static double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -119,7 +117,22 @@ DEV void permute(u32* s) {
     }
 }
 
-// ---- running kernels: a functor called once per index ----
+// ---- slots: each caller holds one, so calls in different slots run at once ----
+//
+// A slot has its own stream, error flag, page-locked buffer and timings. The Rust side hands slots out, one
+// caller each; nothing here is shared between slots but the device and Poseidon2's constants.
+
+#define MAX_SLOTS 32
+struct Slot {
+#ifdef __CUDACC__
+    cudaStream_t s;
+#endif
+    int err;
+    u32* pin;
+    size_t pin_words;
+    double t[6];  // seconds: LDE copy in, kernels, copy out; tree copy in, kernels, copy out
+};
+static Slot g_slot[MAX_SLOTS];
 
 #ifdef __CUDACC__
 template <class K>
@@ -127,49 +140,69 @@ __global__ void run_kernel(K k, u64 n) {
     u64 i = (u64)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) k(i);
 }
-static int g_err = 0;
 template <class K>
-static void launch(const K& k, u64 n) {
+static void launch(Slot* c, const K& k, u64 n) {
     if (n == 0) return;
     unsigned threads = 256;
-    run_kernel<<<(unsigned)((n + threads - 1) / threads), threads>>>(k, n);
-    if (cudaGetLastError() != cudaSuccess) g_err = 1;
+    run_kernel<<<(unsigned)((n + threads - 1) / threads), threads, 0, c->s>>>(k, n);
+    if (cudaGetLastError() != cudaSuccess) c->err = 1;
 }
-static void* dalloc(size_t bytes) {
+// Stream-ordered: cudaMalloc and cudaFree would wait for the whole device, every slot's work included.
+static void* dalloc(Slot* c, size_t bytes) {
     void* p = 0;
-    if (cudaMalloc(&p, bytes ? bytes : 4) != cudaSuccess) { g_err = 1; return 0; }
+    if (cudaMallocAsync(&p, bytes ? bytes : 4, c->s) != cudaSuccess) {
+        cudaGetLastError();
+        c->err = 1;
+        return 0;
+    }
     return p;
 }
-static void dfree(void* p) { cudaFree(p); }
-static void h2d(void* d, const void* h, size_t b) { if (cudaMemcpy(d, h, b, cudaMemcpyHostToDevice) != cudaSuccess) g_err = 1; }
-static void d2h(void* h, const void* d, size_t b) { if (cudaMemcpy(h, d, b, cudaMemcpyDeviceToHost) != cudaSuccess) g_err = 1; }
-static void dzero(void* d, size_t b) { if (cudaMemset(d, 0, b) != cudaSuccess) g_err = 1; }
-static void dsync() { if (cudaDeviceSynchronize() != cudaSuccess) g_err = 1; }
-static void* halloc_pinned(size_t b) { void* p = 0; if (cudaMallocHost(&p, b) != cudaSuccess) { g_err = 1; return 0; } return p; }
+static void dfree(Slot* c, void* p) {
+    if (p) cudaFreeAsync(p, c->s);
+}
+static void h2d(Slot* c, void* d, const void* h, size_t b) {
+    if (!d || cudaMemcpyAsync(d, h, b, cudaMemcpyHostToDevice, c->s) != cudaSuccess) c->err = 1;
+}
+static void d2h(Slot* c, void* h, const void* d, size_t b) {
+    if (!d || cudaMemcpyAsync(h, d, b, cudaMemcpyDeviceToHost, c->s) != cudaSuccess) c->err = 1;
+}
+static void dzero(Slot* c, void* d, size_t b) {
+    if (!d || cudaMemsetAsync(d, 0, b, c->s) != cudaSuccess) c->err = 1;
+}
+static void dsync(Slot* c) {
+    if (cudaStreamSynchronize(c->s) != cudaSuccess) c->err = 1;
+}
+static void* halloc_pinned(size_t b) { void* p = 0; if (cudaMallocHost(&p, b) != cudaSuccess) { cudaGetLastError(); return 0; } return p; }
 static void hfree_pinned(void* p) { cudaFreeHost(p); }
-static int set_constants(const u32* ei, const u32* ef, const u32* in, const u32* dg) {
+static int setup(const u32* ei, const u32* ef, const u32* in, const u32* dg) {
     int e = 0;
     e |= cudaMemcpyToSymbol(c_ext_init, ei, sizeof(c_ext_init)) != cudaSuccess;
     e |= cudaMemcpyToSymbol(c_ext_final, ef, sizeof(c_ext_final)) != cudaSuccess;
     e |= cudaMemcpyToSymbol(c_int, in, sizeof(c_int)) != cudaSuccess;
     e |= cudaMemcpyToSymbol(c_diag, dg, sizeof(c_diag)) != cudaSuccess;
+    // Keep freed memory in the pool for the next allocation instead of handing it back at each sync.
+    cudaMemPool_t pool;
+    if (cudaDeviceGetDefaultMemPool(&pool, 0) == cudaSuccess) {
+        u64 keep = ~0ull;
+        cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &keep);
+    }
+    for (int i = 0; i < MAX_SLOTS; i++) e |= cudaStreamCreateWithFlags(&g_slot[i].s, cudaStreamNonBlocking) != cudaSuccess;
     return e;
 }
 #else
-static int g_err = 0;
 template <class K>
-static void launch(const K& k, u64 n) {
+static void launch(Slot*, const K& k, u64 n) {
     for (u64 i = 0; i < n; i++) k(i);
 }
-static void* dalloc(size_t bytes) { return malloc(bytes ? bytes : 4); }
-static void dfree(void* p) { free(p); }
-static void h2d(void* d, const void* h, size_t b) { memcpy(d, h, b); }
-static void d2h(void* h, const void* d, size_t b) { memcpy(h, d, b); }
-static void dzero(void* d, size_t b) { memset(d, 0, b); }
-static void dsync() {}
+static void* dalloc(Slot*, size_t bytes) { return malloc(bytes ? bytes : 4); }
+static void dfree(Slot*, void* p) { free(p); }
+static void h2d(Slot*, void* d, const void* h, size_t b) { memcpy(d, h, b); }
+static void d2h(Slot*, void* h, const void* d, size_t b) { memcpy(h, d, b); }
+static void dzero(Slot*, void* d, size_t b) { memset(d, 0, b); }
+static void dsync(Slot*) {}
 static void* halloc_pinned(size_t b) { return malloc(b); }
 static void hfree_pinned(void* p) { free(p); }
-static int set_constants(const u32* ei, const u32* ef, const u32* in, const u32* dg) {
+static int setup(const u32* ei, const u32* ef, const u32* in, const u32* dg) {
     memcpy(c_ext_init, ei, sizeof(c_ext_init));
     memcpy(c_ext_final, ef, sizeof(c_ext_final));
     memcpy(c_int, in, sizeof(c_int));
@@ -178,20 +211,21 @@ static int set_constants(const u32* ei, const u32* ef, const u32* in, const u32*
 }
 #endif
 
-// Results come back into one reused page-locked buffer (fast to copy into); the caller copies them out of it,
-// on many threads, before the next call.
-static u32* g_pin = 0;
-static size_t g_pin_words = 0;
-static u32* pinned(size_t words) {
-    if (words > g_pin_words) {
-        // Locking pages is slow: take 1.5 GB at once rather than growing a step at a time.
-        const size_t first = (size_t)384 << 20;
-        if (!g_pin && words < first) words = first;
-        if (g_pin) hfree_pinned(g_pin);
-        g_pin = (u32*)halloc_pinned(words * 4);
-        g_pin_words = g_pin ? words : 0;
+static Slot* slot(u32 i) { return &g_slot[i % MAX_SLOTS]; }
+
+// Results come back into the slot's page-locked buffer (fast to copy into); the caller copies them out of it,
+// on many threads, before its next call.
+static u32* pinned(Slot* c, size_t words) {
+    if (words > c->pin_words) {
+        // Locking pages is slow: take 256 MB at least rather than growing a step at a time.
+        const size_t first = (size_t)64 << 20;
+        if (words < first) words = first;
+        if (c->pin) hfree_pinned(c->pin);
+        c->pin = (u32*)halloc_pinned(words * 4);
+        c->pin_words = c->pin ? words : 0;
+        if (!c->pin) c->err = 1;
     }
-    return g_pin;
+    return c->pin;
 }
 
 // ---- kernels ----
@@ -307,7 +341,7 @@ struct NodeK {
 extern "C" {
 
 int p3g_init(const u32* ext_init, const u32* ext_final, const u32* internal, const u32* diag) {
-    return set_constants(ext_init, ext_final, internal, diag);
+    return setup(ext_init, ext_final, internal, diag);
 }
 
 int p3g_is_gpu(void) {
@@ -318,27 +352,38 @@ int p3g_is_gpu(void) {
 #endif
 }
 
-// Device buffers that live across calls (LDE outputs kept for the Merkle tree that follows).
-u32* p3g_upload(const u32* host, u64 words) {
+u32 p3g_max_slots(void) { return MAX_SLOTS; }
+
+// Device buffers that live across calls (LDE outputs kept for the Merkle tree that follows). 0 on failure.
+u32* p3g_upload(u32 si, const u32* host, u64 words) {
+    Slot* c = slot(si);
+    c->err = 0;
     double t0 = now_s();
-    u32* d = (u32*)dalloc(words * 4);
-    h2d(d, host, words * 4);
-    g_t[3] += now_s() - t0;
-    return g_err ? 0 : d;
+    u32* d = (u32*)dalloc(c, words * 4);
+    h2d(c, d, host, words * 4);
+    // host memory is the caller's: done with it before returning
+    dsync(c);
+    c->t[3] += now_s() - t0;
+    if (c->err && d) {
+        dfree(c, d);
+        return 0;
+    }
+    return d;
 }
-void p3g_free(u32* d) { dfree(d); }
+void p3g_free(u32 si, u32* d) { dfree(slot(si), d); }
 
 // n states of 24 words, permuted in place.
-int p3g_permute(u32* states, u64 n) {
-    g_err = 0;
-    u32* d = (u32*)dalloc(n * WIDTH * 4);
-    h2d(d, states, n * WIDTH * 4);
+int p3g_permute(u32 si, u32* states, u64 n) {
+    Slot* c = slot(si);
+    c->err = 0;
+    u32* d = (u32*)dalloc(c, n * WIDTH * 4);
+    h2d(c, d, states, n * WIDTH * 4);
     PermuteK k = {d};
-    launch(k, n);
-    dsync();
-    d2h(states, d, n * WIDTH * 4);
-    dfree(d);
-    return g_err;
+    if (!c->err) launch(c, k, n);
+    d2h(c, states, d, n * WIDTH * 4);
+    dsync(c);
+    dfree(c, d);
+    return c->err;
 }
 
 // The last stages of a DIF NTT (half-sizes 2^(k-1) .. 1) touch only blocks of 2^k consecutive rows, so one
@@ -376,15 +421,15 @@ __global__ void dif_tail_kernel(u32* x, const u32* tw, u64 n, u64 w, unsigned k)
         if (c < cols) x[(base + r) * w + c0 + c] = t[e];
     }
 }
-static void dif_tail(u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
+static void dif_tail(Slot* c, u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
     u64 blocks = (n >> k) * ((w + TILE_COLS - 1) / TILE_COLS);
     if (blocks == 0) return;
-    dif_tail_kernel<<<(unsigned)blocks, 256>>>(x, tw, n, w, k);
-    if (cudaGetLastError() != cudaSuccess) g_err = 1;
+    dif_tail_kernel<<<(unsigned)blocks, 256, 0, c->s>>>(x, tw, n, w, k);
+    if (cudaGetLastError() != cudaSuccess) c->err = 1;
 }
 #else
 // The same stages and order, one block of rows at a time, in place.
-static void dif_tail(u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
+static void dif_tail(Slot*, u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
     u64 rows = 1ull << k;
     for (u64 base = 0; base < n; base += rows)
         for (u64 m = rows / 2; m >= 1; m /= 2)
@@ -398,7 +443,7 @@ static void dif_tail(u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
 }
 #endif
 
-static void ntt_dif(u32* d, u64 n, u64 w, u32 omega, u32 one) {
+static void ntt_dif(Slot* c, u32* d, u64 n, u64 w, u32 omega, u32 one) {
     // tw[j] = omega^j for j < n/2
     u64 half = n / 2;
     u32* tw = (u32*)malloc((half ? half : 1) * 4);
@@ -407,40 +452,47 @@ static void ntt_dif(u32* d, u64 n, u64 w, u32 omega, u32 one) {
         tw[j] = x;
         x = mmul(x, omega);
     }
-    u32* dtw = (u32*)dalloc(half * 4);
-    h2d(dtw, tw, half * 4);
+    u32* dtw = (u32*)dalloc(c, half * 4);
+    h2d(c, dtw, tw, half * 4);
+    // the copy reads tw until the stream gets there
+    dsync(c);
     free(tw);
+    if (c->err) {
+        dfree(c, dtw);
+        return;
+    }
     // Stages with half-size above 2^(TAIL_LOG-1) one launch each, then the rest in one launch.
     unsigned log_n = 0;
     while ((1ull << log_n) < n) log_n++;
     unsigned k = log_n < TAIL_LOG ? log_n : TAIL_LOG;
     for (u64 m = half; m >= 1 && m > (1ull << k) / 2; m /= 2) {
         DifStageK st = {d, dtw, w, m, n / (2 * m)};
-        launch(st, half * w);
+        launch(c, st, half * w);
     }
-    if (k > 0) dif_tail(d, dtw, n, w, k);
-    dsync();
-    dfree(dtw);
+    if (k > 0) dif_tail(c, d, dtw, n, w, k);
+    dfree(c, dtw);
 }
 
 // Coset LDE of h rows by w columns (evaluations on the subgroup of size h) onto shift * K, |K| = h << added.
 // Output: (h << added) rows in bit-reversed order, as Plonky3's Radix2DitParallel stores them.
-// The result is left in a page-locked buffer; *out points to it until the next call.
+// The result is left in the slot's page-locked buffer; *out points to it until the slot's next call.
 // With keep set, the output also stays on the device: *dev_out, freed by the caller with p3g_free.
-int p3g_lde(const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift, u32 g_small, u32 g_big, u32 one,
+// Non-zero on failure (out of device memory, say): nothing is left allocated, and the caller uses the CPU.
+int p3g_lde(u32 si, const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift, u32 g_small, u32 g_big, u32 one,
             u32** out_buf, int keep, u32** dev_out) {
-    g_err = 0;
+    Slot* c = slot(si);
+    c->err = 0;
     unsigned log_h = 0;
     while ((1ull << log_h) < h) log_h++;
     u64 big = h << added_bits;
 
     double t0 = now_s();
-    u32* d = (u32*)dalloc(h * w * 4);
-    h2d(d, in, h * w * 4);
+    u32* d = (u32*)dalloc(c, h * w * 4);
+    h2d(c, d, in, h * w * 4);
     double t1 = now_s();
-    g_t[0] += t1 - t0;
+    c->t[0] += t1 - t0;
     // inverse NTT: twiddles of g_small^-1 = g_small^(h-1)
-    ntt_dif(d, h, w, mpow(g_small, h - 1, one), one);
+    if (!c->err) ntt_dif(c, d, h, w, mpow(g_small, h - 1, one), one);
 
     // scale[i] = shift^i / h
     u32* scale = (u32*)malloc(h * 4);
@@ -452,79 +504,86 @@ int p3g_lde(const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift, u32 g_s
         scale[i] = x;
         x = mmul(x, shift);
     }
-    u32* dscale = (u32*)dalloc(h * 4);
-    h2d(dscale, scale, h * 4);
-    free(scale);
-
-    u32* dbig = (u32*)dalloc(big * w * 4);
-    dzero(dbig, big * w * 4);
+    u32* dscale = (u32*)dalloc(c, h * 4);
+    h2d(c, dscale, scale, h * 4);
+    u32* dbig = (u32*)dalloc(c, big * w * 4);
+    dzero(c, dbig, big * w * 4);
     ScaleK sk = {d, dbig, dscale, w, log_h};
-    launch(sk, h * w);
-    dsync();
-    dfree(d);
-    dfree(dscale);
-
-    ntt_dif(dbig, big, w, g_big, one);
+    if (!c->err) launch(c, sk, h * w);
+    dfree(c, d);
+    dfree(c, dscale);
+    if (!c->err) ntt_dif(c, dbig, big, w, g_big, one);
+    // the scale copy has been read by now; the stream is in order
+    dsync(c);
+    free(scale);
     double t2 = now_s();
-    g_t[1] += t2 - t1;
-    u32* out = pinned(big * w);
+    c->t[1] += t2 - t1;
+    u32* out = c->err ? 0 : pinned(c, big * w);
     *out_buf = out;
-    d2h(out, dbig, big * w * 4);
-    if (keep) {
+    if (out) d2h(c, out, dbig, big * w * 4);
+    dsync(c);
+    if (keep && !c->err) {
         *dev_out = dbig;
     } else {
-        dfree(dbig);
+        dfree(c, dbig);
+        if (keep) *dev_out = 0;
     }
-    g_t[2] += now_s() - t2;
-    return g_err;
+    c->t[2] += now_s() - t2;
+    return c->err;
 }
 
 // One Merkle tree, arity 2, layer by layer. parts[] are device pieces of the matrices, grouped by layer: layer l
 // uses parts[first[l] .. first[l] + count[l]], with inj_height[l] rows (layer 0: computed[0]). Layer l has
 // computed[l] nodes and is padded with zero digests to padded[l]. Every layer, padded[l] * 12 words each, one
-// after another, is left in the page-locked buffer *out_buf.
-int p3g_tree(const PartRef* parts, const u32* first, const u32* count, const u64* computed, const u64* padded,
-             const u64* inj_height, u32 n_layers, u32** out_buf) {
-    g_err = 0;
+// after another, is left in the slot's page-locked buffer *out_buf. Non-zero on failure.
+int p3g_tree(u32 si, const PartRef* parts, const u32* first, const u32* count, const u64* computed,
+             const u64* padded, const u64* inj_height, u32 n_layers, u32** out_buf) {
+    Slot* c = slot(si);
+    c->err = 0;
     double t1 = now_s();
     u32 n_parts = 0;
     for (u32 l = 0; l < n_layers; l++) n_parts = first[l] + count[l] > n_parts ? first[l] + count[l] : n_parts;
-    PartRef* dparts = (PartRef*)dalloc(n_parts * sizeof(PartRef));
-    h2d(dparts, parts, n_parts * sizeof(PartRef));
+    PartRef* dparts = (PartRef*)dalloc(c, n_parts * sizeof(PartRef));
+    h2d(c, dparts, parts, n_parts * sizeof(PartRef));
 
-    u32** layers = (u32**)malloc(n_layers * sizeof(u32*));
-    for (u32 l = 0; l < n_layers; l++) {
-        layers[l] = (u32*)dalloc(padded[l] * DIGEST * 4);
-        dzero(layers[l], padded[l] * DIGEST * 4);
+    u32** layers = (u32**)calloc(n_layers, sizeof(u32*));
+    for (u32 l = 0; l < n_layers && !c->err; l++) {
+        layers[l] = (u32*)dalloc(c, padded[l] * DIGEST * 4);
+        dzero(c, layers[l], padded[l] * DIGEST * 4);
+        if (c->err) break;
         if (l == 0) {
             LeafK k = {dparts + first[0], count[0], layers[0]};
-            launch(k, computed[0]);
+            launch(c, k, computed[0]);
         } else {
             NodeK k = {layers[l - 1], layers[l], dparts + first[l], count[l], inj_height[l]};
-            launch(k, computed[l]);
+            launch(c, k, computed[l]);
         }
     }
-    dsync();
+    dsync(c);
     double t2 = now_s();
-    g_t[4] += t2 - t1;
+    c->t[4] += t2 - t1;
     u64 total = 0;
     for (u32 l = 0; l < n_layers; l++) total += padded[l] * DIGEST;
-    u32* out = pinned(total);
+    u32* out = c->err ? 0 : pinned(c, total);
     *out_buf = out;
     u64 off = 0;
     for (u32 l = 0; l < n_layers; l++) {
-        d2h(out + off, layers[l], padded[l] * DIGEST * 4);
+        if (out && layers[l]) d2h(c, out + off, layers[l], padded[l] * DIGEST * 4);
         off += padded[l] * DIGEST;
-        dfree(layers[l]);
     }
+    dsync(c);
+    for (u32 l = 0; l < n_layers; l++) dfree(c, layers[l]);
     free(layers);
-    dfree(dparts);
-    g_t[5] += now_s() - t2;
-    return g_err;
+    dfree(c, dparts);
+    c->t[5] += now_s() - t2;
+    return c->err;
 }
 
 void p3g_times(double* out) {
-    for (int i = 0; i < 6; i++) out[i] = g_t[i];
+    for (int i = 0; i < 6; i++) {
+        out[i] = 0;
+        for (int k = 0; k < MAX_SLOTS; k++) out[i] += g_slot[k].t[i];
+    }
 }
 
 }  // extern "C"

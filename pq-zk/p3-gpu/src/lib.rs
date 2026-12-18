@@ -9,7 +9,7 @@
 use std::any::type_name;
 use std::mem::transmute_copy;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::{Condvar, Mutex, Once};
 
 use p3_dft::gpu_hook::{set_lde_hook, LdeRequest};
 use p3_field::{Field, PrimeCharacteristicRing};
@@ -38,14 +38,17 @@ extern "C" {
     fn p3g_init(ext_init: *const u32, ext_final: *const u32, internal: *const u32, diag: *const u32) -> i32;
     fn p3g_is_gpu() -> i32;
     fn p3g_times(out: *mut f64);
-    fn p3g_permute(states: *mut u32, n: u64) -> i32;
-    fn p3g_upload(host: *const u32, words: u64) -> *mut u32;
-    fn p3g_free(dev: *mut u32);
+    fn p3g_max_slots() -> u32;
+    fn p3g_permute(slot: u32, states: *mut u32, n: u64) -> i32;
+    fn p3g_upload(slot: u32, host: *const u32, words: u64) -> *mut u32;
+    fn p3g_free(slot: u32, dev: *mut u32);
     fn p3g_lde(
+        slot: u32,
         input: *const u32, h: u64, w: u64, added_bits: u32, shift: u32, g_small: u32, g_big: u32, one: u32,
         out: *mut *const u32, keep: i32, dev_out: *mut *mut u32,
     ) -> i32;
     fn p3g_tree(
+        slot: u32,
         parts: *const PartRef, first: *const u32, count: *const u32, computed: *const u64, padded: *const u64,
         inj_height: *const u64, n_layers: u32, out: *mut *const u32,
     ) -> i32;
@@ -70,23 +73,23 @@ static CACHE: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 static CACHE_WORDS: AtomicUsize = AtomicUsize::new(3 << 30);
 static CACHE_HITS: AtomicUsize = AtomicUsize::new(0);
 
-fn cache_put(host: &[u32], dev: *mut u32) {
+fn cache_put(slot: u32, host: &[u32], dev: *mut u32) {
     let mut c = CACHE.lock().unwrap();
     c.push(Cached { host: host.as_ptr() as usize, words: host.len(), sample: sample(host), dev: dev as usize });
     let budget = CACHE_WORDS.load(Ordering::Relaxed);
     while c.iter().map(|e| e.words).sum::<usize>() > budget {
         let old = c.remove(0);
-        unsafe { p3g_free(old.dev as *mut u32) };
+        unsafe { p3g_free(slot, old.dev as *mut u32) };
     }
 }
 
 /// Take the device copy of `host` out of the cache, if it is there and unchanged.
-fn cache_take(host: &[u32]) -> Option<*mut u32> {
+fn cache_take(slot: u32, host: &[u32]) -> Option<*mut u32> {
     let mut c = CACHE.lock().unwrap();
     let i = c.iter().position(|e| e.host == host.as_ptr() as usize && e.words == host.len())?;
     let e = c.remove(i);
     if e.sample != sample(host) {
-        unsafe { p3g_free(e.dev as *mut u32) };
+        unsafe { p3g_free(slot, e.dev as *mut u32) };
         return None;
     }
     Some(e.dev as *mut u32)
@@ -97,9 +100,43 @@ pub fn cache_hits() -> usize {
     CACHE_HITS.load(Ordering::Relaxed)
 }
 
-/// The C side keeps one error flag, so calls go one at a time.
-static LOCK: Mutex<()> = Mutex::new(());
+/// Calls into the C code each hold a slot: its own CUDA stream and page-locked buffer, so calls in different
+/// slots run on the card at once. The number of slots bounds how many LDEs and trees are on the card together
+/// (device memory); P3GPU_SLOTS sets it (default 4).
+struct Slots {
+    free: Mutex<Vec<u32>>,
+    ready: Condvar,
+}
+static SLOTS: Slots = Slots { free: Mutex::new(Vec::new()), ready: Condvar::new() };
+
+struct SlotGuard(u32);
+
+impl SlotGuard {
+    fn take() -> Self {
+        let mut f = SLOTS.free.lock().unwrap();
+        loop {
+            if let Some(i) = f.pop() {
+                return SlotGuard(i);
+            }
+            f = SLOTS.ready.wait(f).unwrap();
+        }
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        SLOTS.free.lock().unwrap().push(self.0);
+        SLOTS.ready.notify_one();
+    }
+}
+
 static INIT: Once = Once::new();
+static FALLBACKS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many calls the card could not do (out of device memory, say) and the CPU did instead.
+pub fn fallbacks() -> usize {
+    FALLBACKS.load(Ordering::Relaxed)
+}
 /// Inputs smaller than this many field elements stay on the CPU.
 static MIN_WORDS: AtomicUsize = AtomicUsize::new(1 << 16);
 static LDE_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -114,7 +151,8 @@ fn add(t: &AtomicUsize, since: std::time::Instant) {
     t.fetch_add(since.elapsed().as_micros() as usize, Ordering::Relaxed);
 }
 
-/// Seconds spent in the LDE hook, gathering tree rows, building trees in the C code, and waiting for the lock.
+/// Seconds spent in the LDE hook, gathering tree rows, building trees in the C code, and waiting for a slot
+/// (summed over threads).
 pub fn times() -> [f64; 4] {
     [&T_LDE, &T_STAGE, &T_TREE, &T_WAIT].map(|t| t.load(Ordering::Relaxed) as f64 / 1e6)
 }
@@ -144,6 +182,9 @@ fn init() {
         let diag: Vec<u32> = diag24().iter().map(|&x| word(x)).collect();
         let rc = unsafe { p3g_init(ei.as_ptr(), ef.as_ptr(), int.as_ptr(), diag.as_ptr()) };
         assert_eq!(rc, 0, "p3-gpu: could not set the Poseidon2 constants");
+        let n = std::env::var("P3GPU_SLOTS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(4);
+        let n = n.clamp(1, unsafe { p3g_max_slots() });
+        *SLOTS.free.lock().unwrap() = (0..n).rev().collect();
     });
 }
 
@@ -186,16 +227,16 @@ pub fn calls() -> (usize, usize) {
 pub fn permute_batch(states: &mut [[F; 24]]) {
     init();
     let mut w: Vec<u32> = states.iter().flatten().map(|&x| word(x)).collect();
-    let _g = LOCK.lock().unwrap();
-    assert_eq!(unsafe { p3g_permute(w.as_mut_ptr(), states.len() as u64) }, 0);
+    let g = SlotGuard::take();
+    assert_eq!(unsafe { p3g_permute(g.0, w.as_mut_ptr(), states.len() as u64) }, 0);
     for (s, c) in states.iter_mut().zip(w.chunks_exact(24)) {
         *s = core::array::from_fn(|i| unsafe { transmute_copy::<u32, F>(&c[i]) });
     }
 }
 
-/// Copy out of the C code's page-locked buffer on several threads (the destination's pages get touched in
-/// parallel). Plain threads, not rayon: this runs with LOCK held, and a rayon worker waiting here could pick up
-/// another prover task that wants LOCK, and deadlock.
+/// Copy out of the slot's page-locked buffer on several threads (the destination's pages get touched in
+/// parallel). Plain threads, not rayon: this runs holding a slot, and a rayon worker waiting here could pick up
+/// another prover task that waits for a slot, and deadlock.
 fn copy_out(src: *const u32, dst: &mut [u32]) {
     let src = unsafe { std::slice::from_raw_parts(src, dst.len()) };
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
@@ -214,23 +255,27 @@ fn lde_hook(req: &LdeRequest<'_>) -> Option<Vec<u32>> {
     let h = req.values.len() / req.width;
     let n = (h << req.added_bits) * req.width;
     let t0 = std::time::Instant::now();
-    let mut out = Vec::<u32>::with_capacity(n);
-    // Every word is written by copy_out below.
-    unsafe { out.set_len(n) };
-    let _g = LOCK.lock().unwrap();
+    let g = SlotGuard::take();
     add(&T_WAIT, t0);
     let t0 = std::time::Instant::now();
     let mut buf: *const u32 = std::ptr::null();
     let mut dev: *mut u32 = std::ptr::null_mut();
     let rc = unsafe {
         p3g_lde(
+            g.0,
             req.values.as_ptr(), h as u64, req.width as u64, req.added_bits as u32, req.shift, req.g_small,
             req.g_big, word(F::ONE), &mut buf, 1, &mut dev,
         )
     };
-    assert!(rc == 0 && !buf.is_null() && !dev.is_null(), "p3-gpu: LDE failed");
+    if rc != 0 || buf.is_null() || dev.is_null() {
+        FALLBACKS.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    let mut out = Vec::<u32>::with_capacity(n);
+    // Every word is written by copy_out below.
+    unsafe { out.set_len(n) };
     copy_out(buf, &mut out);
-    cache_put(&out, dev);
+    cache_put(g.0, &out, dev);
     add(&T_LDE, t0);
     LDE_CALLS.fetch_add(1, Ordering::SeqCst);
     Some(out)
@@ -252,8 +297,8 @@ fn tree_hook(t: &HookTypes, layers: &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>> {
         return None;
     }
 
-    // Matrices not stored as plain pieces are gathered row by row first, before taking the lock: rayon must not
-    // run while LOCK is held (a waiting worker could pick up another task that wants it).
+    // Matrices not stored as plain pieces are gathered row by row first, before taking a slot: rayon must not
+    // run while a slot is held (a waiting worker could pick up another task that waits for one).
     enum Src<'b> {
         Raw(&'b [p3_matrix::RawPart]),
         Gathered(Vec<u32>, usize),
@@ -289,7 +334,7 @@ fn tree_hook(t: &HookTypes, layers: &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>> {
     add(&T_STAGE, t1);
 
     let t0 = std::time::Instant::now();
-    let _g = LOCK.lock().unwrap();
+    let g = SlotGuard::take();
     add(&T_WAIT, t0);
     let t0 = std::time::Instant::now();
 
@@ -297,16 +342,20 @@ fn tree_hook(t: &HookTypes, layers: &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>> {
     let mut parts = Vec::new();
     let mut to_free: Vec<*mut u32> = Vec::new();
     let (mut first, mut count, mut computed, mut padded, mut inj) = (vec![], vec![], vec![], vec![], vec![]);
+    let mut failed = false;
     let mut put = |host: &[u32], width: usize, cached: bool, parts: &mut Vec<PartRef>| {
-        let dev = match cached.then(|| cache_take(host)).flatten() {
+        let dev = match cached.then(|| cache_take(g.0, host)).flatten() {
             Some(d) => {
                 CACHE_HITS.fetch_add(1, Ordering::Relaxed);
                 d
             }
-            None => unsafe { p3g_upload(host.as_ptr(), host.len() as u64) },
+            None => unsafe { p3g_upload(g.0, host.as_ptr(), host.len() as u64) },
         };
-        assert!(!dev.is_null(), "p3-gpu: upload failed");
-        to_free.push(dev);
+        if dev.is_null() {
+            failed = true;
+        } else {
+            to_free.push(dev);
+        }
         parts.push(PartRef { ptr: dev, width: width as u64 });
     };
     for (l, ls) in layers.iter().zip(&srcs) {
@@ -336,22 +385,35 @@ fn tree_hook(t: &HookTypes, layers: &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>> {
         }
         count.push(parts.len() as u32 - *first.last().unwrap());
     }
+    let give_up = |to_free: &[*mut u32]| {
+        for &d in to_free {
+            unsafe { p3g_free(g.0, d) };
+        }
+        FALLBACKS.fetch_add(1, Ordering::Relaxed);
+        None
+    };
+    if failed {
+        return give_up(&to_free);
+    }
 
     let total: usize = padded.iter().sum::<u64>() as usize * 12;
-    let mut out = Vec::<u32>::with_capacity(total);
-    // Every word is written by copy_out below.
-    unsafe { out.set_len(total) };
     let mut buf: *const u32 = std::ptr::null();
     let rc = unsafe {
         p3g_tree(
+            g.0,
             parts.as_ptr(), first.as_ptr(), count.as_ptr(), computed.as_ptr(), padded.as_ptr(), inj.as_ptr(),
             layers.len() as u32, &mut buf,
         )
     };
-    assert!(rc == 0 && !buf.is_null(), "p3-gpu: Merkle tree failed");
+    if rc != 0 || buf.is_null() {
+        return give_up(&to_free);
+    }
+    let mut out = Vec::<u32>::with_capacity(total);
+    // Every word is written by copy_out below.
+    unsafe { out.set_len(total) };
     copy_out(buf, &mut out);
     for d in to_free {
-        unsafe { p3g_free(d) };
+        unsafe { p3g_free(g.0, d) };
     }
     add(&T_TREE, t0);
     TREE_CALLS.fetch_add(1, Ordering::SeqCst);

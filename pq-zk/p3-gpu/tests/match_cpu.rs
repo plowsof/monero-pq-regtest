@@ -199,3 +199,38 @@ fn empty_width_matrix_matches() {
         assert_eq!(c_cpu, c_gpu, "commitment with an empty matrix differs");
     }
 }
+
+/// Many threads at once, more than there are slots: each does an LDE and commits its output (so trees find
+/// matrices other calls left on the card); every result must still equal the CPU's.
+#[test]
+fn concurrent_calls_match() {
+    let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    pq_p3_gpu::set_min_words(0);
+    let perm = default_koalabear_poseidon2_24();
+    let mmcs = MerkleTreeMmcs::<P, P, Hash24, Compress24, 2, 12>::new(
+        PaddingFreeSponge::new(perm.clone()), TruncatedPermutation::new(perm.clone()), 0);
+    let dft = Radix2DitParallel::<F>::default();
+    let mut rng = StdRng::seed_from_u64(7);
+    let mats: Vec<RowMajorMatrix<F>> = (0..12).map(|i| rand_mat(&mut rng, 1 << (5 + i % 4), 9 + i)).collect();
+    let run = |m: &RowMajorMatrix<F>| {
+        let lde = dft.coset_lde_batch(m.clone(), 2, F::GENERATOR).bit_reverse_rows().to_row_major_matrix();
+        let (c, _) = mmcs.commit(vec![lde.clone()]);
+        (lde.values, c)
+    };
+    pq_p3_gpu::disable();
+    let want: Vec<_> = mats.iter().map(run).collect();
+    let before = pq_p3_gpu::calls();
+    pq_p3_gpu::enable();
+    let got: Vec<_> = std::thread::scope(|sc| {
+        let hs: Vec<_> = mats.iter().map(|m| sc.spawn(|| run(m))).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    pq_p3_gpu::disable();
+    let after = pq_p3_gpu::calls();
+    assert!(after.0 >= before.0 + 12 && after.1 >= before.1 + 12, "the hooks were not used");
+    assert_eq!(pq_p3_gpu::fallbacks(), 0, "a call fell back to the CPU");
+    for (i, (w, g)) in want.iter().zip(&got).enumerate() {
+        assert!(w.0 == g.0, "LDE {i} differs");
+        assert_eq!(w.1, g.1, "commitment {i} differs");
+    }
+}
