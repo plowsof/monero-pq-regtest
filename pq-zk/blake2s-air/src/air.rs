@@ -230,6 +230,14 @@ impl<AB: AirBuilder> Air<AB> for Blake2sAir {
     fn eval(&self, builder: &mut AB) {
         let main = builder.main();
         let local: &Blake2sCols<AB::Var> = main.current_slice().borrow();
+        self.eval_compression(builder, local);
+    }
+}
+
+impl Blake2sAir {
+    /// The constraints of one compression on `local`, which may be the first `NUM_BLAKE2S_COLS` columns of a wider
+    /// row.
+    pub fn eval_compression<AB: AirBuilder>(&self, builder: &mut AB, local: &Blake2sCols<AB::Var>) {
 
         // The inputs, chaining values and counter words are bits.
         local

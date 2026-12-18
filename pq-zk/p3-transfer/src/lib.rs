@@ -43,6 +43,7 @@ use p3_poseidon2::GenericPoseidon2LinearLayers;
 use pq_relation::poseidon2 as p2;
 use pq_relation::transfer::TransferPublic;
 
+pub mod blake2s;
 pub mod prover;
 pub mod sample;
 

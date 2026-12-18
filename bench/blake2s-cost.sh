@@ -13,7 +13,7 @@ curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolcha
 . /root/.cargo/env
 step build
 cd /root && tar xzf src.tar.gz && cd pq-zk/p3-transfer && RUSTFLAGS="-C target-cpu=native" cargo build -q --release --features d8 --example hash_cost || echo "build FAILED"
-for n in 256 1024 4096; do
+for n in 256; do
   step "$n hashes, one thread"; RAYON_NUM_THREADS=1 ./target/release/examples/hash_cost $n | tee -a $OUT/results.txt
   step "$n hashes, all cores"; ./target/release/examples/hash_cost $n | tee -a $OUT/results.txt
 done

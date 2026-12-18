@@ -12,5 +12,5 @@ mod generation;
 
 pub use air::*;
 pub use columns::*;
-pub use constants::{BITS_PER_LIMB, U32_LIMBS};
+pub use constants::{iv, BITS_PER_LIMB, ROUNDS, U32_LIMBS};
 pub use generation::*;

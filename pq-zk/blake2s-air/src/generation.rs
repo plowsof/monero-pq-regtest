@@ -46,7 +46,7 @@ pub fn generate_trace_rows<F: PrimeField64>(
 }
 
 /// Each row is one full BLAKE2s compression.
-fn generate_trace_rows_for_perm<F: PrimeField64>(row: &mut Blake2sCols<F>, input: ([u32; 16], [u32; 8], [u32; 4])) {
+pub fn generate_trace_rows_for_perm<F: PrimeField64>(row: &mut Blake2sCols<F>, input: ([u32; 16], [u32; 8], [u32; 4])) {
     let (m, h, tf) = input;
     row.inputs = array::from_fn(|i| u32_to_bits_le(m[i]));
     row.chaining_values = array::from_fn(|i| array::from_fn(|j| u32_to_bits_le(h[4 * i + j])));
@@ -200,6 +200,27 @@ fn save_state_to_trace<R: PrimeCharacteristicRing>(
 }
 
 
+/// The BLAKE2s compression of block `m` with chaining value `h` and [t0, t1, f0, f1]: the new chaining value.
+pub fn compress(m: &[u32; 16], h: &[u32; 8], tf: [u32; 4]) -> [u32; 8] {
+    let mut state = [[h[0], h[1], h[2], h[3]], [h[4], h[5], h[6], h[7]], [iv(0), iv(1), iv(2), iv(3)], array::from_fn(|i| iv(4 + i) ^ tf[i])];
+    for r in 0..ROUNDS {
+        let s = schedule(m, r);
+        let mut f = |a: usize, b: usize, c: usize, d: usize, x: u32, y: u32| {
+            let (mut va, mut vb, mut vc, mut vd) = (state[0][a], state[1][b], state[2][c], state[3][d]);
+            (va, vb, vc, vd) = verifiable_half_round(va, vb, vc, vd, x, false);
+            (va, vb, vc, vd) = verifiable_half_round(va, vb, vc, vd, y, true);
+            state[0][a] = va; state[1][b] = vb; state[2][c] = vc; state[3][d] = vd;
+        };
+        for i in 0..4 {
+            f(i, i, i, i, s[2 * i], s[2 * i + 1]);
+        }
+        for i in 0..4 {
+            f(i, (i + 1) % 4, (i + 2) % 4, (i + 3) % 4, s[8 + 2 * i], s[9 + 2 * i]);
+        }
+    }
+    array::from_fn(|i| h[i] ^ state[i / 4][i % 4] ^ state[2 + i / 4][i % 4])
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::vec;
@@ -234,5 +255,7 @@ mod tests {
             })
             .collect();
         assert_eq!(got, Blake2s256::digest(msg).to_vec());
+        let native: alloc::vec::Vec<u8> = super::compress(&m, &h, [64, 0, u32::MAX, 0]).iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert_eq!(native, got);
     }
 }

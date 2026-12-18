@@ -36,6 +36,6 @@ pub(crate) fn schedule<T: Clone>(m: &[T; 16], r: usize) -> [T; 16] {
     core::array::from_fn(|i| m[SIGMA[r][i]].clone())
 }
 
-pub(crate) fn iv(i: usize) -> u32 {
+pub fn iv(i: usize) -> u32 {
     (IV[i][0] as u32) | ((IV[i][1] as u32) << 16)
 }

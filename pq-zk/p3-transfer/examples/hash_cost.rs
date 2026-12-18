@@ -1,5 +1,5 @@
 //! What hashing costs inside the transaction proof: N BLAKE3 compressions proved with Plonky3's BLAKE3 AIR, against
-//! N BLAKE2s compressions (pq-zk/blake2s-air), and the transfer proof (256 Poseidon2 hashes and the rest of the
+//! the whole transfer proof with BLAKE2s-256 in place of Poseidon2 (src/blake2s.rs), N BLAKE2s compressions (pq-zk/blake2s-air), and the transfer proof (256 Poseidon2 hashes and the rest of the
 //! relation), all with the transfer proof's settings
 //! (degree-8 challenges, blowup 16, 58 queries, 16 bits of grinding). A BLAKE2s compression takes 64 bytes, so one
 //! Merkle node of 32-byte digests is one compression.
@@ -9,6 +9,7 @@ use std::time::Instant;
 use pq_blake2s_air::{generate_trace_rows as blake2s_rows, Blake2sAir, NUM_BLAKE2S_COLS};
 use p3_blake3_air::{generate_trace_rows, Blake3Air, NUM_BLAKE3_COLS};
 use p3_uni_stark::{prove, prove_with_preprocessed, setup_preprocessed, verify, verify_with_preprocessed};
+use pq_p3_transfer::blake2s as b2;
 use pq_p3_transfer::{prover::config_full, prover::Tuning, public_values, sample, TransferAir, F};
 use rand::{RngExt, SeedableRng};
 
@@ -34,6 +35,24 @@ fn main() {
         let t0 = Instant::now();
         verify_with_preprocessed(&c, &air, &proof, &pv, Some(&vk)).unwrap();
         best = (best.0.min(pm), best.1.min(t0.elapsed().as_secs_f64() * 1e3), size(&proof));
+    }
+    {
+        let t = b2::sample(1, 2, 7);
+        let pv = t.public_values();
+        let air = b2::Blake2sTransferAir::new();
+        let (pre, vk) = setup_preprocessed(&config_full(&tu, Some(0)), &air, air.log_rows).unwrap().unwrap();
+        let mut best = (f64::MAX, f64::MAX, 0);
+        for _ in 0..3 {
+            let trace = t.trace(air.rows());
+            let t0 = Instant::now();
+            let proof = prove_with_preprocessed(&c, &air, trace, &pv, Some(&pre)).unwrap();
+            let pm = t0.elapsed().as_secs_f64();
+            let t0 = Instant::now();
+            verify_with_preprocessed(&c, &air, &proof, &pv, Some(&vk)).unwrap();
+            best = (best.0.min(pm), best.1.min(t0.elapsed().as_secs_f64() * 1e3), size(&proof));
+        }
+        println!("BLAKE2s transfer proof (167 hashes + relation, {} columns), 2^{} rows: {} bytes, made in {:.2} s, checked in {:.1} ms",
+            b2::WIDTH, air.log_rows, best.2, best.0, best.1);
     }
     println!("Poseidon2 transfer proof (256 hashes + relation), 2^{} rows: {} bytes, made in {:.2} s, checked in {:.1} ms",
         air.log_rows, best.2, best.0, best.1);
