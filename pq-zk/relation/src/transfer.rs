@@ -46,9 +46,9 @@ pub fn pq_leaf(owner_commitment: &Pq, amount_commitment: &Pq) -> Pq {
     p2::to_bytes(&p2::leaf(&d(owner_commitment), &d(amount_commitment)))
 }
 
-/// The leaf index is below 2^32 (the tree's depth).
-pub fn key_image(k: &Pq, leaf_index: u64) -> Pq {
-    p2::to_bytes(&p2::key_image(&d(k), leaf_index as u32))
+/// The key image of the output with this leaf, for generate-image key k.
+pub fn key_image(k: &Pq, leaf: &Pq) -> Pq {
+    p2::to_bytes(&p2::key_image(&d(k), &d(leaf)))
 }
 
 fn node(a: &Pq, b: &Pq) -> Pq {
@@ -197,12 +197,13 @@ pub fn transfer_relation(t: &Transfer) -> Result<TransferPublic, &'static str> {
         // amount: the output's amount commitment opens to this amount
         let amount_c = amount_commitment(input.amount, &input.randomness);
         // membership: the output is a leaf of the PQ output tree with the public root
-        let root = merkle_root_from_path(pq_leaf(&owner, &amount_c), input.leaf_index, &input.merkle_path)
+        let leaf = pq_leaf(&owner, &amount_c);
+        let root = merkle_root_from_path(leaf, input.leaf_index, &input.merkle_path)
             .ok_or("leaf index out of range")?;
         if root != t.pq_root {
             return Err("membership: the output is not in the PQ output tree");
         }
-        let ki = key_image(&input.image_key, input.leaf_index);
+        let ki = key_image(&input.image_key, &leaf);
         if key_images.contains(&ki) {
             return Err("the same output twice");
         }
@@ -287,9 +288,9 @@ mod tests {
 
     #[test]
     fn valid_transfer() {
-        let (_, t) = setup();
+        let (leaves, t) = setup();
         let p = transfer_relation(&t).unwrap();
-        assert_eq!(p.key_images, vec![key_image(&kgi([1u8; 48]), 1), key_image(&kgi([1u8; 48]), 3)]);
+        assert_eq!(p.key_images, vec![key_image(&kgi([1u8; 48]), &leaves[1]), key_image(&kgi([1u8; 48]), &leaves[3])]);
         assert_eq!(TransferPublic::from_bytes(&p.to_bytes()).unwrap(), p);
     }
 

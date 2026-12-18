@@ -78,27 +78,27 @@ fn transfer_notes(runs: usize) {
     let to = decode_address(&recipient.view.address_gen().address(0, Network::Main)).unwrap().0;
     let outs = [(To::Recipient, 40), (To::Payer, 7)];
     let made = time(runs, || {
-        std::hint::black_box(make(&to, &payer.self_key, &outs, [7; 64]).unwrap());
+        std::hint::black_box(make(&to, &payer.self_key, &[4; 32], &outs, [7; 64]).unwrap());
     });
-    let (notes, opened) = make(&to, &payer.self_key, &outs, [7; 64]).unwrap();
+    let (notes, opened) = make(&to, &payer.self_key, &[4; 32], &outs, [7; 64]).unwrap();
     let chain: Vec<(&[u8], [u8; 48], [u8; 48])> = notes
         .iter()
         .zip(&opened)
         .zip([recipient.view.apk, payer.view.apk])
         .map(|((n, o), apk)| (n.as_slice(), tr::owner_commitment(&apk, &o.rho), tr::amount_commitment(o.amount, &o.randomness)))
         .collect();
-    assert_eq!(scan_received(&recipient.view, &chain).0.len(), 1);
-    assert_eq!(scan_change(&payer.self_key, &payer.view.apk, &chain).len(), 1);
+    assert_eq!(scan_received(&recipient.view, &[4; 32], &chain).0.len(), 1);
+    assert_eq!(scan_change(&payer.self_key, &payer.view.apk, &[4; 32], &chain).len(), 1);
     let note_refs: Vec<&[u8]> = notes.iter().map(Vec::as_slice).collect();
     let filtered = time(runs, || {
-        std::hint::black_box(find_received(&other.view.dfr, &note_refs));
+        std::hint::black_box(find_received(&other.view, &note_refs));
     });
     let not_ours = time(runs, || {
-        std::hint::black_box(scan_received(&other.view, &chain));
-        std::hint::black_box(scan_change(&other.self_key, &other.view.apk, &chain));
+        std::hint::black_box(scan_received(&other.view, &[4; 32], &chain));
+        std::hint::black_box(scan_change(&other.self_key, &other.view.apk, &[4; 32], &chain));
     });
     let ours = time(runs, || {
-        std::hint::black_box(scan_received(&recipient.view, &chain));
+        std::hint::black_box(scan_received(&recipient.view, &[4; 32], &chain));
     });
     let sizes: Vec<usize> = notes.iter().map(Vec::len).collect();
     let addr = recipient.view.address_gen().address(0, Network::Main);
@@ -108,7 +108,7 @@ fn transfer_notes(runs: usize) {
     println!("2-output transfer (payment + change): notes {:?} = {} bytes (one ML-KEM note an output: 2 x 1176 = 2352)", sizes, sizes.iter().sum::<usize>());
     println!("address: {} characters", addr.len());
     println!("make the notes: {made:.1} us");
-    println!("find-received check of a transfer (view tags only): {filtered:.1} us");
+    println!("find-received check of a transfer (X-Wing decapsulation + view tags): {filtered:.1} us");
     println!("scan a transfer that is not ours (view tags + self view tags): {not_ours:.1} us");
     println!("scan a transfer that pays us (decapsulate, open, decrypt the address tag): {ours:.1} us");
 }
