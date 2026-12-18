@@ -110,7 +110,7 @@ fn main() {
                     size(&proof.commitments), size(&proof.opened_values), size(&op.input_openings), size(&op.commit_phase_openings), size(&op.final_poly));
             }
         }
-        println!("BLAKE2s transfer proof, no Poseidon, one round a row ({} columns), 2^{} rows: {} bytes, made in {:.2} s, checked in {:.1} ms",
+        println!("BLAKE2s transfer proof, no Poseidon, half a round a row ({} columns), 2^{} rows: {} bytes, made in {:.2} s, checked in {:.1} ms",
             br::WIDTH, air.log_rows, best.2, best.0, best.1);
     }
     if only_rows {

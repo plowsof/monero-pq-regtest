@@ -1,9 +1,9 @@
-//! The BLAKE2s transfer relation on a narrow table: one BLAKE2s round a row (pq_blake2s_air::rows), so a hash takes
-//! 11 rows, and the relation's columns ride along. Same statement and relation as `blake2s`, except the key image,
+//! The BLAKE2s transfer relation on a narrow table: half a BLAKE2s round a row (pq_blake2s_air::rows), so a hash
+//! takes 22 rows, and the relation's columns ride along. Same statement and relation as `blake2s`, except the key image,
 //! which is H(KEY_IMAGE; kgi, leaf) as in tevador's sketch: it does not depend on the leaf's place in the tree.
 //!
-//! A relation's checks on a hash sit on its final row, which holds its input (message and salt words, the same on
-//! every row of the hash) and its digest. The final row of one hash is next to the first row of the next, so the
+//! A relation's checks on a hash sit on its last row, which holds its input (message and salt words, the same on
+//! every row of the hash) and its digest. The last row of one hash is next to the first row of the next, so the
 //! links between hashes (Merkle path, saved values, running sums) are ordinary next-row constraints. On the other
 //! rows the relation's selectors are zero, and the same constraints keep its columns unchanged.
 
@@ -12,8 +12,10 @@ use core::borrow::{Borrow, BorrowMut};
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
-use pq_blake2s_air::rows::{digest_limb, eval_row, fill_hash, fill_padding, selectors_vec, RoundCols, RowSelectors, NUM_ROUND_COLS, NUM_SELECTORS, ROWS_PER_HASH};
-use pq_blake2s_air::ROUNDS;
+use pq_blake2s_air::rows::{
+    digest_limb, eval_row, fill_hash, fill_padding, next_row_columns, selectors_vec, RowCols, RowSelectors, NUM_ROW_COLS, NUM_SELECTORS, ROWS_PER_HASH,
+    SEL_LAST, SEL_SAME,
+};
 
 use crate::blake2s::{
     amount_commitment, amount_words, apk, block, hash, leaf, limbs, owner_commitment, Digest, Transfer, DEPTH, MAX_INPUTS, MAX_OUTPUTS,
@@ -22,7 +24,7 @@ use crate::blake2s::{
 use crate::F;
 
 const L: usize = 16;
-const NR: usize = NUM_ROUND_COLS;
+const NR: usize = NUM_ROW_COLS;
 const HASHES_PER_INPUT: usize = 5 + DEPTH;
 const USED_HASHES: usize = HASHES_PER_INPUT * MAX_INPUTS + MAX_OUTPUTS + 3;
 
@@ -43,7 +45,7 @@ const C_CARRY: usize = C_ACC + 4;
 const CARRY_BITS: usize = 6;
 pub const WIDTH: usize = C_CARRY + CARRY_BITS;
 
-// preprocessed: the hash's row selectors, then the relation's (non-zero on final rows only)
+// preprocessed: the hash's row selectors, then the relation's (non-zero on a hash's last row only)
 const R0: usize = NUM_SELECTORS;
 const S_APK: usize = R0;
 const S_OWNER: usize = R0 + 1;
@@ -157,7 +159,7 @@ pub fn trace(this: &Transfer, rows: usize) -> RowMajorMatrix<F> {
         let carry_bits = if h >= bal && h < bal + 3 { (carries[h - bal] + 32).clamp(0, 63) as u64 } else { 0 };
         let rows_h = &mut chunks[h * ROWS_PER_HASH..(h + 1) * ROWS_PER_HASH];
         {
-            let mut cols: Vec<&mut RoundCols<F>> = rows_h.iter_mut().map(|r| (&mut r[..NR]).borrow_mut()).collect();
+            let mut cols: Vec<&mut RowCols<F>> = rows_h.iter_mut().map(|r| (&mut r[..NR]).borrow_mut()).collect();
             fill_hash(&mut cols, &block(&a, &b), [tag, c[0], c[1], c[2]]);
         }
         for v in rows_h.iter_mut() {
@@ -237,8 +239,8 @@ impl BaseAir<F> for Blake2sRowsTransferAir {
                 v[row * pw + c] = F::from_u32(*x);
             }
         }
-        // the relation's selectors of hash h, on its final row
-        let fin = |h: usize| h * ROWS_PER_HASH + ROUNDS;
+        // the relation's selectors of hash h, on its last row
+        let fin = |h: usize| h * ROWS_PER_HASH + ROWS_PER_HASH - 1;
         let mut set = |h: usize, c: usize, x: F| v[fin(h) * pw + c] = x;
         for i in 0..MAX_INPUTS {
             let base = i * HASHES_PER_INPUT;
@@ -274,7 +276,7 @@ impl BaseAir<F> for Blake2sRowsTransferAir {
         set(bal, S_BAL0, F::ONE);
         set(bal + 1, S_BAL1, F::ONE);
         set(bal + 2, S_BAL2, F::ONE);
-        // what kind the next hash is, on this hash's final row
+        // what kind the next hash is, on this hash's last row
         for h in 0..n_hashes - 1 {
             for (n, c) in [(N_APK, S_APK), (N_OWNER, S_OWNER), (N_LEAF, S_LEAF), (N_NODE, S_NODE)] {
                 v[fin(h) * pw + n] = v[fin(h + 1) * pw + c];
@@ -285,6 +287,10 @@ impl BaseAir<F> for Blake2sRowsTransferAir {
 
     fn preprocessed_next_row_columns(&self) -> Vec<usize> {
         vec![]
+    }
+
+    fn main_next_row_columns(&self) -> Vec<usize> {
+        next_row_columns().into_iter().chain(NR..WIDTH).collect()
     }
 
     fn num_public_values(&self) -> usize {
@@ -304,23 +310,24 @@ impl<AB: AirBuilder<F = F>> Air<AB> for Blake2sRowsTransferAir {
         let pre = builder.preprocessed().clone();
         let s: Vec<AB::Var> = pre.current_slice().to_vec();
         let pv: Vec<AB::Expr> = builder.public_values().iter().map(|&x| x.into()).collect();
-        let local: &RoundCols<AB::Var> = local_row[..NR].borrow();
-        let next: &RoundCols<AB::Var> = next_row[..NR].borrow();
+        let local: &RowCols<AB::Var> = local_row[..NR].borrow();
+        let next: &RowCols<AB::Var> = next_row[..NR].borrow();
         let sel = |c: usize| -> AB::Expr { s[c].into() };
-        let fin = sel(2);
+        let fin = sel(SEL_LAST);
 
-        // the hash's rows (the chain selector is zero on the last row, which has no next row)
-        let rs = RowSelectors { first: sel(0), chain: sel(1), fin: fin.clone(), round: core::array::from_fn(|r| sel(3 + r)) };
+        // the hashes (nothing reads the next row on a hash's last row or a padding row)
+        let hs: Vec<AB::Expr> = (0..NUM_SELECTORS).map(sel).collect();
+        let rs = RowSelectors::from_slice(&hs);
         eval_row(builder, local, next, &rs);
 
         let col = |c: usize| -> AB::Expr { local_row[c].into() };
         let col_next = |c: usize| -> AB::Expr { next_row[c].into() };
-        let in_a = |c: &RoundCols<AB::Var>, i: usize| -> AB::Expr { c.m[i / 2][i % 2].into() };
-        let in_b = |c: &RoundCols<AB::Var>, i: usize| -> AB::Expr { c.m[8 + i / 2][i % 2].into() };
+        let in_a = |c: &RowCols<AB::Var>, i: usize| -> AB::Expr { c.m[i / 2][i % 2].into() };
+        let in_b = |c: &RowCols<AB::Var>, i: usize| -> AB::Expr { c.m[8 + i / 2][i % 2].into() };
         let param = |k: usize, h: usize| -> AB::Expr { local.p[k][h].into() };
         let out = |i: usize| digest_limb::<AB>(local, i);
 
-        // the tag on every final row, so the kinds of hash never collide; c is zero except for amounts (c0, c1)
+        // the tag on every last row, so the kinds of hash never collide; c is zero except for amounts (c0, c1)
         builder.when(fin.clone()).assert_eq(param(0, 0), sel(S_TAG));
         builder.when(fin.clone()).assert_zero(param(0, 1));
         for k in 1..4 {
@@ -430,9 +437,9 @@ impl<AB: AirBuilder<F = F>> Air<AB> for Blake2sRowsTransferAir {
         }
         t.assert_zero(sel(S_BAL0) * (d(1) + carry(false) - carry(true) * base));
         t.assert_zero(sel(S_BAL1) * (d(2) + carry(false) - carry(true) * base));
-        // within a hash, the carry stays (the balance reads it on the hash's first and final rows)
+        // within a hash, the carry stays (the balance reads it on the hash's first and last rows)
         for b in 0..CARRY_BITS {
-            t.assert_zero(sel(1) * (col_next(C_CARRY + b) - col(C_CARRY + b)));
+            t.assert_zero(sel(SEL_SAME) * (col_next(C_CARRY + b) - col(C_CARRY + b)));
         }
     }
 }
