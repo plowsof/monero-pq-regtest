@@ -1,0 +1,94 @@
+RTX 4090 + EPYC 9474F (31 threads), 18 Dec 2026. Quotient through the GPU hook: every quotient checked against the CPU's, then timings.
+
+=== 09:36:07 every quotient through the kernels and checked against the CPU's, 2 and 42 transfers
+exit 0
+2 transfer proofs 195.5ms; block proof 726812 bytes, folding 8.7s; wall 8.9s
+  quotients: 10 through the kernels (0.6s), 10 checked equal to the CPU's
+      2 quotient: 32768 rows, 8943 instructions, 93 base and 20 extension registers, main width 240, perm width 160
+      2 quotient: 32768 rows, 5943 instructions, 26 base and 12 extension registers, main width 152, perm width 80
+      2 quotient: 131072 rows, 8943 instructions, 93 base and 20 extension registers, main width 240, perm width 160
+      1 quotient: 8192 rows, 321 instructions, 1 base and 11 extension registers, main width 8, perm width 80
+      1 quotient: 524288 rows, 5943 instructions, 26 base and 12 extension registers, main width 152, perm width 80
+      1 quotient: 262144 rows, 5943 instructions, 26 base and 12 extension registers, main width 152, perm width 80
+      1 quotient: 16384 rows, 321 instructions, 1 base and 11 extension registers, main width 8, perm width 80
+exit 0
+42 transfer proofs 3.6s; block proof 724220 bytes, folding 78.1s; wall 81.8s
+
+## wall-cpu-42-P3GPU_SLOTS0.txt
+  42 transfer proofs checked and chained: 4.6s, tables up to 2^14 rows
+  folded to 21: 20.7s, tables up to 2^18 rows
+  folded to 11: 12.6s, tables up to 2^18 rows
+  folded to 6: 8.1s, tables up to 2^18 rows
+  folded to 3: 6.8s, tables up to 2^18 rows
+  folded to 2: 5.1s, tables up to 2^18 rows
+  folded to 1: 4.3s, tables up to 2^18 rows
+  root re-proved small: 3.9s, tables up to 2^17 rows
+42 transfer proofs 3.7s; block proof 720380 bytes, folding 66.1s; wall 69.8s
+
+innermost span open on the main thread
+  wall s  wall%  cores  span
+    58.2  83.3%   18.1  (no span)
+     3.6   5.2%   21.9  p3_merkle_tree::build merkle tree
+     2.3   3.4%   17.1  p3_batch_stark::prove_batch
+     1.2   1.8%    1.1  p3_batch_stark::verify_batch
+
+span path from the top (5 deep)
+  wall s  wall%  cores  span
+    58.2  83.3%   18.1  (no span)
+     2.3   3.4%   17.1  p3_batch_stark::prove_batch
+     1.5   2.2%   21.3  p3_batch_stark::prove_batch > p3_merkle_tree::build merkle tree
+     1.2   1.8%    1.1  p3_batch_stark::verify_batch
+wall 70.45 s, peak 38631676 KB
+
+## wall-gpu-42-P3GPU_SLOTS4.txt
+LDEs and Merkle trees: pq-p3-gpu, on the GPU
+  42 transfer proofs checked and chained: 5.0s, tables up to 2^14 rows
+  folded to 21: 22.3s, tables up to 2^18 rows
+  folded to 11: 12.2s, tables up to 2^18 rows
+  folded to 6: 7.6s, tables up to 2^18 rows
+  folded to 3: 6.5s, tables up to 2^18 rows
+  folded to 2: 5.3s, tables up to 2^18 rows
+  folded to 1: 4.7s, tables up to 2^18 rows
+  root re-proved small: 5.7s, tables up to 2^17 rows
+42 transfer proofs 3.4s; block proof 731756 bytes, folding 69.3s; wall 72.7s
+  pq-p3-gpu: 917 LDEs (79.9s), 770 trees (gathered 0.0s, C 18.1s), waiting for a slot 240.1s (summed over threads), 0 fell back to the CPU
+  quotients: 210 through the kernels (19.7s), 0 checked equal to the CPU's
+
+innermost span open on the main thread
+  wall s  wall%  cores  span
+    58.8  80.9%   10.4  (no span)
+     5.1   7.1%    4.5  p3_batch_stark::prove_batch
+     3.3   4.5%    4.6  p3_merkle_tree::build merkle tree
+     1.2   1.6%    1.1  p3_batch_stark::verify_batch
+
+span path from the top (5 deep)
+  wall s  wall%  cores  span
+    58.8  80.9%   10.4  (no span)
+     5.1   7.1%    4.5  p3_batch_stark::prove_batch
+
+## wall-gpu-42-P3GPU_SLOTS8.txt
+LDEs and Merkle trees: pq-p3-gpu, on the GPU
+  42 transfer proofs checked and chained: 5.4s, tables up to 2^14 rows
+  folded to 21: 25.1s, tables up to 2^18 rows
+  folded to 11: 16.5s, tables up to 2^18 rows
+  folded to 6: 15.4s, tables up to 2^18 rows
+  folded to 3: 10.3s, tables up to 2^18 rows
+  folded to 2: 11.8s, tables up to 2^18 rows
+  folded to 1: 6.5s, tables up to 2^18 rows
+  root re-proved small: 5.3s, tables up to 2^17 rows
+42 transfer proofs 3.3s; block proof 726236 bytes, folding 96.3s; wall 99.6s
+  pq-p3-gpu: 917 LDEs (138.4s), 770 trees (gathered 0.0s, C 31.6s), waiting for a slot 179.6s (summed over threads), 0 fell back to the CPU
+  quotients: 210 through the kernels (28.8s), 0 checked equal to the CPU's
+
+innermost span open on the main thread
+  wall s  wall%  cores  span
+    82.9  83.2%    8.2  (no span)
+     5.4   5.4%    3.8  p3_batch_stark::prove_batch
+     4.0   4.0%    4.1  p3_merkle_tree::build merkle tree
+     2.4   2.4%    1.1  p3_batch_stark::verify_batch
+
+span path from the top (5 deep)
+  wall s  wall%  cores  span
+    82.9  83.2%    8.2  (no span)
+     5.4   5.4%    3.8  p3_batch_stark::prove_batch
+

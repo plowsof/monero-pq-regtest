@@ -65,5 +65,5 @@ run gpu 42 P3GPU_SLOTS=8
 
 step DONE
 touch "$OUT/DONE"
-sleep 300
+sleep 600
 destroy
