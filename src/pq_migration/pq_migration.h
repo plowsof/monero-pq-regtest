@@ -109,6 +109,8 @@ namespace pq_migration
     std::string note;
     // legacy_mint or transfer
     std::string origin;
+    // for an output of a transfer: the transfer's key images, in order, as one hex string
+    std::string input_key_images;
   };
 
   struct status_item

@@ -1286,21 +1286,32 @@ bool manager::get_outputs(std::uint64_t start, std::uint64_t count, std::vector<
   if (!prepare(error))
     return false;
   std::vector<const char*> origin;
+  std::vector<const PQTransferTransaction*> from;
   for (const std::vector<PQTransaction>& merge : m_pq_state.applied_transactions)
     for (const PQTransaction& t : merge)
     {
       if (t.type == PQTransactionType::legacy_mint)
+      {
         origin.push_back("legacy_mint");
+        from.push_back(nullptr);
+      }
       else
+      {
         origin.insert(origin.end(), t.transfer.outputs.size(), "transfer");
+        from.insert(from.end(), t.transfer.outputs.size(), &t.transfer);
+      }
     }
   total = m_pq_state.outputs.size();
   const std::uint64_t end = std::min<std::uint64_t>(total, start + std::min<std::uint64_t>(count, 1000));
   for (std::uint64_t i = start; i < end; ++i)
   {
     const PQOwnedOutput& o = m_pq_state.outputs[i];
+    std::string kis;
+    if (i < from.size() && from[i])
+      for (const PQKeyImage& ki : from[i]->key_images)
+        kis += to_hex(ki.bytes);
     outputs.push_back({i, to_hex(o.owner_commitment.bytes), to_hex(o.amount_commitment.bytes), to_hex(o.note.bytes),
-                       i < origin.size() ? origin[i] : "unknown"});
+                       i < origin.size() ? origin[i] : "unknown", kis});
   }
   return true;
 }

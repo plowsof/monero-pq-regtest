@@ -112,6 +112,8 @@ struct Seen {
     amount_c: Pq,
     note: Vec<u8>,
     origin: String,
+    // the transfer's input context, from its key images
+    ctx: [u8; 32],
 }
 
 fn keep(w: &mut WalletFile, keys: &Keys, s: Seen, o: jt::Opened, received: Option<u128>) {
@@ -122,7 +124,7 @@ fn keep(w: &mut WalletFile, keys: &Keys, s: Seen, o: jt::Opened, received: Optio
         rho: hex::encode(o.rho),
         amount: o.amount,
         randomness: hex::encode(o.randomness),
-        key_image: hex::encode(keys.key_image(s.index)),
+        key_image: hex::encode(keys.key_image(&tr::pq_leaf(&s.owner, &s.amount_c))),
         spent: false,
         origin: s.origin,
         address_index: received.map(|j| j.to_string()),
@@ -132,8 +134,9 @@ fn keep(w: &mut WalletFile, keys: &Keys, s: Seen, o: jt::Opened, received: Optio
 /// The wallet's outputs among one transfer's outputs: payments received, then change.
 fn take_group(w: &mut WalletFile, keys: &Keys, group: &mut Vec<Seen>) {
     let outs: Vec<jt::Seen> = group.iter().map(|s| (s.note.as_slice(), s.owner, s.amount_c)).collect();
-    let (received, info) = jt::scan_received(&keys.view, &outs);
-    let change = jt::scan_change(&keys.self_key, &keys.view.apk, &outs);
+    let Some(ctx) = group.first().map(|s| s.ctx) else { return };
+    let (received, info) = jt::scan_received(&keys.view, &ctx, &outs);
+    let change = jt::scan_change(&keys.self_key, &keys.view.apk, &ctx, &outs);
     let mut group: Vec<Option<Seen>> = std::mem::take(group).into_iter().map(Some).collect();
     for (i, o) in received {
         if let Some(s) = group[i].take() {
@@ -175,16 +178,19 @@ fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
             w.leaves.push(hex::encode(tr::pq_leaf(&owner, &amount_c)));
             let note = hex::decode(o["note"].as_str().unwrap_or("")).unwrap_or_default();
             let origin = o["origin"].as_str().unwrap_or("").to_string();
+            let kis = hex::decode(o["input_key_images"].as_str().unwrap_or("")).unwrap_or_default();
+            let kis: Vec<Pq> = kis.chunks_exact(48).map(|c| c.try_into().unwrap()).collect();
+            let ctx = jt::input_context(&kis);
             // a transfer's outputs are consecutive: the first carries the ciphertext, the others 8 bytes each
             if jt::starts_transfer(&note) || note.len() != jt::OUT_LEN || group.is_empty() {
                 take_group(w, keys, &mut group);
             }
             if jt::starts_transfer(&note) || (note.len() == jt::OUT_LEN && !group.is_empty()) {
-                group.push(Seen { index, owner, amount_c, note, origin });
+                group.push(Seen { index, owner, amount_c, note, origin, ctx });
             } else if let Some((ki, amount)) = selfnote::open(&keys.self_key, &note) {
                 let (rho, r) = (selfnote::rho(&keys.self_key, &ki), selfnote::randomness(&keys.self_key, &ki));
                 if tr::owner_commitment(&keys.view.apk, &rho) == owner && tr::amount_commitment(amount, &r) == amount_c {
-                    keep(w, keys, Seen { index, owner, amount_c, note, origin }, jt::Opened { rho, amount, randomness: r }, None);
+                    keep(w, keys, Seen { index, owner, amount_c, note, origin, ctx }, jt::Opened { rho, amount, randomness: r }, None);
                 }
             }
         }
@@ -376,7 +382,8 @@ fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str,
     let mut coins = [0u8; 64];
     coins[..32].copy_from_slice(&random32());
     coins[32..].copy_from_slice(&random32());
-    let (notes, opened) = jt::make(&to, &keys.self_key, &who, coins).unwrap_or_else(|e| die(e));
+    let ctx = jt::input_context(&chosen.iter().map(|o| h48(&o.key_image)).collect::<Vec<_>>());
+    let (notes, opened) = jt::make(&to, &keys.self_key, &ctx, &who, coins).unwrap_or_else(|e| die(e));
     let outputs: Vec<NewOutput> = plan
         .iter()
         .zip(&opened)

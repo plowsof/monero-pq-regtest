@@ -368,6 +368,8 @@ namespace cryptonote
     std::string amount_commitment;
     std::string note;
     std::string origin;
+    // for an output of a transfer: the transfer's key images, in order, as one hex string (the wallet's input context)
+    std::string input_key_images;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(index)
@@ -375,6 +377,7 @@ namespace cryptonote
       KV_SERIALIZE(amount_commitment)
       KV_SERIALIZE(note)
       KV_SERIALIZE(origin)
+      KV_SERIALIZE(input_key_images)
     END_KV_SERIALIZE_MAP()
   };
 
