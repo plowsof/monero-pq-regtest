@@ -18,6 +18,8 @@ pub struct HookMatrix<'a> {
     pub width: usize,
     /// Copy rows `first..first + out.len() / width` into `out`, row-major.
     pub copy_rows: Box<dyn Fn(usize, &mut [u32]) + Sync + 'a>,
+    /// The matrix as contiguous pieces side by side, when it is stored that way (vendored p3-matrix).
+    pub parts: Option<Vec<p3_matrix::RawPart>>,
 }
 
 pub struct HookLayer<'a> {

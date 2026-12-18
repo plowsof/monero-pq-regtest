@@ -235,20 +235,20 @@ struct ScaleK {
     }
 };
 
-// Sponge over one row of several matrices (PaddingFreeSponge, overwrite mode, rate 12).
-struct MatRef {
-    u64 offset;  // into the data buffer, in words
-    u32 width;
-    u32 height;
+// Sponge over one row of a layer's matrices (PaddingFreeSponge, overwrite mode, rate 12). A matrix row is its
+// parts' rows side by side, so a layer is just a list of parts, each `width` words a row, all of one height.
+struct PartRef {
+    const u32* ptr;  // device memory, row-major
+    u64 width;
 };
 
-DEV void hash_row(const u32* data, const MatRef* mats, u32 n_mats, u64 r, u32* digest) {
+DEV void hash_row(const PartRef* parts, u32 n_parts, u64 r, u32* digest) {
     u32 s[WIDTH];
     for (int j = 0; j < WIDTH; j++) s[j] = 0;
     int pos = 0;
-    for (u32 m = 0; m < n_mats; m++) {
-        const u32* row = data + mats[m].offset + r * mats[m].width;
-        for (u32 j = 0; j < mats[m].width; j++) {
+    for (u32 m = 0; m < n_parts; m++) {
+        const u32* row = parts[m].ptr + r * parts[m].width;
+        for (u64 j = 0; j < parts[m].width; j++) {
             s[pos++] = row[j];
             if (pos == RATE) {
                 permute(s);
@@ -271,31 +271,30 @@ DEV void compress2(const u32* a, const u32* b, u32* out) {
 }
 
 struct LeafK {
-    const u32* data;
-    const MatRef* mats;
-    u32 n_mats;
+    const PartRef* parts;
+    u32 n_parts;
     u32* out;
-    DEV void operator()(u64 r) const { hash_row(data, mats, n_mats, r, out + r * DIGEST); }
+    DEV void operator()(u64 r) const { hash_row(parts, n_parts, r, out + r * DIGEST); }
 };
 
 // A layer above the leaves, arity 2: compress two children, then any injected row.
 struct NodeK {
     const u32* below;
     u32* out;
-    const u32* data;
-    const MatRef* mats;
-    u32 n_mats;
+    const PartRef* parts;
+    u32 n_parts;
     u64 inj_height;
     DEV void operator()(u64 i) const {
         u32 folded[DIGEST];
         compress2(below + (2 * i) * DIGEST, below + (2 * i + 1) * DIGEST, folded);
-        if (n_mats == 0) {
+        // inj_height is 0 when no matrix joins this layer (a layer of empty-width matrices still joins).
+        if (inj_height == 0) {
             for (int j = 0; j < DIGEST; j++) out[i * DIGEST + j] = folded[j];
             return;
         }
         u32 row[DIGEST];
         if (i < inj_height) {
-            hash_row(data, mats, n_mats, i, row);
+            hash_row(parts, n_parts, i, row);
         } else {
             for (int j = 0; j < DIGEST; j++) row[j] = 0;
         }
@@ -319,6 +318,16 @@ int p3g_is_gpu(void) {
 #endif
 }
 
+// Device buffers that live across calls (LDE outputs kept for the Merkle tree that follows).
+u32* p3g_upload(const u32* host, u64 words) {
+    double t0 = now_s();
+    u32* d = (u32*)dalloc(words * 4);
+    h2d(d, host, words * 4);
+    g_t[3] += now_s() - t0;
+    return g_err ? 0 : d;
+}
+void p3g_free(u32* d) { dfree(d); }
+
 // n states of 24 words, permuted in place.
 int p3g_permute(u32* states, u64 n) {
     g_err = 0;
@@ -332,6 +341,63 @@ int p3g_permute(u32* states, u64 n) {
     return g_err;
 }
 
+// The last stages of a DIF NTT (half-sizes 2^(k-1) .. 1) touch only blocks of 2^k consecutive rows, so one
+// launch does them all, a tile of 2^k rows by TILE_COLS columns at a time (in shared memory on a GPU).
+#define TAIL_LOG 10
+#define TILE_COLS 8
+#ifdef __CUDACC__
+__global__ void dif_tail_kernel(u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
+    __shared__ u32 t[(1 << TAIL_LOG) * TILE_COLS];
+    u64 rows = 1ull << k;
+    u64 col_groups = (w + TILE_COLS - 1) / TILE_COLS;
+    u64 blk = blockIdx.x / col_groups, c0 = (blockIdx.x % col_groups) * TILE_COLS;
+    u64 cols = w - c0 < TILE_COLS ? w - c0 : TILE_COLS;
+    u64 base = blk * rows;
+    for (u64 e = threadIdx.x; e < rows * TILE_COLS; e += blockDim.x) {
+        u64 r = e / TILE_COLS, c = e % TILE_COLS;
+        if (c < cols) t[e] = x[(base + r) * w + c0 + c];
+    }
+    __syncthreads();
+    for (u64 m = rows / 2; m >= 1; m /= 2) {
+        u64 stride = n / (2 * m);
+        for (u64 e = threadIdx.x; e < (rows / 2) * TILE_COLS; e += blockDim.x) {
+            u64 b = e / TILE_COLS, c = e % TILE_COLS;
+            if (c < cols) {
+                u64 kk = b % m, i0 = (b / m) * 2 * m + kk, i1 = i0 + m;
+                u32 a = t[i0 * TILE_COLS + c], bb = t[i1 * TILE_COLS + c];
+                t[i0 * TILE_COLS + c] = madd(a, bb);
+                t[i1 * TILE_COLS + c] = mmul(msub(a, bb), tw[kk * stride]);
+            }
+        }
+        __syncthreads();
+    }
+    for (u64 e = threadIdx.x; e < rows * TILE_COLS; e += blockDim.x) {
+        u64 r = e / TILE_COLS, c = e % TILE_COLS;
+        if (c < cols) x[(base + r) * w + c0 + c] = t[e];
+    }
+}
+static void dif_tail(u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
+    u64 blocks = (n >> k) * ((w + TILE_COLS - 1) / TILE_COLS);
+    if (blocks == 0) return;
+    dif_tail_kernel<<<(unsigned)blocks, 256>>>(x, tw, n, w, k);
+    if (cudaGetLastError() != cudaSuccess) g_err = 1;
+}
+#else
+// The same stages and order, one block of rows at a time, in place.
+static void dif_tail(u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
+    u64 rows = 1ull << k;
+    for (u64 base = 0; base < n; base += rows)
+        for (u64 m = rows / 2; m >= 1; m /= 2)
+            for (u64 b = 0; b < rows / 2; b++)
+                for (u64 c = 0; c < w; c++) {
+                    u64 kk = b % m, i0 = base + (b / m) * 2 * m + kk, i1 = i0 + m;
+                    u32 a = x[i0 * w + c], bb = x[i1 * w + c];
+                    x[i0 * w + c] = madd(a, bb);
+                    x[i1 * w + c] = mmul(msub(a, bb), tw[kk * (n / (2 * m))]);
+                }
+}
+#endif
+
 static void ntt_dif(u32* d, u64 n, u64 w, u32 omega, u32 one) {
     // tw[j] = omega^j for j < n/2
     u64 half = n / 2;
@@ -344,10 +410,15 @@ static void ntt_dif(u32* d, u64 n, u64 w, u32 omega, u32 one) {
     u32* dtw = (u32*)dalloc(half * 4);
     h2d(dtw, tw, half * 4);
     free(tw);
-    for (u64 m = half; m >= 1; m /= 2) {
-        DifStageK k = {d, dtw, w, m, n / (2 * m)};
-        launch(k, half * w);
+    // Stages with half-size above 2^(TAIL_LOG-1) one launch each, then the rest in one launch.
+    unsigned log_n = 0;
+    while ((1ull << log_n) < n) log_n++;
+    unsigned k = log_n < TAIL_LOG ? log_n : TAIL_LOG;
+    for (u64 m = half; m >= 1 && m > (1ull << k) / 2; m /= 2) {
+        DifStageK st = {d, dtw, w, m, n / (2 * m)};
+        launch(st, half * w);
     }
+    if (k > 0) dif_tail(d, dtw, n, w, k);
     dsync();
     dfree(dtw);
 }
@@ -355,8 +426,9 @@ static void ntt_dif(u32* d, u64 n, u64 w, u32 omega, u32 one) {
 // Coset LDE of h rows by w columns (evaluations on the subgroup of size h) onto shift * K, |K| = h << added.
 // Output: (h << added) rows in bit-reversed order, as Plonky3's Radix2DitParallel stores them.
 // The result is left in a page-locked buffer; *out points to it until the next call.
+// With keep set, the output also stays on the device: *dev_out, freed by the caller with p3g_free.
 int p3g_lde(const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift, u32 g_small, u32 g_big, u32 one,
-            u32** out_buf) {
+            u32** out_buf, int keep, u32** dev_out) {
     g_err = 0;
     unsigned log_h = 0;
     while ((1ull << log_h) < h) log_h++;
@@ -398,37 +470,37 @@ int p3g_lde(const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift, u32 g_s
     u32* out = pinned(big * w);
     *out_buf = out;
     d2h(out, dbig, big * w * 4);
-    dfree(dbig);
+    if (keep) {
+        *dev_out = dbig;
+    } else {
+        dfree(dbig);
+    }
     g_t[2] += now_s() - t2;
     return g_err;
 }
 
-// One Merkle tree, arity 2, layer by layer. data holds every matrix; mats[] index into it, grouped by
-// layer: layer l uses mats[first[l] .. first[l] + count[l]]. Layer l has computed[l] nodes and is padded
-// with zero digests to padded[l]. out receives every layer, each padded[l] * 12 words, one after another.
-int p3g_tree(const u32* data, u64 data_words, const MatRef* mats, const u32* first, const u32* count,
-             const u64* computed, const u64* padded, u32 n_layers, u32** out_buf) {
+// One Merkle tree, arity 2, layer by layer. parts[] are device pieces of the matrices, grouped by layer: layer l
+// uses parts[first[l] .. first[l] + count[l]], with inj_height[l] rows (layer 0: computed[0]). Layer l has
+// computed[l] nodes and is padded with zero digests to padded[l]. Every layer, padded[l] * 12 words each, one
+// after another, is left in the page-locked buffer *out_buf.
+int p3g_tree(const PartRef* parts, const u32* first, const u32* count, const u64* computed, const u64* padded,
+             const u64* inj_height, u32 n_layers, u32** out_buf) {
     g_err = 0;
-    double t0 = now_s();
-    u32* ddata = (u32*)dalloc(data_words * 4);
-    h2d(ddata, data, data_words * 4);
     double t1 = now_s();
-    g_t[3] += t1 - t0;
-    u32 n_mats = 0;
-    for (u32 l = 0; l < n_layers; l++) n_mats = first[l] + count[l] > n_mats ? first[l] + count[l] : n_mats;
-    MatRef* dmats = (MatRef*)dalloc(n_mats * sizeof(MatRef));
-    h2d(dmats, mats, n_mats * sizeof(MatRef));
+    u32 n_parts = 0;
+    for (u32 l = 0; l < n_layers; l++) n_parts = first[l] + count[l] > n_parts ? first[l] + count[l] : n_parts;
+    PartRef* dparts = (PartRef*)dalloc(n_parts * sizeof(PartRef));
+    h2d(dparts, parts, n_parts * sizeof(PartRef));
 
     u32** layers = (u32**)malloc(n_layers * sizeof(u32*));
     for (u32 l = 0; l < n_layers; l++) {
         layers[l] = (u32*)dalloc(padded[l] * DIGEST * 4);
         dzero(layers[l], padded[l] * DIGEST * 4);
         if (l == 0) {
-            LeafK k = {ddata, dmats + first[0], count[0], layers[0]};
+            LeafK k = {dparts + first[0], count[0], layers[0]};
             launch(k, computed[0]);
         } else {
-            u64 inj_h = count[l] ? mats[first[l]].height : 0;
-            NodeK k = {layers[l - 1], layers[l], ddata, dmats + first[l], count[l], inj_h};
+            NodeK k = {layers[l - 1], layers[l], dparts + first[l], count[l], inj_height[l]};
             launch(k, computed[l]);
         }
     }
@@ -446,8 +518,7 @@ int p3g_tree(const u32* data, u64 data_words, const MatRef* mats, const u32* fir
         dfree(layers[l]);
     }
     free(layers);
-    dfree(dmats);
-    dfree(ddata);
+    dfree(dparts);
     g_t[5] += now_s() - t2;
     return g_err;
 }

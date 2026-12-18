@@ -26,12 +26,12 @@ type F = KoalaBear;
 pub type Hash24 = PaddingFreeSponge<Poseidon2KoalaBear<24>, 24, 12, 12>;
 pub type Compress24 = TruncatedPermutation<Poseidon2KoalaBear<24>, 2, 12, 24>;
 
+/// A piece of a layer's matrices on the device: `width` words a row (csrc/p3gpu.cu, PartRef).
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct MatRef {
-    offset: u64,
-    width: u32,
-    height: u32,
+#[derive(Clone, Copy)]
+struct PartRef {
+    ptr: *const u32,
+    width: u64,
 }
 
 extern "C" {
@@ -39,14 +39,62 @@ extern "C" {
     fn p3g_is_gpu() -> i32;
     fn p3g_times(out: *mut f64);
     fn p3g_permute(states: *mut u32, n: u64) -> i32;
+    fn p3g_upload(host: *const u32, words: u64) -> *mut u32;
+    fn p3g_free(dev: *mut u32);
     fn p3g_lde(
         input: *const u32, h: u64, w: u64, added_bits: u32, shift: u32, g_small: u32, g_big: u32, one: u32,
-        out: *mut *const u32,
+        out: *mut *const u32, keep: i32, dev_out: *mut *mut u32,
     ) -> i32;
     fn p3g_tree(
-        data: *const u32, data_words: u64, mats: *const MatRef, first: *const u32, count: *const u32,
-        computed: *const u64, padded: *const u64, n_layers: u32, out: *mut *const u32,
+        parts: *const PartRef, first: *const u32, count: *const u32, computed: *const u64, padded: *const u64,
+        inj_height: *const u64, n_layers: u32, out: *mut *const u32,
     ) -> i32;
+}
+
+/// LDE outputs left on the device for the Merkle tree that commits them next. A host buffer is recognised by
+/// its address, its length and eight of its words, so a reused address with other contents is not mistaken
+/// for it. A tree frees what it uses; the oldest go first past the budget.
+struct Cached {
+    host: usize,
+    words: usize,
+    sample: [u32; 8],
+    dev: usize,
+}
+
+fn sample(words: &[u32]) -> [u32; 8] {
+    core::array::from_fn(|i| words[i * (words.len() - 1) / 7])
+}
+
+static CACHE: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
+/// Device memory the cache may hold, in words (default 3 GiB of 32-bit words: 12 GiB).
+static CACHE_WORDS: AtomicUsize = AtomicUsize::new(3 << 30);
+static CACHE_HITS: AtomicUsize = AtomicUsize::new(0);
+
+fn cache_put(host: &[u32], dev: *mut u32) {
+    let mut c = CACHE.lock().unwrap();
+    c.push(Cached { host: host.as_ptr() as usize, words: host.len(), sample: sample(host), dev: dev as usize });
+    let budget = CACHE_WORDS.load(Ordering::Relaxed);
+    while c.iter().map(|e| e.words).sum::<usize>() > budget {
+        let old = c.remove(0);
+        unsafe { p3g_free(old.dev as *mut u32) };
+    }
+}
+
+/// Take the device copy of `host` out of the cache, if it is there and unchanged.
+fn cache_take(host: &[u32]) -> Option<*mut u32> {
+    let mut c = CACHE.lock().unwrap();
+    let i = c.iter().position(|e| e.host == host.as_ptr() as usize && e.words == host.len())?;
+    let e = c.remove(i);
+    if e.sample != sample(host) {
+        unsafe { p3g_free(e.dev as *mut u32) };
+        return None;
+    }
+    Some(e.dev as *mut u32)
+}
+
+/// How many matrices a Merkle tree found already on the device.
+pub fn cache_hits() -> usize {
+    CACHE_HITS.load(Ordering::Relaxed)
 }
 
 /// The C side keeps one error flag, so calls go one at a time.
@@ -173,14 +221,16 @@ fn lde_hook(req: &LdeRequest<'_>) -> Option<Vec<u32>> {
     add(&T_WAIT, t0);
     let t0 = std::time::Instant::now();
     let mut buf: *const u32 = std::ptr::null();
+    let mut dev: *mut u32 = std::ptr::null_mut();
     let rc = unsafe {
         p3g_lde(
             req.values.as_ptr(), h as u64, req.width as u64, req.added_bits as u32, req.shift, req.g_small,
-            req.g_big, word(F::ONE), &mut buf,
+            req.g_big, word(F::ONE), &mut buf, 1, &mut dev,
         )
     };
-    assert!(rc == 0 && !buf.is_null(), "p3-gpu: LDE failed");
+    assert!(rc == 0 && !buf.is_null() && !dev.is_null(), "p3-gpu: LDE failed");
     copy_out(buf, &mut out);
+    cache_put(&out, dev);
     add(&T_LDE, t0);
     LDE_CALLS.fetch_add(1, Ordering::SeqCst);
     Some(out)
@@ -202,59 +252,107 @@ fn tree_hook(t: &HookTypes, layers: &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>> {
         return None;
     }
 
-    let t0 = std::time::Instant::now();
-    // Every matrix, one after another, in layer order.
-    let mut mats = Vec::new();
-    let (mut first, mut count, mut computed, mut padded) = (vec![], vec![], vec![], vec![]);
-    let mut words = 0u64;
-    for l in layers {
-        first.push(mats.len() as u32);
-        count.push(l.matrices.len() as u32);
-        computed.push(l.computed as u64);
-        padded.push(l.padded as u64);
-        for m in &l.matrices {
-            mats.push(MatRef { offset: words, width: m.width as u32, height: m.height as u32 });
-            words += (m.height * m.width) as u64;
-        }
+    // Matrices not stored as plain pieces are gathered row by row first, before taking the lock: rayon must not
+    // run while LOCK is held (a waiting worker could pick up another task that wants it).
+    enum Src<'b> {
+        Raw(&'b [p3_matrix::RawPart]),
+        Gathered(Vec<u32>, usize),
     }
-    let mut data = vec![0u32; words as usize];
-    {
-        // Copy bands of rows in parallel.
-        let mut rest = data.as_mut_slice();
-        let mut jobs = Vec::new();
-        for m in layers.iter().flat_map(|l| &l.matrices) {
-            let (mine, tail) = rest.split_at_mut(m.height * m.width);
-            rest = tail;
-            let band = (4096 / m.width.max(1)).max(1) * m.width.max(1);
-            for (k, chunk) in mine.chunks_mut(band).enumerate() {
-                jobs.push((m, k * (band / m.width.max(1)), chunk));
-            }
-        }
-        jobs.into_par_iter().for_each(|(m, row, chunk)| {
-            if m.width > 0 {
-                (m.copy_rows)(row, chunk)
-            }
-        });
-    }
+    let t1 = std::time::Instant::now();
+    let srcs: Vec<Vec<Src<'_>>> = layers
+        .iter()
+        .map(|l| {
+            l.matrices
+                .iter()
+                .map(|m| {
+                    let raw = m.parts.as_deref().filter(|ps| {
+                        ps.iter().all(|p| p.row_bytes % 4 == 0 && p.height == m.height)
+                            && ps.iter().map(|p| p.row_bytes / 4).sum::<usize>() == m.width
+                    });
+                    match raw {
+                        Some(ps) => Src::Raw(ps),
+                        None => {
+                            let mut data = vec![0u32; m.height * m.width];
+                            if m.width > 0 {
+                                let band = (4096 / m.width).max(1) * m.width;
+                                data.par_chunks_mut(band)
+                                    .enumerate()
+                                    .for_each(|(k, chunk)| (m.copy_rows)(k * (band / m.width), chunk));
+                            }
+                            Src::Gathered(data, m.width)
+                        }
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    add(&T_STAGE, t1);
 
-    let total: u64 = padded.iter().sum::<u64>() * 12;
-    let mut out = Vec::<u32>::with_capacity(total as usize);
-    // Every word is written by copy_out below.
-    unsafe { out.set_len(total as usize) };
-    add(&T_STAGE, t0);
     let t0 = std::time::Instant::now();
     let _g = LOCK.lock().unwrap();
     add(&T_WAIT, t0);
     let t0 = std::time::Instant::now();
+
+    // Every matrix as device parts, in layer order: from the cache, or uploaded as they lie.
+    let mut parts = Vec::new();
+    let mut to_free: Vec<*mut u32> = Vec::new();
+    let (mut first, mut count, mut computed, mut padded, mut inj) = (vec![], vec![], vec![], vec![], vec![]);
+    let mut put = |host: &[u32], width: usize, cached: bool, parts: &mut Vec<PartRef>| {
+        let dev = match cached.then(|| cache_take(host)).flatten() {
+            Some(d) => {
+                CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+                d
+            }
+            None => unsafe { p3g_upload(host.as_ptr(), host.len() as u64) },
+        };
+        assert!(!dev.is_null(), "p3-gpu: upload failed");
+        to_free.push(dev);
+        parts.push(PartRef { ptr: dev, width: width as u64 });
+    };
+    for (l, ls) in layers.iter().zip(&srcs) {
+        first.push(parts.len() as u32);
+        computed.push(l.computed as u64);
+        padded.push(l.padded as u64);
+        inj.push(l.matrices.first().map_or(0, |m| m.height as u64));
+        for src in ls {
+            match src {
+                Src::Raw(ps) => {
+                    for p in ps.iter() {
+                        let width = p.row_bytes / 4;
+                        if width == 0 || p.height == 0 {
+                            continue;
+                        }
+                        // The matrix is borrowed for this call, so its rows are valid to read.
+                        let host = unsafe { std::slice::from_raw_parts(p.ptr.cast::<u32>(), width * p.height) };
+                        put(host, width, true, &mut parts);
+                    }
+                }
+                Src::Gathered(data, width) => {
+                    if !data.is_empty() {
+                        put(data, *width, false, &mut parts);
+                    }
+                }
+            }
+        }
+        count.push(parts.len() as u32 - *first.last().unwrap());
+    }
+
+    let total: usize = padded.iter().sum::<u64>() as usize * 12;
+    let mut out = Vec::<u32>::with_capacity(total);
+    // Every word is written by copy_out below.
+    unsafe { out.set_len(total) };
     let mut buf: *const u32 = std::ptr::null();
     let rc = unsafe {
         p3g_tree(
-            data.as_ptr(), words, mats.as_ptr(), first.as_ptr(), count.as_ptr(), computed.as_ptr(),
-            padded.as_ptr(), layers.len() as u32, &mut buf,
+            parts.as_ptr(), first.as_ptr(), count.as_ptr(), computed.as_ptr(), padded.as_ptr(), inj.as_ptr(),
+            layers.len() as u32, &mut buf,
         )
     };
     assert!(rc == 0 && !buf.is_null(), "p3-gpu: Merkle tree failed");
     copy_out(buf, &mut out);
+    for d in to_free {
+        unsafe { p3g_free(d) };
+    }
     add(&T_TREE, t0);
     TREE_CALLS.fetch_add(1, Ordering::SeqCst);
     let mut res = Vec::with_capacity(layers.len());

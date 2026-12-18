@@ -9,6 +9,7 @@ use p3_field::{Field, PrimeCharacteristicRing};
 use p3_koala_bear::{default_koalabear_poseidon2_24, KoalaBear};
 use p3_matrix::bitrev::BitReversibleMatrix;
 use p3_matrix::dense::RowMajorMatrix;
+use p3_matrix::Matrix;
 use p3_merkle_tree::{MerkleTreeHidingMmcs, MerkleTreeMmcs};
 use p3_symmetric::{PaddingFreeSponge, Permutation, TruncatedPermutation};
 use pq_p3_gpu::{Compress24, Hash24};
@@ -116,5 +117,85 @@ fn merkle_matches() {
                 check(&salted(), &salted(), inputs.clone());
             }
         }
+    }
+}
+
+/// An LDE committed straight after, as the PCS does: the tree must find the LDE's output on the device.
+#[test]
+fn lde_then_commit_uses_the_device_copy() {
+    let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    pq_p3_gpu::set_min_words(0);
+    let perm = default_koalabear_poseidon2_24();
+    let dft = Radix2DitParallel::<F>::default();
+    let mut rng = StdRng::seed_from_u64(4);
+    let salted = || MerkleTreeHidingMmcs::<P, P, Hash24, Compress24, StdRng, 2, 12, 4>::new(
+        PaddingFreeSponge::new(perm.clone()), TruncatedPermutation::new(perm.clone()), 1, StdRng::seed_from_u64(5));
+    let evals = vec![rand_mat(&mut rng, 64, 30), rand_mat(&mut rng, 32, 9)];
+    let lde = |on: bool| -> Vec<RowMajorMatrix<F>> {
+        if on { pq_p3_gpu::enable() } else { pq_p3_gpu::disable() }
+        let out = evals.iter().map(|m| dft.coset_lde_batch(m.clone(), 2, F::GENERATOR).bit_reverse_rows().to_row_major_matrix()).collect();
+        out
+    };
+    let cpu = lde(false);
+    let (c_cpu, d_cpu) = salted().commit(cpu);
+    let hits = pq_p3_gpu::cache_hits();
+    let gpu = lde(true);
+    let mmcs = salted();
+    let (c_gpu, d_gpu) = mmcs.commit(gpu);
+    pq_p3_gpu::disable();
+    assert_eq!(pq_p3_gpu::cache_hits(), hits + 2, "the tree did not use the LDEs on the device");
+    assert_eq!(c_cpu, c_gpu, "commitment differs");
+    for i in [0, 77, 255] {
+        assert_eq!(salted().open_batch(i, &d_cpu).opening_proof, mmcs.open_batch(i, &d_gpu).opening_proof);
+    }
+}
+
+/// Extension-field matrices, committed through ExtensionMmcs (read as their base coefficients in place).
+#[test]
+fn extension_commit_matches() {
+    use p3_commit::ExtensionMmcs;
+    use p3_field::extension::BinomialExtensionField;
+    type EF = BinomialExtensionField<F, 8>;
+    let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    pq_p3_gpu::set_min_words(0);
+    let perm = default_koalabear_poseidon2_24();
+    let mut rng = StdRng::seed_from_u64(6);
+    let inner = || MerkleTreeMmcs::<P, P, Hash24, Compress24, 2, 12>::new(
+        PaddingFreeSponge::new(perm.clone()), TruncatedPermutation::new(perm.clone()), 0);
+    let mmcs = || ExtensionMmcs::<F, EF, _>::new(inner());
+    let mats: Vec<RowMajorMatrix<EF>> = vec![
+        RowMajorMatrix::new((0..64 * 2).map(|_| rng.random()).collect(), 2),
+        RowMajorMatrix::new((0..32 * 3).map(|_| rng.random()).collect(), 3),
+    ];
+    pq_p3_gpu::disable();
+    let (c_cpu, _) = mmcs().commit(mats.clone());
+    let before = pq_p3_gpu::calls().1;
+    pq_p3_gpu::enable();
+    let (c_gpu, _) = mmcs().commit(mats);
+    pq_p3_gpu::disable();
+    assert!(pq_p3_gpu::calls().1 > before, "the hook was not used");
+    assert_eq!(c_cpu, c_gpu, "extension commitment differs");
+}
+
+/// A matrix with no columns still joins its layer (its rows hash to zero).
+#[test]
+fn empty_width_matrix_matches() {
+    let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    pq_p3_gpu::set_min_words(0);
+    let perm = default_koalabear_poseidon2_24();
+    let mut rng = StdRng::seed_from_u64(7);
+    let plain = || MerkleTreeMmcs::<P, P, Hash24, Compress24, 2, 12>::new(
+        PaddingFreeSponge::new(perm.clone()), TruncatedPermutation::new(perm.clone()), 0);
+    let inputs = vec![rand_mat(&mut rng, 64, 5), RowMajorMatrix::new(vec![], 0), rand_mat(&mut rng, 16, 3)];
+    let empty_h = |m: &RowMajorMatrix<F>| m.values.len().checked_div(m.width).unwrap_or(0);
+    // Plonky3 reads a zero-width matrix as height 0; only test if it accepts the input on the CPU.
+    let _ = empty_h;
+    pq_p3_gpu::disable();
+    let cpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plain().commit(inputs.clone()).0));
+    if let Ok(c_cpu) = cpu {
+        pq_p3_gpu::enable();
+        let c_gpu = plain().commit(inputs).0;
+        pq_p3_gpu::disable();
+        assert_eq!(c_cpu, c_gpu, "commitment with an empty matrix differs");
     }
 }

@@ -64,3 +64,4 @@ p3-poseidon2-circuit-air = { path = "../../../Plonky3-recursion/poseidon2-circui
 [patch.crates-io]
 p3-dft = { path = "../vendor/p3-dft" }
 p3-merkle-tree = { path = "../vendor/p3-merkle-tree" }
+p3-matrix = { path = "../vendor/p3-matrix" }

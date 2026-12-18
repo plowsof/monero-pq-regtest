@@ -934,8 +934,6 @@ dependencies = [
 [[package]]
 name = "p3-matrix"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14afbbbb66f3ade6f37cfe22b0c9fe09b0c14a7151bc4f68cd0dc3bd9c0ab524"
 dependencies = [
  "itertools",
  "p3-field",
@@ -1406,6 +1404,7 @@ dependencies = [
  "p3-dft",
  "p3-field",
  "p3-koala-bear",
+ "p3-matrix",
  "p3-merkle-tree",
  "p3-symmetric",
  "rayon",

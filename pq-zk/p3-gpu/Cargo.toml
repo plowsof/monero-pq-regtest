@@ -14,13 +14,13 @@ cuda = []
 p3-dft = "0.9.0-rc.2"
 p3-field = "0.9.0-rc.2"
 p3-koala-bear = "0.9.0-rc.2"
+p3-matrix = "0.9.0-rc.2"
 p3-merkle-tree = "0.9.0-rc.2"
 p3-symmetric = "0.9.0-rc.2"
 rayon = "1"
 
 [dev-dependencies]
 p3-commit = "0.9.0-rc.2"
-p3-matrix = "0.9.0-rc.2"
 rand = { version = "0.10.1", features = ["std_rng"] }
 
 [build-dependencies]
@@ -29,3 +29,4 @@ cc = "1"
 [patch.crates-io]
 p3-dft = { path = "../vendor/p3-dft" }
 p3-merkle-tree = { path = "../vendor/p3-merkle-tree" }
+p3-matrix = { path = "../vendor/p3-matrix" }

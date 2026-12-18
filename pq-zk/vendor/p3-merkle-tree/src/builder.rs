@@ -327,6 +327,7 @@ where
                                     }
                                 }
                             }),
+                            parts: <M as p3_matrix::Matrix<F>>::raw_parts(m),
                         }
                     })
                     .collect(),
