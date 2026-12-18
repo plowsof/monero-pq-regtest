@@ -2,7 +2,7 @@
 name = "pq-p3-gpu"
 version = "0.1.0"
 edition = "2021"
-description = "KoalaBear coset LDE and Poseidon2-24 Merkle trees on a GPU, through hooks in pq-zk/vendor's p3-dft and p3-merkle-tree; without the cuda feature the same code runs on the CPU, to test it"
+description = "KoalaBear coset LDE and Poseidon2-24 Merkle trees on a GPU, and the quotient, through hooks in pq-zk/vendor's p3-dft, p3-merkle-tree and p3-batch-stark; without the cuda feature the same code runs on the CPU, to test it"
 
 [workspace]
 
@@ -11,6 +11,7 @@ description = "KoalaBear coset LDE and Poseidon2-24 Merkle trees on a GPU, throu
 cuda = []
 
 [dependencies]
+p3-batch-stark = "0.9.0-rc.2"
 p3-dft = "0.9.0-rc.2"
 p3-field = "0.9.0-rc.2"
 p3-koala-bear = "0.9.0-rc.2"
@@ -30,3 +31,4 @@ cc = "1"
 p3-dft = { path = "../vendor/p3-dft" }
 p3-merkle-tree = { path = "../vendor/p3-merkle-tree" }
 p3-matrix = { path = "../vendor/p3-matrix" }
+p3-batch-stark = { path = "../vendor/p3-batch-stark" }

@@ -44,21 +44,16 @@ B=/root/pq-zk/p3-block
 (cd $B && CARGO_TARGET_DIR=t-cpu cargo build -q --release --features d8 --example wall --bin pq-p3-block) || echo "CPU build FAILED"
 (cd $B && CARGO_TARGET_DIR=t-gpu cargo build -q --release --features d8,cuda --example wall --bin pq-p3-block) || echo "GPU build FAILED"
 
-step "the block proof checks, 8 transfers, with the GPU"
-$B/t-gpu/release/pq-p3-block 8 2>&1 | grep -E "block proof|check|fell back|panicked|error"
-
-# Folds of a level proved at once (the default); P3GPU_SLOTS: how many calls may be on the card together
 run() {
 	step "$1, $2 transfers, $3"
 	env $3 /usr/bin/time -f "wall %e s, peak %M KB" timeout 1200 $B/t-$1/release/examples/wall $2 2>&1 | tee "$OUT/wall-$1-$2-${3//=/}.txt"
 }
-run cpu 42 P3GPU_SLOTS=0
-run gpu 42 P3GPU_SLOTS=1
+run cpu 42 FOLD_SERIAL=1
+run gpu 42 FOLD_SERIAL=1
+run cpu 42 P3GPU_SLOTS=4
 run gpu 42 P3GPU_SLOTS=4
-run gpu 42 P3GPU_SLOTS=8
-run gpu 42 P3GPU_SLOTS=16
 
 step DONE
 touch "$OUT/DONE"
-sleep 300
+sleep 600
 destroy

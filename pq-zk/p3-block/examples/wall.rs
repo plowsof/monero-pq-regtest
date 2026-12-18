@@ -37,6 +37,32 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Main {
             STACK.lock().unwrap().push(name);
         }
     }
+    fn on_event(&self, e: &tracing::Event<'_>, _: Context<'_, S>) {
+        // TABLE_ROWS: each distinct set of table sizes, once
+        let profile = e.metadata().target().starts_with("p3_circuit");
+        if (e.metadata().target() == "table_rows" && std::env::var_os("TABLE_ROWS").is_some()) || profile {
+            struct V(String);
+            impl tracing::field::Visit for V {
+                fn record_debug(&mut self, f: &tracing::field::Field, v: &dyn std::fmt::Debug) {
+                    if f.name() == "message" {
+                        self.0 = format!("{v:?}");
+                    }
+                }
+            }
+            let mut v = V(String::new());
+            e.record(&mut v);
+            static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+            let mut seen = SEEN.lock().unwrap();
+            if profile && !v.0.contains("[PROFILING]") {
+                return;
+            }
+            if !seen.contains(&v.0) {
+                println!("  tables: {}", v.0);
+                seen.push(v.0);
+            }
+        }
+    }
+
     fn on_exit(&self, _: &Id, _: Context<'_, S>) {
         if std::thread::current().id() == self.0 {
             STACK.lock().unwrap().pop();
@@ -67,10 +93,20 @@ fn main() {
         .init();
     #[cfg(feature = "gpu")]
     {
-        pq_p3_gpu::enable();
+        if std::env::var_os("QUOTIENT_CHECK").is_some() {
+            // only the quotient through the kernels, each checked against the CPU's
+            pq_p3_gpu::enable_quotient_only();
+            pq_p3_gpu::check_quotients(true);
+        } else {
+            pq_p3_gpu::enable();
+        }
         println!("LDEs and Merkle trees: pq-p3-gpu, {}", if pq_p3_gpu::is_gpu() { "on the GPU" } else { "its kernels on the CPU" });
     }
 
+    if std::env::var_os("SKIP_CHILD_CHECKS").is_some() {
+        skip_native_child_checks(true);
+        println!("native child checks skipped");
+    }
     let sampler = std::thread::spawn(|| {
         let mut inner: HashMap<String, Acc> = HashMap::new();
         let mut path: HashMap<String, Acc> = HashMap::new();
@@ -106,7 +142,32 @@ fn main() {
     let t1 = Instant::now();
     let root = prove_block(&leaves, &mut |s| println!("  {s}")).unwrap();
     let fold_time = t1.elapsed();
-    let wall = t0.elapsed().as_secs_f64();
+    let expected = block_statement(leaves.iter().map(|l| &l.statement[..]));
+    verify(&root, &expected).unwrap();
+    println!("block proof verified; circuits built (chain, fold): {:?}", circuits_built());
+    if std::env::var_os("AGAIN").is_some() {
+        let t = Instant::now();
+        let again = prove_block(&leaves, &mut |s| println!("  again: {s}")).unwrap();
+        let second = t.elapsed();
+        verify(&again, &expected).unwrap();
+        println!("second block with the circuits kept: folding {second:.1?}, verified");
+    }
+    // STREAM: the same block folded while its transfers arrive; what is left once the last one is in
+    for round in 0..if std::env::var_os("STREAM").is_some() { 2 } else { 0 } {
+        let mut acc = Accumulator::new();
+        let t = Instant::now();
+        for l in &leaves[..n - 1] {
+            acc.push(l).unwrap();
+        }
+        let before = t.elapsed();
+        let t = Instant::now();
+        acc.push(&leaves[n - 1]).unwrap();
+        let streamed = acc.finish().unwrap();
+        let tail = t.elapsed();
+        verify(&streamed, &expected).unwrap();
+        println!("while arriving (round {round}): {before:.1?} before the last transfer, {tail:.1?} after it, verified; circuits built {:?}", circuits_built());
+    }
+    let wall = (leaf_time + fold_time).as_secs_f64();
     STOP.store(true, Ordering::Relaxed);
     let (inner, path) = sampler.join().unwrap();
     println!("{n} transfer proofs {leaf_time:.1?}; block proof {} bytes, folding {fold_time:.1?}; wall {wall:.1}s", proof_bytes(&root));
@@ -114,6 +175,13 @@ fn main() {
     {
         let [lde, stage, tree, wait] = pq_p3_gpu::times();
         println!("  pq-p3-gpu: {} LDEs ({lde:.1}s), {} trees (gathered {stage:.1}s, C {tree:.1}s), waiting for a slot {wait:.1}s (summed over threads), {} fell back to the CPU", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1, pq_p3_gpu::fallbacks());
+        let (q, qt) = pq_p3_gpu::quotients();
+        println!("  quotients: {q} through the kernels ({qt:.1}s), {} checked equal to the CPU's", pq_p3_gpu::quotients_checked());
+        let c = pq_p3_gpu::c_times();
+        println!(
+            "  in the C code (summed over slots): LDE in {:.1}s, kernels {:.1}s, out {:.1}s; trees in {:.1}s, kernels {:.1}s, out {:.1}s; quotients gathered {:.1}s, in {:.1}s, kernel {:.1}s, out {:.1}s",
+            c[0], c[1], c[2], c[3], c[4], c[5], pq_p3_gpu::quotient_gather_seconds(), c[6], c[7], c[8]
+        );
     }
     for (title, m, rows) in [("innermost span open on the main thread", inner, 40), ("span path from the top (5 deep)", path, 60)] {
         let mut v: Vec<_> = m.into_iter().collect();

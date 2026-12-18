@@ -1,0 +1,29 @@
+# Block of 42 transfers folded while they arrive (Accumulator): what is left after the last transfer.
+# CPU only, EPYC 9474F box (32 threads). bench/stream-tail.sh. Circuits kept for the process, kinds by verifier.
+# Before (bench/results/p3-block42-epyc9654.txt): 35.2 s after the last transfer, 166 s for the whole block.
+
+## wall-cpu-42-AGAIN1STREAM1SKIP_CHILD_CHECKS1FOLD_LOG_BLOWUP3FOLD_QUERIES76
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 34.8s, verified
+while arriving (round 0): 54.2s before the last transfer, 5.5s after it, verified; circuits built (4, 7)
+while arriving (round 1): 54.5s before the last transfer, 5.5s after it, verified; circuits built (4, 7)
+42 transfer proofs 3.2s; block proof 698076 bytes, folding 44.2s; wall 47.4s
+wall 202.43 s, peak 55961944 KB
+
+## wall-cpu-42-AGAIN1STREAM1SKIP_CHILD_CHECKS1
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 36.6s, verified
+while arriving (round 0): 61.9s before the last transfer, 7.6s after it, verified; circuits built (4, 7)
+while arriving (round 1): 62.3s before the last transfer, 7.5s after it, verified; circuits built (4, 7)
+42 transfer proofs 2.7s; block proof 723740 bytes, folding 49.2s; wall 51.9s
+wall 228.43 s, peak 53435824 KB
+
+## p3-block tests
+test tests::two_transfers_chained_and_folded ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.11s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test checked_against_the_chain_of_the_transfers ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.15s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

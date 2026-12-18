@@ -1,0 +1,118 @@
+# Fold FRI settings, 42 transfers, CPU only, EPYC 9474F box (32 threads). bench/fri-sweep.sh
+# All at 128 proven bits (bench/soundness.py). Native child checks skipped; second block reuses the circuits.
+# log blowup 4 / 57 queries ran out of memory (108 GB box) on the second block.
+
+## FOLD_CAP0
+  tables: const 447, public 596, alu ops 66519; non-primitive (rows, lanes) [(16384, 1), (705, 1), (1, 1)]; padded (height x width) [(512, 8), (1024, 8), (16384, 152), (16384, 240), (1024, 8), (1, 25)]
+  tables: const 377, public 318, alu ops 475285; non-primitive (rows, lanes) [(65536, 1), (12410, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 21: 17.7s, tables up to 2^18 rows
+  tables: const 387, public 344, alu ops 493819; non-primitive (rows, lanes) [(131072, 1), (14108, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (131072, 240), (16384, 8), (1, 25)]
+  folded to 11: 10.3s, tables up to 2^18 rows
+  tables: const 388, public 344, alu ops 509297; non-primitive (rows, lanes) [(131072, 1), (14532, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (131072, 240), (16384, 8), (1, 25)]
+  folded to 6: 6.4s, tables up to 2^18 rows
+  tables: const 402, public 344, alu ops 501558; non-primitive (rows, lanes) [(131072, 1), (14320, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (131072, 240), (16384, 8), (1, 25)]
+  folded to 3: 4.8s, tables up to 2^18 rows
+  folded to 2: 3.3s, tables up to 2^18 rows
+  tables: const 400, public 344, alu ops 509297; non-primitive (rows, lanes) [(131072, 1), (14532, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (131072, 240), (16384, 8), (1, 25)]
+  folded to 1: 3.3s, tables up to 2^18 rows
+  tables: const 388, public 172, alu ops 254513; non-primitive (rows, lanes) [(65536, 1), (7266, 1), (1, 1)]; padded (height x width) [(512, 8), (256, 8), (131072, 152), (65536, 240), (8192, 8), (1, 25)]
+  root re-proved small: 2.8s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+second block with the circuits kept: folding 43.8s, verified
+42 transfer proofs 2.8s; block proof 720812 bytes, folding 55.3s; wall 58.1s
+wall 102.46 s, peak 47090528 KB
+
+## FOLD_CAP0
+  tables: const 447, public 596, alu ops 66519; non-primitive (rows, lanes) [(16384, 1), (705, 1), (1, 1)]; padded (height x width) [(512, 8), (1024, 8), (16384, 152), (16384, 240), (1024, 8), (1, 25)]
+  tables: const 377, public 318, alu ops 509573; non-primitive (rows, lanes) [(65536, 1), (12986, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 21: 18.6s, tables up to 2^18 rows
+  tables: const 387, public 344, alu ops 529499; non-primitive (rows, lanes) [(131072, 1), (14812, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (131072, 240), (16384, 8), (1, 25)]
+  folded to 11: 14.1s, tables up to 2^18 rows
+  tables: const 388, public 344, alu ops 546145; non-primitive (rows, lanes) [(131072, 1), (15268, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (131072, 240), (16384, 8), (1, 25)]
+  folded to 6: 6.8s, tables up to 2^18 rows
+  tables: const 402, public 344, alu ops 537822; non-primitive (rows, lanes) [(131072, 1), (15040, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (131072, 240), (16384, 8), (1, 25)]
+  folded to 3: 4.9s, tables up to 2^18 rows
+  folded to 2: 3.5s, tables up to 2^18 rows
+  tables: const 400, public 344, alu ops 546145; non-primitive (rows, lanes) [(131072, 1), (15268, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (262144, 152), (131072, 240), (16384, 8), (1, 25)]
+  folded to 1: 3.3s, tables up to 2^18 rows
+  tables: const 388, public 172, alu ops 272921; non-primitive (rows, lanes) [(65536, 1), (7634, 1), (1, 1)]; padded (height x width) [(512, 8), (256, 8), (131072, 152), (65536, 240), (8192, 8), (1, 25)]
+  root re-proved small: 2.9s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+second block with the circuits kept: folding 38.0s, verified
+42 transfer proofs 3.0s; block proof 712651 bytes, folding 57.4s; wall 60.5s
+wall 99.56 s, peak 51557004 KB
+
+## FOLD_CAP4
+  tables: const 447, public 596, alu ops 66519; non-primitive (rows, lanes) [(16384, 1), (705, 1), (1, 1)]; padded (height x width) [(512, 8), (1024, 8), (16384, 152), (16384, 240), (1024, 8), (1, 25)]
+  tables: const 557, public 3630, alu ops 1065101; non-primitive (rows, lanes) [(65536, 1), (12986, 1), (1, 1)]; padded (height x width) [(1024, 8), (4096, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 21: 15.9s, tables up to 2^18 rows
+  tables: const 568, public 4210, alu ops 1174477; non-primitive (rows, lanes) [(65536, 1), (14358, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 11: 9.2s, tables up to 2^18 rows
+  tables: const 568, public 4210, alu ops 1191121; non-primitive (rows, lanes) [(65536, 1), (14814, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (524288, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 6: 8.4s, tables up to 2^19 rows
+  tables: const 778, public 4210, alu ops 1192151; non-primitive (rows, lanes) [(65536, 1), (15042, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (524288, 152), (65536, 240), (16384, 8), (1, 25)]
+  tables: const 571, public 4210, alu ops 1209825; non-primitive (rows, lanes) [(65536, 1), (15726, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (524288, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 3: 6.6s, tables up to 2^19 rows
+  folded to 2: 4.7s, tables up to 2^19 rows
+  tables: const 763, public 4210, alu ops 1209825; non-primitive (rows, lanes) [(65536, 1), (15726, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (524288, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 1: 4.8s, tables up to 2^19 rows
+  tables: const 571, public 2105, alu ops 604761; non-primitive (rows, lanes) [(32768, 1), (7863, 1), (1, 1)]; padded (height x width) [(1024, 8), (4096, 8), (262144, 152), (32768, 240), (8192, 8), (1, 25)]
+  root re-proved small: 4.1s, tables up to 2^18 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+second block with the circuits kept: folding 40.4s, verified
+42 transfer proofs 2.8s; block proof 739595 bytes, folding 57.1s; wall 59.9s
+wall 101.01 s, peak 56198200 KB
+
+## FOLD_CAP0
+  tables: const 447, public 596, alu ops 66519; non-primitive (rows, lanes) [(16384, 1), (705, 1), (1, 1)]; padded (height x width) [(512, 8), (1024, 8), (16384, 152), (16384, 240), (1024, 8), (1, 25)]
+  tables: const 379, public 318, alu ops 347465; non-primitive (rows, lanes) [(65536, 1), (10250, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (131072, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 21: 16.3s, tables up to 2^17 rows
+  tables: const 388, public 344, alu ops 359707; non-primitive (rows, lanes) [(65536, 1), (11164, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (131072, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 11: 9.5s, tables up to 2^17 rows
+  folded to 6: 4.9s, tables up to 2^17 rows
+  tables: const 400, public 344, alu ops 359707; non-primitive (rows, lanes) [(65536, 1), (11164, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (131072, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 3: 3.6s, tables up to 2^17 rows
+  folded to 2: 2.5s, tables up to 2^17 rows
+  folded to 1: 2.4s, tables up to 2^17 rows
+  tables: const 388, public 172, alu ops 179740; non-primitive (rows, lanes) [(32768, 1), (5582, 1), (1, 1)]; padded (height x width) [(512, 8), (256, 8), (65536, 152), (32768, 240), (8192, 8), (1, 25)]
+  root re-proved small: 1.7s, tables up to 2^16 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+second block with the circuits kept: folding 37.1s, verified
+42 transfer proofs 2.9s; block proof 702444 bytes, folding 46.1s; wall 49.0s
+wall 86.83 s, peak 65032464 KB
+
+## FOLD_CAP4
+  tables: const 447, public 596, alu ops 66519; non-primitive (rows, lanes) [(16384, 1), (705, 1), (1, 1)]; padded (height x width) [(512, 8), (1024, 8), (16384, 152), (16384, 240), (1024, 8), (1, 25)]
+  tables: const 559, public 3726, alu ops 729761; non-primitive (rows, lanes) [(65536, 1), (10250, 1), (1, 1)]; padded (height x width) [(1024, 8), (4096, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 21: 23.5s, tables up to 2^18 rows
+  tables: const 570, public 4498, alu ops 824793; non-primitive (rows, lanes) [(65536, 1), (11166, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 11: 12.6s, tables up to 2^18 rows
+  tables: const 570, public 4498, alu ops 835889; non-primitive (rows, lanes) [(65536, 1), (11470, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 6: 7.6s, tables up to 2^18 rows
+  tables: const 764, public 4498, alu ops 830341; non-primitive (rows, lanes) [(65536, 1), (11318, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 3: 5.6s, tables up to 2^18 rows
+  folded to 2: 3.6s, tables up to 2^18 rows
+  tables: const 762, public 4498, alu ops 835889; non-primitive (rows, lanes) [(65536, 1), (11470, 1), (1, 1)]; padded (height x width) [(1024, 8), (8192, 8), (262144, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 1: 3.5s, tables up to 2^18 rows
+  tables: const 570, public 2249, alu ops 417831; non-primitive (rows, lanes) [(32768, 1), (5735, 1), (1, 1)]; padded (height x width) [(1024, 8), (4096, 8), (131072, 152), (32768, 240), (8192, 8), (1, 25)]
+  root re-proved small: 2.4s, tables up to 2^17 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+second block with the circuits kept: folding 51.2s, verified
+42 transfer proofs 2.7s; block proof 721467 bytes, folding 63.8s; wall 66.6s
+wall 118.57 s, peak 90046152 KB
+
+## FOLD_CAP0
+  tables: const 447, public 596, alu ops 66519; non-primitive (rows, lanes) [(16384, 1), (705, 1), (1, 1)]; padded (height x width) [(512, 8), (1024, 8), (16384, 152), (16384, 240), (1024, 8), (1, 25)]
+  tables: const 381, public 318, alu ops 266411; non-primitive (rows, lanes) [(65536, 1), (8882, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (131072, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 21: 30.1s, tables up to 2^17 rows
+  tables: const 390, public 344, alu ops 275613; non-primitive (rows, lanes) [(65536, 1), (9568, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (131072, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 11: 15.1s, tables up to 2^17 rows
+  folded to 6: 7.8s, tables up to 2^17 rows
+  tables: const 402, public 344, alu ops 275613; non-primitive (rows, lanes) [(65536, 1), (9568, 1), (1, 1)]; padded (height x width) [(512, 8), (512, 8), (131072, 152), (65536, 240), (16384, 8), (1, 25)]
+  folded to 3: 5.5s, tables up to 2^17 rows
+  folded to 2: 3.1s, tables up to 2^17 rows
+  folded to 1: 3.1s, tables up to 2^17 rows
+  tables: const 390, public 172, alu ops 137712; non-primitive (rows, lanes) [(32768, 1), (4784, 1), (1, 1)]; padded (height x width) [(512, 8), (256, 8), (65536, 152), (32768, 240), (8192, 8), (1, 25)]
+  root re-proved small: 1.5s, tables up to 2^16 rows
+block proof verified; circuits built (chain, fold): (4, 8)
+wall 103.23 s, peak 108554008 KB

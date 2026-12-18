@@ -1,0 +1,120 @@
+# One fold at a time, two blocks (second with circuits kept), 42 transfers, EPYC 9474F box. bench/fold-phases.sh
+# Phase spans in the vendored batch prover; all native child re-checks skipped.
+
+## phases
+(spans only)
+### wall-cpu-42-AGAIN1STREAM1SKIP_CHILD_CHECKS1
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 34.4s, verified
+while arriving (round 0): 53.9s before the last transfer, 5.4s after it, verified; circuits built (4, 7)
+while arriving (round 1): 53.9s before the last transfer, 5.4s after it, verified; circuits built (4, 7)
+42 transfer proofs 2.8s; block proof 697932 bytes, folding 43.2s; wall 46.0s
+wall 199.58 s, peak 64162244 KB
+### wall-cpu-42-FOLD_SERIAL1AGAIN1SKIP_CHILD_CHECKS1
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 62.1s, verified
+42 transfer proofs 3.0s; block proof 698316 bytes, folding 70.9s; wall 73.9s
+wall 136.25 s, peak 9993668 KB
+innermost span open on the main thread
+  wall s  wall%  cores  span
+    41.0  55.5%   23.0  p3_merkle_tree::build merkle tree
+    10.9  14.7%    1.0  p3_circuit::execute_all
+     9.7  13.2%    1.9  p3_batch_stark::prove_batch
+     9.5  12.8%    2.2  (no span)
+     8.8  11.9%   25.8  p3_batch_stark::commit main traces
+     7.6  10.3%   27.5  p3_batch_stark::quotients
+     6.2   8.4%   24.2  p3_fri::compress mat
+     5.7   7.7%   27.0  p3_batch_stark::commit permutation traces
+     5.7   7.7%    1.0  p3_batch_stark::verify_batch
+     5.6   7.6%   32.0  p3_fri::reduce matrix quotient
+     4.9   6.7%    1.5  p3_recursion::trusted pack and set child data
+     2.5   3.4%    7.5  p3_fri::compute_inverse_denominators
+     2.0   2.8%   25.3  p3_matrix::columnwise_dot_product
+     2.0   2.7%   15.8  p3_lookup::generate lookup permutation
+     1.9   2.6%    2.5  p3_recursion::trusted run circuit
+     1.7   2.3%    2.0  p3_poseidon2_circuit_air::Poseidon2CircuitAir::build_trace_from_slices
+     1.6   2.2%    9.7  p3_batch_stark::permutation traces
+     1.4   1.9%    1.3  p3_circuit_prover::circuit tables build traces
+     1.0   1.4%    6.9  p3_field::batch_multiplicative_inverse
+     0.9   1.2%    6.7  p3_circuit_prover::AluAir::trace_to_matrix
+
+## phases2
+(remaining native verifies skipped; free timed)
+### wall-cpu-42-AGAIN1STREAM1SKIP_CHILD_CHECKS1
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 35.6s, verified
+while arriving (round 0): 52.1s before the last transfer, 5.1s after it, verified; circuits built (4, 7)
+while arriving (round 1): 51.1s before the last transfer, 5.1s after it, verified; circuits built (4, 7)
+42 transfer proofs 2.8s; block proof 702156 bytes, folding 44.2s; wall 47.0s
+wall 196.71 s, peak 58573272 KB
+### wall-cpu-42-AGAIN1STREAM1
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 35.2s, verified
+while arriving (round 0): 55.4s before the last transfer, 5.7s after it, verified; circuits built (4, 7)
+while arriving (round 1): 59.4s before the last transfer, 5.6s after it, verified; circuits built (4, 7)
+42 transfer proofs 2.9s; block proof 699372 bytes, folding 44.7s; wall 47.5s
+wall 209.49 s, peak 63327708 KB
+### wall-cpu-42-FOLD_SERIAL1AGAIN1SKIP_CHILD_CHECKS1
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 61.5s, verified
+42 transfer proofs 3.0s; block proof 706092 bytes, folding 68.7s; wall 71.7s
+wall 133.46 s, peak 9995488 KB
+innermost span open on the main thread
+  wall s  wall%  cores  span
+    41.3  57.6%   22.8  p3_merkle_tree::build merkle tree
+    11.0  15.3%    1.0  p3_circuit::execute_all
+     9.4  13.2%   26.1  p3_batch_stark::commit main traces
+     7.8  10.9%   27.4  p3_batch_stark::quotients
+     7.6  10.6%    2.4  (no span)
+     6.4   9.0%   24.4  p3_fri::compress mat
+     6.3   8.8%    1.5  p3_batch_stark::free prover data
+     6.3   8.8%   26.7  p3_batch_stark::commit permutation traces
+     5.7   7.9%   31.7  p3_fri::reduce matrix quotient
+     5.1   7.1%    1.5  p3_recursion::trusted pack and set child data
+     3.6   5.0%    2.6  p3_batch_stark::copy traces
+     2.6   3.7%    8.0  p3_fri::compute_inverse_denominators
+     2.0   2.9%   25.9  p3_matrix::columnwise_dot_product
+     2.0   2.8%   16.2  p3_lookup::generate lookup permutation
+     1.9   2.7%    2.6  p3_recursion::trusted run circuit
+     1.7   2.4%    1.7  p3_poseidon2_circuit_air::Poseidon2CircuitAir::build_trace_from_slices
+     1.7   2.4%    9.3  p3_batch_stark::permutation traces
+     1.3   1.8%    1.2  p3_circuit_prover::circuit tables build traces
+     1.2   1.7%    2.6  pq_p3_block::shrink
+     1.1   1.5%    6.8  p3_circuit_prover::AluAir::trace_to_matrix
+
+## phases3
+(free on a background thread: no gain, reverted)
+### wall-cpu-42-AGAIN1STREAM1SKIP_CHILD_CHECKS1
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 37.7s, verified
+while arriving (round 0): 50.7s before the last transfer, 4.9s after it, verified; circuits built (4, 7)
+while arriving (round 1): 49.7s before the last transfer, 5.1s after it, verified; circuits built (4, 7)
+42 transfer proofs 3.2s; block proof 704460 bytes, folding 48.4s; wall 51.6s
+wall 200.22 s, peak 64527856 KB
+### wall-cpu-42-FOLD_SERIAL1AGAIN1SKIP_CHILD_CHECKS1
+block proof verified; circuits built (chain, fold): (4, 7)
+second block with the circuits kept: folding 60.7s, verified
+42 transfer proofs 3.1s; block proof 703452 bytes, folding 70.6s; wall 73.7s
+wall 134.79 s, peak 9994464 KB
+innermost span open on the main thread
+  wall s  wall%  cores  span
+    42.7  57.9%   22.2  p3_merkle_tree::build merkle tree
+    11.4  15.5%    1.0  p3_circuit::execute_all
+    11.1  15.0%   28.9  p3_batch_stark::commit main traces
+     8.0  10.9%    2.6  (no span)
+     7.7  10.5%   28.5  p3_batch_stark::quotients
+     7.3   9.9%   27.8  p3_batch_stark::commit permutation traces
+     6.8   9.3%   24.3  p3_fri::compress mat
+     6.4   8.7%   31.9  p3_fri::reduce matrix quotient
+     5.1   6.9%    2.1  p3_recursion::trusted pack and set child data
+     2.8   3.8%    8.5  p3_fri::compute_inverse_denominators
+     2.6   3.5%    1.1  p3_recursion::trusted prove circuit
+     2.3   3.1%   16.3  p3_lookup::generate lookup permutation
+     2.2   3.0%   25.9  p3_matrix::columnwise_dot_product
+     2.1   2.8%    2.6  p3_recursion::trusted run circuit
+     2.0   2.7%    1.6  p3_poseidon2_circuit_air::Poseidon2CircuitAir::build_trace_from_slices
+     1.9   2.6%    7.6  p3_batch_stark::permutation traces
+     1.3   1.7%    1.3  p3_circuit_prover::circuit tables build traces
+     1.2   1.6%    8.8  p3_circuit_prover::AluAir::trace_to_matrix
+     1.1   1.5%    1.1  pq_p3_block::fold
+     1.1   1.5%    3.7  pq_p3_block::shrink

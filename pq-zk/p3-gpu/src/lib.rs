@@ -11,6 +11,7 @@ use std::mem::transmute_copy;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, Once};
 
+use p3_batch_stark::gpu_hook::{set_quotient_hook, QuotientRequest};
 use p3_dft::gpu_hook::{set_lde_hook, LdeRequest};
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_koala_bear::{
@@ -46,6 +47,12 @@ extern "C" {
         slot: u32,
         input: *const u32, h: u64, w: u64, added_bits: u32, shift: u32, g_small: u32, g_big: u32, one: u32,
         out: *mut *const u32, keep: i32, dev_out: *mut *mut u32,
+    ) -> i32;
+    fn p3g_quotient_limits(base_regs: *mut u32, ext_regs: *mut u32) -> u32;
+    fn p3g_quotient(
+        slot: u32, code: *const u32, n_ins: u64, bconst: *const u32, n_bconst: u64, econst: *const u32,
+        n_econst: u64, rows: u64, next: u64, main: *const u32, mw: u64, prep: *const u32, pw: u64,
+        perm: *const u32, permw: u64, permh: u64, sel: *const *const u32, w: u32, out: *mut u32,
     ) -> i32;
     fn p3g_tree(
         slot: u32,
@@ -140,6 +147,8 @@ pub fn fallbacks() -> usize {
 /// Inputs smaller than this many field elements stay on the CPU.
 static MIN_WORDS: AtomicUsize = AtomicUsize::new(1 << 16);
 static LDE_CALLS: AtomicUsize = AtomicUsize::new(0);
+static Q_CALLS: AtomicUsize = AtomicUsize::new(0);
+static T_Q: AtomicUsize = AtomicUsize::new(0);
 static TREE_CALLS: AtomicUsize = AtomicUsize::new(0);
 // Microseconds spent: LDE in total, tree rows gathered on the CPU, tree in the C code.
 static T_LDE: AtomicUsize = AtomicUsize::new(0);
@@ -182,6 +191,7 @@ fn init() {
         let diag: Vec<u32> = diag24().iter().map(|&x| word(x)).collect();
         let rc = unsafe { p3g_init(ei.as_ptr(), ef.as_ptr(), int.as_ptr(), diag.as_ptr()) };
         assert_eq!(rc, 0, "p3-gpu: could not set the Poseidon2 constants");
+        p3_batch_stark::gpu_hook::set_clock(Some(clock_us));
         let n = std::env::var("P3GPU_SLOTS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(4);
         let n = n.clamp(1, unsafe { p3g_max_slots() });
         *SLOTS.free.lock().unwrap() = (0..n).rev().collect();
@@ -189,21 +199,51 @@ fn init() {
 }
 
 /// Run LDEs and Merkle trees through the kernels from now on.
+fn clock_us() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64
+}
+
+/// Seconds p3-batch-stark spent gathering the traces for the quotient hook (summed over threads).
+pub fn quotient_gather_seconds() -> f64 {
+    p3_batch_stark::gpu_hook::gather_seconds()
+}
+
 pub fn enable() {
     init();
     set_lde_hook(Some(lde_hook));
     set_tree_hook(Some(tree_hook));
+    set_quotient_hook(Some(quotient_hook));
 }
 
 /// Back to Plonky3's CPU code.
 pub fn disable() {
     set_lde_hook(None);
     set_tree_hook(None);
+    set_quotient_hook(None);
 }
 
-/// Seconds in the C code: LDE copy in, kernels, copy out; tree copy in, kernels, copy out.
-pub fn c_times() -> [f64; 6] {
-    let mut t = [0f64; 6];
+/// Only the quotient through the kernels, LDEs and trees on the CPU: for tests.
+pub fn enable_quotient_only() {
+    init();
+    set_lde_hook(None);
+    set_tree_hook(None);
+    set_quotient_hook(Some(quotient_hook));
+}
+
+/// With `on`, the CPU computes every quotient as well and a difference panics (p3-batch-stark's check).
+pub fn check_quotients(on: bool) {
+    p3_batch_stark::gpu_hook::set_check(on);
+}
+
+/// How many quotients were checked against the CPU's and found equal.
+pub fn quotients_checked() -> usize {
+    p3_batch_stark::gpu_hook::checked()
+}
+
+/// Seconds in the C code, summed over slots: LDE copy in, kernels, copy out; tree the same; quotient the same.
+pub fn c_times() -> [f64; 9] {
+    let mut t = [0f64; 9];
     unsafe { p3g_times(t.as_mut_ptr()) };
     t
 }
@@ -216,6 +256,11 @@ pub fn is_gpu() -> bool {
 /// Inputs smaller than `words` field elements stay on the CPU (default 2^16).
 pub fn set_min_words(words: usize) {
     MIN_WORDS.store(words, Ordering::SeqCst);
+}
+
+/// How many quotients the kernels have done, and the seconds spent on them (summed over threads).
+pub fn quotients() -> (usize, f64) {
+    (Q_CALLS.load(Ordering::SeqCst), T_Q.load(Ordering::Relaxed) as f64 / 1e6)
 }
 
 /// How many LDEs and Merkle trees the kernels have done.
@@ -425,4 +470,48 @@ fn tree_hook(t: &HookTypes, layers: &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>> {
         off += n;
     }
     Some(res)
+}
+
+fn quotient_hook(req: &QuotientRequest<'_>) -> Option<Vec<u32>> {
+    type EF = p3_field::extension::BinomialExtensionField<F, 8>;
+    let (mut nb, mut ne) = (0u32, 0u32);
+    let d = unsafe { p3g_quotient_limits(&mut nb, &mut ne) } as usize;
+    if req.field != type_name::<F>()
+        || req.challenge != type_name::<EF>()
+        || req.ext_degree != d
+        || req.base_regs > nb
+        || req.ext_regs > ne
+        || req.rows * req.main_width.max(1) < MIN_WORDS.load(Ordering::SeqCst)
+    {
+        return None;
+    }
+    if std::env::var_os("P3GPU_STATS").is_some() {
+        eprintln!(
+            "quotient: {} rows, {} instructions, {} base and {} extension registers, main width {}, perm width {}",
+            req.rows, req.code.len() / 4, req.base_regs, req.ext_regs, req.main_width, req.perm_width
+        );
+    }
+    let t0 = std::time::Instant::now();
+    let g = SlotGuard::take();
+    add(&T_WAIT, t0);
+    let t0 = std::time::Instant::now();
+    let mut out = vec![0u32; req.rows * d];
+    let sel: [*const u32; 4] = req.selectors.map(|s| s.as_ptr());
+    let rc = unsafe {
+        p3g_quotient(
+            g.0, req.code.as_ptr(), (req.code.len() / 4) as u64, req.base_consts.as_ptr(),
+            req.base_consts.len() as u64, req.ext_consts.as_ptr(), (req.ext_consts.len() / d) as u64,
+            req.rows as u64, req.next_step as u64, req.main.as_ptr(), req.main_width as u64, req.prep.as_ptr(),
+            req.prep_width as u64, req.perm.as_ptr(), req.perm_width as u64, req.perm_height.max(1) as u64,
+            sel.as_ptr(), word(F::from_u32(3)), out.as_mut_ptr(),
+        )
+    };
+    drop(g);
+    if rc != 0 {
+        FALLBACKS.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    add(&T_Q, t0);
+    Q_CALLS.fetch_add(1, Ordering::SeqCst);
+    Some(out)
 }

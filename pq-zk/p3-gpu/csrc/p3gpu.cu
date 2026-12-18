@@ -130,7 +130,7 @@ struct Slot {
     int err;
     u32* pin;
     size_t pin_words;
-    double t[6];  // seconds: LDE copy in, kernels, copy out; tree copy in, kernels, copy out
+    double t[9];  // seconds: LDE copy in, kernels, copy out; tree copy in, kernels, copy out; quotient the same
 };
 static Slot g_slot[MAX_SLOTS];
 
@@ -579,8 +579,145 @@ int p3g_tree(u32 si, const PartRef* parts, const u32* first, const u32* count, c
     return c->err;
 }
 
+// ---- the quotient: a compiled constraint program run once per row (vendor/p3-batch-stark/src/gpu_hook.rs) ----
+
+#define QD 8          // extension degree: KoalaBear's degree-8 binomial extension, x^8 = 3
+#define Q_BASE_REGS 256
+#define Q_EXT_REGS 48
+
+enum {
+    B_MAIN, B_PREP, B_CONST, B_FIRST, B_LAST, B_TRANS, B_ADD, B_SUB, B_MUL, B_NEG,
+    E_PERM, E_CONST, E_FROM_B, E_ADD, E_SUB, E_MUL, E_NEG, B_ACC, E_ACC
+};
+
+FN void ext_mul(const u32* a, const u32* b, u32* c, u32 w) {
+    u32 t[QD];
+    for (int k = 0; k < QD; k++) t[k] = 0;
+    for (int i = 0; i < QD; i++)
+        for (int j = 0; j < QD; j++) {
+            u32 p = mmul(a[i], b[j]);
+            if (i + j < QD) t[i + j] = madd(t[i + j], p);
+            else t[i + j - QD] = madd(t[i + j - QD], mmul(p, w));
+        }
+    for (int k = 0; k < QD; k++) c[k] = t[k];
+}
+
+struct QuotientK {
+    const u32* code;
+    u64 n_ins;
+    const u32* bconst;
+    const u32* econst;
+    u64 rows, next;
+    const u32* main;
+    u64 mw;
+    const u32* prep;
+    u64 pw;
+    const u32* perm;
+    u64 permw, permh;
+    const u32* sel[4];
+    u32 w;  // x^8 = w, in Montgomery form
+    u32* out;
+    DEV void operator()(u64 r) const {
+        u32 b[Q_BASE_REGS];
+        u32 e[Q_EXT_REGS][QD];
+        u32 acc[QD];
+        for (int k = 0; k < QD; k++) acc[k] = 0;
+        u64 rn = (r + next) % rows;
+        for (u64 i = 0; i < n_ins; i++) {
+            const u32* in = code + 4 * i;
+            u32 o = in[0], d = in[1], x = in[2], y = in[3];
+            switch (o) {
+            case B_MAIN: b[d] = main[(y ? rn : r) * mw + x]; break;
+            case B_PREP: b[d] = prep[(y ? rn : r) * pw + x]; break;
+            case B_CONST: b[d] = bconst[x]; break;
+            case B_FIRST: b[d] = sel[0][r]; break;
+            case B_LAST: b[d] = sel[1][r]; break;
+            case B_TRANS: b[d] = sel[2][r]; break;
+            case B_ADD: b[d] = madd(b[x], b[y]); break;
+            case B_SUB: b[d] = msub(b[x], b[y]); break;
+            case B_MUL: b[d] = mmul(b[x], b[y]); break;
+            case B_NEG: b[d] = msub(0, b[x]); break;
+            case E_PERM: {
+                u64 row = ((y ? r + next : r) % permh) * permw + (u64)x * QD;
+                for (int k = 0; k < QD; k++) e[d][k] = perm[row + k];
+                break;
+            }
+            case E_CONST: for (int k = 0; k < QD; k++) e[d][k] = econst[(u64)x * QD + k]; break;
+            case E_FROM_B: {
+                u32 v = b[x];
+                e[d][0] = v;
+                for (int k = 1; k < QD; k++) e[d][k] = 0;
+                break;
+            }
+            case E_ADD: for (int k = 0; k < QD; k++) e[d][k] = madd(e[x][k], e[y][k]); break;
+            case E_SUB: for (int k = 0; k < QD; k++) e[d][k] = msub(e[x][k], e[y][k]); break;
+            case E_MUL: ext_mul(e[x], e[y], e[d], w); break;
+            case E_NEG: for (int k = 0; k < QD; k++) e[d][k] = msub(0, e[x][k]); break;
+            case B_ACC: {
+                u32 v = b[x];
+                for (int k = 0; k < QD; k++) acc[k] = madd(acc[k], mmul(econst[(u64)y * QD + k], v));
+                break;
+            }
+            case E_ACC: {
+                u32 t[QD];
+                ext_mul(econst + (u64)y * QD, e[x], t, w);
+                for (int k = 0; k < QD; k++) acc[k] = madd(acc[k], t[k]);
+                break;
+            }
+            }
+        }
+        u32 inv = sel[3][r];
+        for (int k = 0; k < QD; k++) out[r * QD + k] = mmul(acc[k], inv);
+    }
+};
+
+u32 p3g_quotient_limits(u32* base_regs, u32* ext_regs) {
+    *base_regs = Q_BASE_REGS;
+    *ext_regs = Q_EXT_REGS;
+    return QD;
+}
+
+// The quotient of one AIR on the quotient domain: rows extension values of QD words into out (host memory).
+// sel[0..4]: is_first_row, is_last_row, is_transition, inv_vanishing, rows values each.
+int p3g_quotient(u32 si, const u32* code, u64 n_ins, const u32* bconst, u64 n_bconst, const u32* econst,
+                 u64 n_econst, u64 rows, u64 next, const u32* main, u64 mw, const u32* prep, u64 pw,
+                 const u32* perm, u64 permw, u64 permh, const u32* const* sel, u32 w, u32* out) {
+    Slot* c = slot(si);
+    c->err = 0;
+    double t0 = now_s();
+    struct Up { const void* h; u64 bytes; void* d; } up[9] = {
+        {code, n_ins * 16}, {bconst, n_bconst * 4}, {econst, n_econst * QD * 4}, {main, rows * mw * 4},
+        {prep, pw ? rows * pw * 4 : 0}, {perm, permh * permw * 4},
+        {sel[0], rows * 4}, {sel[1], rows * 4}, {sel[2], rows * 4},
+    };
+    for (int i = 0; i < 9; i++) {
+        up[i].d = dalloc(c, up[i].bytes);
+        if (up[i].bytes) h2d(c, up[i].d, up[i].h, up[i].bytes);
+    }
+    u32* dinv = (u32*)dalloc(c, rows * 4);
+    h2d(c, dinv, sel[3], rows * 4);
+    u32* dout = (u32*)dalloc(c, rows * QD * 4);
+    dsync(c);
+    double t1 = now_s();
+    c->t[6] += t1 - t0;
+    QuotientK k = {(const u32*)up[0].d, n_ins, (const u32*)up[1].d, (const u32*)up[2].d, rows, next,
+                   (const u32*)up[3].d, mw, (const u32*)up[4].d, pw, (const u32*)up[5].d, permw, permh,
+                   {(const u32*)up[6].d, (const u32*)up[7].d, (const u32*)up[8].d, dinv}, w, dout};
+    if (!c->err) launch(c, k, rows);
+    dsync(c);
+    double t2 = now_s();
+    c->t[7] += t2 - t1;
+    d2h(c, out, dout, rows * QD * 4);
+    dsync(c);
+    for (int i = 0; i < 9; i++) dfree(c, up[i].d);
+    dfree(c, dinv);
+    dfree(c, dout);
+    c->t[8] += now_s() - t2;
+    return c->err;
+}
+
 void p3g_times(double* out) {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 9; i++) {
         out[i] = 0;
         for (int k = 0; k < MAX_SLOTS; k++) out[i] += g_slot[k].t[i];
     }
