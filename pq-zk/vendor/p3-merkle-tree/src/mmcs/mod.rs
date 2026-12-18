@@ -53,7 +53,7 @@ pub(crate) use geometry::{check_widths, validate_commit_reachable_heights};
 pub use pruned::PrunedBatchOpening;
 
 /// Materialize a row whose width is known even when its iterator has no size hint.
-fn collect_opening_row<T>(row: impl IntoIterator<Item = T>, width: usize) -> Vec<T> {
+pub(crate) fn collect_opening_row<T>(row: impl IntoIterator<Item = T>, width: usize) -> Vec<T> {
     let row = row.into_iter();
     // Keep `collect` specializations, including taking ownership of an existing Vec buffer.
     if row.size_hint().0 == width {
@@ -390,9 +390,8 @@ impl<P, PW, H, C, const N: usize, const DIGEST_ELEMS: usize>
         //     cap covers:                      [4]   (1 layer from the top)
         //     proof covers:    [0] [1] [2] [3]       (4 proof levels)
         let max_height = prover_data
-            .leaves
-            .iter()
-            .map(|m| m.height())
+            .leaf_heights()
+            .into_iter()
             .max()
             .expect("No committed matrices?");
         let num_layers = prover_data.digest_layers.len();
@@ -431,6 +430,9 @@ impl<P, PW, H, C, const N: usize, const DIGEST_ELEMS: usize>
         // The result is unzipped into two parallel vectors:
         //   - one with the opened matrix rows (for the verifier)
         //   - one with the flat sibling arrays (for pruning)
+        // Every row and sibling read at once (one read each from a device, for trees kept there).
+        let mut rows_all = prover_data.opening_rows_many(indices, log_max_height).into_iter();
+        let mut siblings_all = prover_data.path_siblings_many(indices, proof_levels).into_iter();
         let (all_opened_values, auth_paths): (Vec<_>, Vec<_>) = indices
             .iter()
             .map(|&index| {
@@ -448,16 +450,7 @@ impl<P, PW, H, C, const N: usize, const DIGEST_ELEMS: usize>
                 //   Example: max_height = 32 (5 bits), matrix height = 8 (3 bits)
                 //     bits_reduced = 5 - 3 = 2
                 //     leaf index 20 → row 20 >> 2 = 5
-                let openings: Vec<Vec<P::Value>> = prover_data
-                    .leaves
-                    .iter()
-                    .map(|matrix| {
-                        let log2_height = log2_ceil_usize(matrix.height());
-                        let bits_reduced = log_max_height - log2_height;
-                        let reduced_index = index >> bits_reduced;
-                        collect_opening_row(matrix.row(reduced_index).unwrap(), matrix.width())
-                    })
-                    .collect();
+                let openings: Vec<Vec<P::Value>> = rows_all.next().unwrap();
 
                 // Walk up the digest layers collecting sibling digests.
                 //
@@ -476,23 +469,8 @@ impl<P, PW, H, C, const N: usize, const DIGEST_ELEMS: usize>
                 //
                 // After collecting siblings at this level, divide the index
                 // by the step to move up to the parent level.
-                let mut siblings = Vec::with_capacity(expected_siblings);
-                let mut idx = index;
-                for layer_idx in 0..proof_levels {
-                    let step = prover_data.arity_schedule[layer_idx];
-                    // Start of the N-child group containing this index.
-                    let group_start = (idx / step) * step;
-                    // Position of the queried child within the group.
-                    let pos_in_group = idx % step;
-                    // Emit every child in the group except the queried one.
-                    for k in 0..step {
-                        if k != pos_in_group {
-                            siblings.push(prover_data.digest_layers[layer_idx][group_start + k]);
-                        }
-                    }
-                    // Move to the parent index for the next level.
-                    idx /= step;
-                }
+                let siblings = siblings_all.next().unwrap();
+                debug_assert_eq!(siblings.len(), expected_siblings);
 
                 (
                     openings,

@@ -1,0 +1,11 @@
+RTX 4090 + EPYC 9654, 18 Dec 2026. Block of 42 transfers folded while they arrive (STREAM); the root's prepared circuit now kept. bench/gpu-tail.sh
+
+## wall-cpu-42-STREAM1SKIP_CHILD_CHECKS1.txt
+  root re-proved small: 1.7s, tables up to 2^16 rows
+while arriving (round 0): 56.8s before the last transfer, 5.0s after it, verified; circuits built (4, 7)
+while arriving (round 1): 56.2s before the last transfer, 5.0s after it, verified; circuits built (4, 7)
+
+## wall-gpu-42-RESIDENT1STREAM1SKIP_CHILD_CHECKS1.txt
+  root re-proved small: 871.4ms, tables up to 2^16 rows
+while arriving (round 0): 23.5s before the last transfer, 1.9s after it, verified; circuits built (4, 7)
+while arriving (round 1): 24.1s before the last transfer, 2.0s after it, verified; circuits built (4, 7)

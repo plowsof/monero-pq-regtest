@@ -786,8 +786,6 @@ dependencies = [
 [[package]]
 name = "p3-commit"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e42c4f9a1d5cb79a948cfd991982bd2ae7d2c7378cc003750b981cafd050c342"
 dependencies = [
  "itertools",
  "p3-dft",
@@ -831,8 +829,6 @@ dependencies = [
 [[package]]
 name = "p3-fri"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5375c6915178b6651823e9cd44dbea947a5c1029fd13d83c9904b54056d1a560"
 dependencies = [
  "itertools",
  "p3-challenger",
@@ -1400,8 +1396,10 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "p3-batch-stark",
+ "p3-commit",
  "p3-dft",
  "p3-field",
+ "p3-fri",
  "p3-koala-bear",
  "p3-matrix",
  "p3-merkle-tree",

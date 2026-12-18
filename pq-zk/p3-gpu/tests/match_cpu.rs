@@ -44,7 +44,7 @@ fn lde_matches() {
     pq_p3_gpu::set_min_words(0);
     let dft = Radix2DitParallel::<F>::default();
     let mut rng = StdRng::seed_from_u64(2);
-    for &(log_h, w, added) in &[(0, 3, 1), (1, 1, 1), (3, 5, 1), (5, 7, 2), (8, 3, 3), (10, 2, 1), (6, 40, 2)] {
+    for &(log_h, w, added) in &[(0, 3, 1), (1, 1, 1), (3, 5, 1), (5, 7, 2), (8, 3, 3), (10, 2, 1), (6, 40, 2), (12, 3, 2), (13, 2, 1), (11, 3, 5)] {
         let mat = rand_mat(&mut rng, 1 << log_h, w);
         let shift = F::GENERATOR;
         pq_p3_gpu::disable();

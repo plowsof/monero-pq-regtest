@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <mutex>
 #include <chrono>
 
 static double now_s() {
@@ -255,6 +256,40 @@ struct DifStageK {
     }
 };
 
+// Three DIF stages at once (half-sizes m, m/2, m/4): each thread takes the 8 rows b + k*m/4 (k = 0..7) of one
+// column, b in a block of 2m rows at offset r < m/4, and does the 12 butterflies of those stages among them.
+struct DifStage3K {
+    u32* x;
+    const u32* tw;
+    u64 w, m, n;
+    DEV void operator()(u64 t) const {
+        u64 c = t % w, g = t / w;
+        u64 q = m / 4;
+        u64 r = g % q, blk = g / q;
+        u64 base = blk * 2 * m + r;
+        u32 v[8];
+        for (int k = 0; k < 8; k++) v[k] = x[(base + k * q) * w + c];
+        u64 s1 = n / (2 * m), s2 = n / m, s3 = 2 * n / m;
+        for (int k = 0; k < 4; k++) {
+            u32 a = v[k], b = v[k + 4];
+            v[k] = madd(a, b);
+            v[k + 4] = mmul(msub(a, b), tw[(r + k * q) * s1]);
+        }
+        for (int h = 0; h < 8; h += 4)
+            for (int k = 0; k < 2; k++) {
+                u32 a = v[h + k], b = v[h + k + 2];
+                v[h + k] = madd(a, b);
+                v[h + k + 2] = mmul(msub(a, b), tw[(r + k * q) * s2]);
+            }
+        for (int k = 0; k < 8; k += 2) {
+            u32 a = v[k], b = v[k + 1];
+            v[k] = madd(a, b);
+            v[k + 1] = mmul(msub(a, b), tw[r * s3]);
+        }
+        for (int k = 0; k < 8; k++) x[(base + k * q) * w + c] = v[k];
+    }
+};
+
 // After the inverse NTT (bit-reversed): coefficient i = bitrev(p) times shift^i / h, to natural order.
 struct ScaleK {
     const u32* x;
@@ -443,40 +478,103 @@ static void dif_tail(Slot*, u32* x, const u32* tw, u64 n, u64 w, unsigned k) {
 }
 #endif
 
-static void ntt_dif(Slot* c, u32* d, u64 n, u64 w, u32 omega, u32 one) {
-    // tw[j] = omega^j for j < n/2
-    u64 half = n / 2;
-    u32* tw = (u32*)malloc((half ? half : 1) * 4);
-    u32 x = one;
-    for (u64 j = 0; j < half; j++) {
-        tw[j] = x;
-        x = mmul(x, omega);
+// Powers of a base, tbl[j] = base^j for j < n, made on the device once and kept (they are few: one per NTT size
+// and root, and per coset shift).
+struct PowK {
+    u32* out;
+    u32 base, one;
+    DEV void operator()(u64 j) const { out[j] = mpow(base, j, one); }
+};
+#define MAX_POW_TABLES 64
+static struct {
+    u64 n;
+    u32 base;
+    u32* ptr;
+} g_pow[MAX_POW_TABLES];
+static int g_npow = 0;
+static std::mutex g_pow_mu;
+static const u32* powers(Slot* c, u64 n, u32 base, u32 one) {
+    std::lock_guard<std::mutex> g(g_pow_mu);
+    for (int i = 0; i < g_npow; i++)
+        if (g_pow[i].n >= n && g_pow[i].base == base) return g_pow[i].ptr;
+    if (g_npow == MAX_POW_TABLES) {
+        c->err = 1;
+        return 0;
     }
-    u32* dtw = (u32*)dalloc(c, half * 4);
-    h2d(c, dtw, tw, half * 4);
-    // the copy reads tw until the stream gets there
+    u32* p = 0;
+#ifdef __CUDACC__
+    if (cudaMalloc(&p, (n ? n : 1) * 4) != cudaSuccess) {
+        cudaGetLastError();
+        c->err = 1;
+        return 0;
+    }
+#else
+    p = (u32*)malloc((n ? n : 1) * 4);
+#endif
+    PowK k = {p, base, one};
+    launch(c, k, n);
+    // other slots may read the table as soon as it is listed
     dsync(c);
-    free(tw);
-    if (c->err) {
-        dfree(c, dtw);
-        return;
-    }
-    // Stages with half-size above 2^(TAIL_LOG-1) one launch each, then the rest in one launch.
-    unsigned log_n = 0;
-    while ((1ull << log_n) < n) log_n++;
-    unsigned k = log_n < TAIL_LOG ? log_n : TAIL_LOG;
-    for (u64 m = half; m >= 1 && m > (1ull << k) / 2; m /= 2) {
-        DifStageK st = {d, dtw, w, m, n / (2 * m)};
-        launch(c, st, half * w);
+    if (c->err) return 0;
+    g_pow[g_npow++] = {n, base, p};
+    return p;
+}
+
+// DIF butterfly stages with half-sizes m_start, m_start/2, .., 1 of an NTT of size n (natural order in,
+// bit-reversed out after all log n stages). tw[j] = omega_n^j for j < n/2 at least. With m_start = n/2 this is the
+// whole NTT; with less, the same last stages run on each block of 2 m_start rows on its own.
+static void ntt_dif_from(Slot* c, u32* d, u64 n, u64 w, const u32* dtw, u64 m_start) {
+    if (c->err || m_start == 0) return;
+    unsigned log_b = 0;  // log of the block size 2 m_start
+    while ((1ull << log_b) < 2 * m_start) log_b++;
+    unsigned k = log_b < TAIL_LOG ? log_b : TAIL_LOG;
+    u64 m = m_start;
+    u64 stop = (1ull << k) / 2;  // the tail does half-sizes up to this
+    while (m >= 1 && m > stop) {
+        if (m / 4 > stop && m >= 4) {
+            DifStage3K st = {d, dtw, w, m, n};
+            launch(c, st, (n / 8) * w);
+            m /= 8;
+        } else {
+            DifStageK st = {d, dtw, w, m, n / (2 * m)};
+            launch(c, st, (n / 2) * w);
+            m /= 2;
+        }
     }
     if (k > 0) dif_tail(c, d, dtw, n, w, k);
-    dfree(c, dtw);
 }
+
+static void ntt_dif(Slot* c, u32* d, u64 n, u64 w, u32 omega, u32 one) {
+    const u32* dtw = powers(c, n / 2 ? n / 2 : 1, omega, one);
+    if (!c->err) ntt_dif_from(c, d, n, w, dtw, n / 2);
+}
+
+// After the inverse NTT (coefficients, bit-reversed): block j of the output (rows j*h .. j*h + h - 1) gets
+// coefficient i times (shift * g_big^bitrev(j))^i / h. A size-h NTT of each block then gives the LDE in
+// bit-reversed order: output row j*h + t is the point shift * g_big^bitrev(j) * g_small^bitrev(t), which is
+// shift * g_big^bitrev_N(j*h + t). The zero padding and the first log(N/h) stages of a size-N NTT are not needed.
+struct TwistK {
+    const u32* x;     // h rows, bit-reversed coefficients (times h)
+    u32* out;         // N rows
+    const u32* sp;    // shift^i, i < h
+    const u32* gp;    // g_big^k, k < N
+    u64 w, h, N;
+    unsigned log_h, added;
+    u32 inv_h;
+    DEV void operator()(u64 t) const {
+        u64 c = t % w, r = t / w;
+        u64 j = r >> log_h, i = r & (h - 1);
+        u64 e = (bitrev(j, added) * i) & (N - 1);
+        u32 f = mmul(mmul(sp[i], gp[e]), inv_h);
+        out[r * w + c] = mmul(x[bitrev(i, log_h) * w + c], f);
+    }
+};
 
 // Coset LDE of h rows by w columns (evaluations on the subgroup of size h) onto shift * K, |K| = h << added.
 // Output: (h << added) rows in bit-reversed order, as Plonky3's Radix2DitParallel stores them.
 // The result is left in the slot's page-locked buffer; *out points to it until the slot's next call.
-// With keep set, the output also stays on the device: *dev_out, freed by the caller with p3g_free.
+// With keep set, the output also stays on the device: *dev_out, freed by the caller with p3g_free. With out_buf
+// null nothing is copied back.
 // Non-zero on failure (out of device memory, say): nothing is left allocated, and the caller uses the CPU.
 int p3g_lde(u32 si, const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift, u32 g_small, u32 g_big, u32 one,
             u32** out_buf, int keep, u32** dev_out) {
@@ -494,34 +592,28 @@ int p3g_lde(u32 si, const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift,
     // inverse NTT: twiddles of g_small^-1 = g_small^(h-1)
     if (!c->err) ntt_dif(c, d, h, w, mpow(g_small, h - 1, one), one);
 
-    // scale[i] = shift^i / h
-    u32* scale = (u32*)malloc(h * 4);
     // h in Montgomery form, by doubling one (h is a power of two), then 1/h = h^(p-2).
     u32 hm = one;
     for (unsigned i = 0; i < log_h; i++) hm = madd(hm, hm);
-    u32 x = mpow(hm, (u64)P - 2, one);
-    for (u64 i = 0; i < h; i++) {
-        scale[i] = x;
-        x = mmul(x, shift);
-    }
-    u32* dscale = (u32*)dalloc(c, h * 4);
-    h2d(c, dscale, scale, h * 4);
+    u32 inv_h = mpow(hm, (u64)P - 2, one);
+    const u32* sp = c->err ? 0 : powers(c, h, shift, one);
+    const u32* gp = c->err ? 0 : powers(c, big, g_big, one);
     u32* dbig = (u32*)dalloc(c, big * w * 4);
-    dzero(c, dbig, big * w * 4);
-    ScaleK sk = {d, dbig, dscale, w, log_h};
-    if (!c->err) launch(c, sk, h * w);
+    if (!c->err) {
+        TwistK tk = {d, dbig, sp, gp, w, h, big, log_h, added_bits, inv_h};
+        launch(c, tk, big * w);
+    }
     dfree(c, d);
-    dfree(c, dscale);
-    if (!c->err) ntt_dif(c, dbig, big, w, g_big, one);
-    // the scale copy has been read by now; the stream is in order
+    if (!c->err) ntt_dif_from(c, dbig, big, w, gp, h / 2);
     dsync(c);
-    free(scale);
     double t2 = now_s();
     c->t[1] += t2 - t1;
-    u32* out = c->err ? 0 : pinned(c, big * w);
-    *out_buf = out;
-    if (out) d2h(c, out, dbig, big * w * 4);
-    dsync(c);
+    if (out_buf) {
+        u32* out = c->err ? 0 : pinned(c, big * w);
+        *out_buf = out;
+        if (out) d2h(c, out, dbig, big * w * 4);
+        dsync(c);
+    }
     if (keep && !c->err) {
         *dev_out = dbig;
     } else {
@@ -536,8 +628,11 @@ int p3g_lde(u32 si, const u32* in, u64 h, u64 w, unsigned added_bits, u32 shift,
 // uses parts[first[l] .. first[l] + count[l]], with inj_height[l] rows (layer 0: computed[0]). Layer l has
 // computed[l] nodes and is padded with zero digests to padded[l]. Every layer, padded[l] * 12 words each, one
 // after another, is left in the slot's page-locked buffer *out_buf. Non-zero on failure.
+// With keep set, the layers stay on the device (their addresses into dev_layers, freed by the caller) and only
+// those of at most top digests are copied back, one after another.
 int p3g_tree(u32 si, const PartRef* parts, const u32* first, const u32* count, const u64* computed,
-             const u64* padded, const u64* inj_height, u32 n_layers, u32** out_buf) {
+             const u64* padded, const u64* inj_height, u32 n_layers, u32** out_buf, int keep, u64 top,
+             u32** dev_layers) {
     Slot* c = slot(si);
     c->err = 0;
     double t1 = now_s();
@@ -563,16 +658,24 @@ int p3g_tree(u32 si, const PartRef* parts, const u32* first, const u32* count, c
     double t2 = now_s();
     c->t[4] += t2 - t1;
     u64 total = 0;
-    for (u32 l = 0; l < n_layers; l++) total += padded[l] * DIGEST;
-    u32* out = c->err ? 0 : pinned(c, total);
+    for (u32 l = 0; l < n_layers; l++)
+        if (!keep || padded[l] <= top) total += padded[l] * DIGEST;
+    u32* out = c->err ? 0 : pinned(c, total ? total : 1);
     *out_buf = out;
     u64 off = 0;
     for (u32 l = 0; l < n_layers; l++) {
+        if (keep && padded[l] > top) continue;
         if (out && layers[l]) d2h(c, out + off, layers[l], padded[l] * DIGEST * 4);
         off += padded[l] * DIGEST;
     }
     dsync(c);
-    for (u32 l = 0; l < n_layers; l++) dfree(c, layers[l]);
+    for (u32 l = 0; l < n_layers; l++) {
+        if (keep && !c->err) {
+            dev_layers[l] = layers[l];
+        } else {
+            dfree(c, layers[l]);
+        }
+    }
     free(layers);
     dfree(c, dparts);
     c->t[5] += now_s() - t2;
@@ -617,18 +720,22 @@ struct QuotientK {
     const u32* sel[4];
     u32 w;  // x^8 = w, in Montgomery form
     u32* out;
+    unsigned brev;  // non-zero: sources are bit-reversed LDEs, row r at row bitrev(r, log_rows)
+    unsigned log_rows;
+    DEV u64 src(u64 r) const { return brev ? bitrev(r, log_rows) : r; }
     DEV void operator()(u64 r) const {
         u32 b[Q_BASE_REGS];
         u32 e[Q_EXT_REGS][QD];
         u32 acc[QD];
         for (int k = 0; k < QD; k++) acc[k] = 0;
-        u64 rn = (r + next) % rows;
+        u64 rn = src((r + next) % rows);
+        u64 rc = src(r);
         for (u64 i = 0; i < n_ins; i++) {
             const u32* in = code + 4 * i;
             u32 o = in[0], d = in[1], x = in[2], y = in[3];
             switch (o) {
-            case B_MAIN: b[d] = main[(y ? rn : r) * mw + x]; break;
-            case B_PREP: b[d] = prep[(y ? rn : r) * pw + x]; break;
+            case B_MAIN: b[d] = main[(y ? rn : rc) * mw + x]; break;
+            case B_PREP: b[d] = prep[(y ? rn : rc) * pw + x]; break;
             case B_CONST: b[d] = bconst[x]; break;
             case B_FIRST: b[d] = sel[0][r]; break;
             case B_LAST: b[d] = sel[1][r]; break;
@@ -638,7 +745,7 @@ struct QuotientK {
             case B_MUL: b[d] = mmul(b[x], b[y]); break;
             case B_NEG: b[d] = msub(0, b[x]); break;
             case E_PERM: {
-                u64 row = ((y ? r + next : r) % permh) * permw + (u64)x * QD;
+                u64 row = src((y ? r + next : r) % permh) * permw + (u64)x * QD;
                 for (int k = 0; k < QD; k++) e[d][k] = perm[row + k];
                 break;
             }
@@ -702,7 +809,7 @@ int p3g_quotient(u32 si, const u32* code, u64 n_ins, const u32* bconst, u64 n_bc
     c->t[6] += t1 - t0;
     QuotientK k = {(const u32*)up[0].d, n_ins, (const u32*)up[1].d, (const u32*)up[2].d, rows, next,
                    (const u32*)up[3].d, mw, (const u32*)up[4].d, pw, (const u32*)up[5].d, permw, permh,
-                   {(const u32*)up[6].d, (const u32*)up[7].d, (const u32*)up[8].d, dinv}, w, dout};
+                   {(const u32*)up[6].d, (const u32*)up[7].d, (const u32*)up[8].d, dinv}, w, dout, 0, 0};
     if (!c->err) launch(c, k, rows);
     dsync(c);
     double t2 = now_s();
@@ -713,6 +820,296 @@ int p3g_quotient(u32 si, const u32* code, u64 n_ins, const u32* bconst, u64 n_bc
     dfree(c, dinv);
     dfree(c, dout);
     c->t[8] += now_s() - t2;
+    return c->err;
+}
+
+// The quotient from bit-reversed LDEs already on the device (main, prep, perm: device pointers); the selectors
+// come from the host. Row r of the quotient domain is row bitrev(r, log2(rows)) of each LDE.
+int p3g_quotient_dev(u32 si, const u32* code, u64 n_ins, const u32* bconst, u64 n_bconst, const u32* econst,
+                     u64 n_econst, u64 rows, u64 next, const u32* main, u64 mw, const u32* prep, u64 pw,
+                     const u32* perm, u64 permw, const u32* const* sel, u32 w, u32* out) {
+    Slot* c = slot(si);
+    c->err = 0;
+    double t0 = now_s();
+    struct Up { const void* h; u64 bytes; void* d; } up[7] = {
+        {code, n_ins * 16}, {bconst, n_bconst * 4}, {econst, n_econst * QD * 4},
+        {sel[0], rows * 4}, {sel[1], rows * 4}, {sel[2], rows * 4}, {sel[3], rows * 4},
+    };
+    for (int i = 0; i < 7; i++) {
+        up[i].d = dalloc(c, up[i].bytes);
+        if (up[i].bytes) h2d(c, up[i].d, up[i].h, up[i].bytes);
+    }
+    u32* dout = (u32*)dalloc(c, rows * QD * 4);
+    unsigned log_rows = 0;
+    while ((1ull << log_rows) < rows) log_rows++;
+    double t1 = now_s();
+    c->t[6] += t1 - t0;
+    QuotientK k = {(const u32*)up[0].d, n_ins, (const u32*)up[1].d, (const u32*)up[2].d, rows, next,
+                   main, mw, prep, pw, perm, permw, rows,
+                   {(const u32*)up[3].d, (const u32*)up[4].d, (const u32*)up[5].d, (const u32*)up[6].d}, w, dout,
+                   1, log_rows};
+    if (!c->err) launch(c, k, rows);
+    dsync(c);
+    double t2 = now_s();
+    c->t[7] += t2 - t1;
+    d2h(c, out, dout, rows * QD * 4);
+    dsync(c);
+    for (int i = 0; i < 7; i++) dfree(c, up[i].d);
+    dfree(c, dout);
+    c->t[8] += now_s() - t2;
+    return c->err;
+}
+
+// n pieces of device memory, lens[i] words from address addrs[i], one after another into the slot's
+// page-locked buffer *out_buf (total words).
+struct GatherK {
+    const u64* addrs;
+    const u64* lens;
+    const u64* offs;
+    u32* out;
+    DEV void operator()(u64 i) const {
+        const u32* src = (const u32*)addrs[i];
+        for (u64 k = 0; k < lens[i]; k++) out[offs[i] + k] = src[k];
+    }
+};
+
+int p3g_gather(u32 si, const u64* addrs, const u64* lens, u64 n, u32** out_buf) {
+    Slot* c = slot(si);
+    c->err = 0;
+    u64* offs = (u64*)malloc((n ? n : 1) * 8);
+    u64 total = 0;
+    for (u64 i = 0; i < n; i++) {
+        offs[i] = total;
+        total += lens[i];
+    }
+    u64* d = (u64*)dalloc(c, n * 24);
+    h2d(c, d, addrs, n * 8);
+    h2d(c, d + n, lens, n * 8);
+    h2d(c, d + 2 * n, offs, n * 8);
+    u32* dout = (u32*)dalloc(c, total * 4);
+    GatherK k = {d, d + n, d + 2 * n, dout};
+    if (!c->err) launch(c, k, n);
+    u32* out = c->err ? 0 : pinned(c, total);
+    *out_buf = out;
+    if (out) d2h(c, out, dout, total * 4);
+    dsync(c);
+    free(offs);
+    dfree(c, d);
+    dfree(c, dout);
+    return c->err;
+}
+
+// words of device memory into the slot's page-locked buffer *out_buf.
+int p3g_download(u32 si, const u32* dev, u64 words, u32** out_buf) {
+    Slot* c = slot(si);
+    c->err = 0;
+    u32* out = pinned(c, words);
+    *out_buf = out;
+    if (out) d2h(c, out, dev, words * 4);
+    dsync(c);
+    return c->err;
+}
+
+// ---- extension arithmetic for opening: x^8 = w; frob[k] = (w^((p-1)/8))^k, the Frobenius map's factors ----
+
+struct Ext {
+    u32 w, one;
+    u32 frob[QD];
+    DEV void mul(const u32* a, const u32* b, u32* c) const { ext_mul(a, b, c, w); }
+    // a^-1 = a^(r-1) / N(a), r = 1 + p + ... + p^7, a^(r-1) = product of frob^k(a), k = 1..7.
+    DEV void inv(const u32* a, u32* out) const {
+        u32 prod[QD], t[QD];
+        for (int k = 1; k < QD; k++) {
+            for (int i = 0; i < QD; i++) t[i] = mmul(a[i], frob[(k * i) % QD]);
+            if (k == 1) {
+                for (int i = 0; i < QD; i++) prod[i] = t[i];
+            } else {
+                mul(prod, t, prod);
+            }
+        }
+        u32 n[QD];
+        mul(a, prod, n);
+        u32 ni = mpow(n[0], (u64)P - 2, one);
+        for (int i = 0; i < QD; i++) out[i] = mmul(prod[i], ni);
+    }
+};
+
+// x_j = g * omega^bitrev(j, log_n)
+DEV u32 coset_point(u64 j, unsigned log_n, u32 g, u32 omega, u32 one) { return mmul(g, mpow(omega, bitrev(j, log_n), one)); }
+
+// weights[j] = x_j / (z - x_j), j < n
+struct BaryWeightsK {
+    Ext E;
+    u32 z[QD];
+    u32 g, omega;
+    unsigned log_n;
+    u32* weights;
+    DEV void operator()(u64 j) const {
+        u32 x = coset_point(j, log_n, g, omega, E.one);
+        u32 d[QD], di[QD];
+        for (int i = 0; i < QD; i++) d[i] = z[i];
+        d[0] = msub(d[0], x);
+        E.inv(d, di);
+        for (int i = 0; i < QD; i++) weights[j * QD + i] = mmul(di[i], x);
+    }
+};
+
+#define BARY_CHUNK 1024
+// partial[c][i] = sum over rows j of chunk c of weights[j] * m[j][i]
+struct BaryPartialK {
+    const u32* m;
+    u64 width, n;
+    const u32* weights;
+    u32* partial;
+    DEV void operator()(u64 t) const {
+        u64 i = t % width, ch = t / width;
+        u64 j0 = ch * BARY_CHUNK, j1 = j0 + BARY_CHUNK < n ? j0 + BARY_CHUNK : n;
+        u32 acc[QD];
+        for (int k = 0; k < QD; k++) acc[k] = 0;
+        for (u64 j = j0; j < j1; j++) {
+            u32 f = m[j * width + i];
+            for (int k = 0; k < QD; k++) acc[k] = madd(acc[k], mmul(weights[j * QD + k], f));
+        }
+        for (int k = 0; k < QD; k++) partial[t * QD + k] = acc[k];
+    }
+};
+
+struct BarySumK {
+    const u32* partial;
+    u64 width, chunks;
+    u32* out;
+    DEV void operator()(u64 i) const {
+        u32 acc[QD];
+        for (int k = 0; k < QD; k++) acc[k] = 0;
+        for (u64 ch = 0; ch < chunks; ch++)
+            for (int k = 0; k < QD; k++) acc[k] = madd(acc[k], partial[(ch * width + i) * QD + k]);
+        for (int k = 0; k < QD; k++) out[i * QD + k] = acc[k];
+    }
+};
+
+// For the first n rows of a device matrix (width words a row): every column's sum_j m[j][i] * x_j / (z - x_j),
+// width extension values into out (host).
+int p3g_bary(u32 si, const u32* m, u64 width, u64 n, u32 g, u32 omega, const u32* z, const u32* frob, u32 w,
+             u32 one, u32* out) {
+    Slot* c = slot(si);
+    c->err = 0;
+    unsigned log_n = 0;
+    while ((1ull << log_n) < n) log_n++;
+    u64 chunks = (n + BARY_CHUNK - 1) / BARY_CHUNK;
+    u32* weights = (u32*)dalloc(c, n * QD * 4);
+    u32* partial = (u32*)dalloc(c, chunks * width * QD * 4);
+    u32* dout = (u32*)dalloc(c, width * QD * 4);
+    Ext E;
+    E.w = w;
+    E.one = one;
+    for (int i = 0; i < QD; i++) E.frob[i] = frob[i];
+    BaryWeightsK wk;
+    wk.E = E;
+    for (int i = 0; i < QD; i++) wk.z[i] = z[i];
+    wk.g = g;
+    wk.omega = omega;
+    wk.log_n = log_n;
+    wk.weights = weights;
+    if (!c->err) launch(c, wk, n);
+    BaryPartialK pk = {m, width, n, weights, partial};
+    if (!c->err) launch(c, pk, chunks * width);
+    BarySumK sk = {partial, width, chunks, dout};
+    if (!c->err) launch(c, sk, width);
+    d2h(c, out, dout, width * QD * 4);
+    dsync(c);
+    dfree(c, weights);
+    dfree(c, partial);
+    dfree(c, dout);
+    return c->err;
+}
+
+// One term of a reduced opening (p3-fri's gpu_hook::ReduceTerm).
+struct Term {
+    const u32* m;
+    u64 width;
+    u64 point;
+    u32 coeff[QD];
+    u32 y[QD];
+};
+
+#define MAX_POINTS 8
+// reduced[j] = sum over terms of coeff * (y - sum_i alpha^i m[j][i]) / (z_point - x_j)
+struct ReduceK {
+    Ext E;
+    const Term* terms;
+    u64 n_terms;
+    const u32* points;
+    u64 n_points;
+    const u32* alpha_pows;
+    u32 g, omega;
+    unsigned log_h;
+    u32* out;
+    DEV void operator()(u64 j) const {
+        u32 x = coset_point(j, log_h, g, omega, E.one);
+        u32 inv[MAX_POINTS][QD];
+        for (u64 p = 0; p < n_points; p++) {
+            u32 d[QD];
+            for (int i = 0; i < QD; i++) d[i] = points[p * QD + i];
+            d[0] = msub(d[0], x);
+            E.inv(d, inv[p]);
+        }
+        u32 acc[QD];
+        for (int k = 0; k < QD; k++) acc[k] = 0;
+        for (u64 t = 0; t < n_terms; t++) {
+            const Term& tm = terms[t];
+            const u32* row = tm.m + j * tm.width;
+            u32 s[QD];
+            for (int k = 0; k < QD; k++) s[k] = 0;
+            for (u64 i = 0; i < tm.width; i++) {
+                u32 f = row[i];
+                for (int k = 0; k < QD; k++) s[k] = madd(s[k], mmul(alpha_pows[i * QD + k], f));
+            }
+            u32 v[QD], u[QD];
+            for (int k = 0; k < QD; k++) v[k] = msub(tm.y[k], s[k]);
+            E.mul(tm.coeff, v, u);
+            E.mul(u, inv[tm.point], v);
+            for (int k = 0; k < QD; k++) acc[k] = madd(acc[k], v[k]);
+        }
+        for (int k = 0; k < QD; k++) out[j * QD + k] = acc[k];
+    }
+};
+
+int p3g_reduce(u32 si, u64 h, u32 g, u32 omega, const u32* points, u64 n_points, const u32* alpha_pows,
+               u64 n_alpha, const Term* terms, u64 n_terms, const u32* frob, u32 w, u32 one, u32** out_buf) {
+    Slot* c = slot(si);
+    c->err = 0;
+    if (n_points > MAX_POINTS) return 1;
+    unsigned log_h = 0;
+    while ((1ull << log_h) < h) log_h++;
+    u32* dpoints = (u32*)dalloc(c, n_points * QD * 4);
+    h2d(c, dpoints, points, n_points * QD * 4);
+    u32* dalpha = (u32*)dalloc(c, n_alpha * QD * 4);
+    h2d(c, dalpha, alpha_pows, n_alpha * QD * 4);
+    Term* dterms = (Term*)dalloc(c, n_terms * sizeof(Term));
+    h2d(c, dterms, terms, n_terms * sizeof(Term));
+    u32* dout = (u32*)dalloc(c, h * QD * 4);
+    ReduceK k;
+    k.E.w = w;
+    k.E.one = one;
+    for (int i = 0; i < QD; i++) k.E.frob[i] = frob[i];
+    k.terms = dterms;
+    k.n_terms = n_terms;
+    k.points = dpoints;
+    k.n_points = n_points;
+    k.alpha_pows = dalpha;
+    k.g = g;
+    k.omega = omega;
+    k.log_h = log_h;
+    k.out = dout;
+    if (!c->err) launch(c, k, h);
+    u32* out = c->err ? 0 : pinned(c, h * QD);
+    *out_buf = out;
+    if (out) d2h(c, out, dout, h * QD * 4);
+    dsync(c);
+    dfree(c, dpoints);
+    dfree(c, dalpha);
+    dfree(c, dterms);
+    dfree(c, dout);
     return c->err;
 }
 

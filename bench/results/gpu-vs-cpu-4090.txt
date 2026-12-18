@@ -1,0 +1,9 @@
+RTX 4090 + EPYC 9654 (32 threads), 18 Dec 2026. The same 42 leaves proved as one block, CPU then GPU, in one process (COMPARE=1). bench/gpu-compare.sh
+compare round 0, CPU: whole block 41.1s, after the last transfer 5.5s, both verified
+compare round 0, GPU: whole block 21.2s, after the last transfer 2.8s, both verified
+compare round 1, CPU: whole block 38.7s, after the last transfer 5.7s, both verified
+compare round 1, GPU: whole block 21.7s, after the last transfer 2.9s, both verified
+pure CPU build (no GPU code linked):
+second block with the circuits kept: folding 37.4s, verified
+while arriving (round 0): 56.0s before the last transfer, 5.6s after it, verified; circuits built (4, 7)
+while arriving (round 1): 56.3s before the last transfer, 5.6s after it, verified; circuits built (4, 7)

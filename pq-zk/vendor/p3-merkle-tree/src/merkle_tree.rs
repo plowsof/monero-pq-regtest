@@ -61,6 +61,10 @@ pub struct MerkleTree<F, W, M, const N: usize, const DIGEST_ELEMS: usize> {
     /// when a matrix injection falls between N-ary levels.
     pub(crate) arity_schedule: Vec<usize>,
 
+    /// Added in this copy: the leaf matrices when they are on a device (`leaves` is then empty).
+    #[serde(skip)]
+    pub(crate) device: Option<alloc::sync::Arc<crate::device::DeviceLeaves<F>>>,
+
     /// Zero-sized marker that binds the generic `F` but occupies no space.
     _phantom: PhantomData<F>,
 }
@@ -129,7 +133,128 @@ impl<F: Clone + Send + Sync, W: Clone, M: Matrix<F>, const N: usize, const DIGES
             leaves,
             digest_layers,
             arity_schedule,
+            device: None,
             _phantom: PhantomData,
+        }
+    }
+
+    /// A tree whose leaves are on a device (added in this copy).
+    pub(crate) fn from_device(
+        digest_layers: Vec<Vec<[W; DIGEST_ELEMS]>>,
+        arity_schedule: Vec<usize>,
+        device: crate::device::DeviceLeaves<F>,
+    ) -> Self {
+        Self {
+            leaves: Vec::new(),
+            digest_layers,
+            arity_schedule,
+            device: Some(alloc::sync::Arc::new(device)),
+            _phantom: PhantomData,
+        }
+    }
+
+    /// The siblings on the path from leaf `index` up `proof_levels` layers, in path order: each layer's group
+    /// minus the child on the path. Layers left on a device are read from it.
+    pub(crate) fn path_siblings(&self, index: usize, proof_levels: usize) -> Vec<[W; DIGEST_ELEMS]> {
+        self.path_siblings_many(&[index], proof_levels).pop().unwrap()
+    }
+
+    /// [`Self::path_siblings`] of several leaves, with one read from the device for all of them.
+    pub(crate) fn path_siblings_many(&self, indices: &[usize], proof_levels: usize) -> Vec<Vec<[W; DIGEST_ELEMS]>> {
+        let wants: Vec<Vec<(usize, usize)>> = indices
+            .iter()
+            .map(|&index| {
+                let mut want = Vec::new();
+                let mut idx = index;
+                for layer_idx in 0..proof_levels {
+                    let step = self.arity_schedule[layer_idx];
+                    let group_start = (idx / step) * step;
+                    let pos_in_group = idx % step;
+                    for k in 0..step {
+                        if k != pos_in_group {
+                            want.push((layer_idx, group_start + k));
+                        }
+                    }
+                    idx /= step;
+                }
+                want
+            })
+            .collect();
+        let missing: Vec<(usize, usize)> = wants
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|&(l, _)| self.digest_layers[l].is_empty())
+            .collect();
+        let mut fetched = Vec::new();
+        if !missing.is_empty() {
+            let d = self.device.as_ref().expect("a digest layer missing from a host tree");
+            assert_eq!(core::mem::size_of::<W>(), 4, "device digests are 32-bit words");
+            let hooks = crate::device::hooks().expect("device tree without device hooks");
+            let mut w = alloc::vec![0u32; missing.len() * DIGEST_ELEMS];
+            assert!((hooks.siblings)(d.handle, &missing, &mut w), "device sibling read failed");
+            fetched = w;
+        }
+        let mut k = 0;
+        wants
+            .iter()
+            .map(|want| {
+                want.iter()
+                    .map(|&(l, i)| {
+                        if self.digest_layers[l].is_empty() {
+                            let c = &fetched[k * DIGEST_ELEMS..(k + 1) * DIGEST_ELEMS];
+                            k += 1;
+                            // W is one u32 (asserted above).
+                            core::array::from_fn(|j| unsafe { core::mem::transmute_copy::<u32, W>(&c[j]) })
+                        } else {
+                            self.digest_layers[l][i].clone()
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Heights of the leaf matrices, wherever they are.
+    pub(crate) fn leaf_heights(&self) -> Vec<usize> {
+        match &self.device {
+            Some(d) => d.dims.iter().map(|d| d.height).collect(),
+            None => self.leaves.iter().map(|m| m.height()).collect(),
+        }
+    }
+
+    /// Row `index`, reduced for each matrix's height, of every leaf matrix.
+    pub(crate) fn opening_rows(&self, index: usize, log_max_height: usize) -> Vec<Vec<F>> {
+        self.opening_rows_many(&[index], log_max_height).pop().unwrap()
+    }
+
+    /// [`Self::opening_rows`] of several indices, with one read from the device for all of them.
+    pub(crate) fn opening_rows_many(&self, indices: &[usize], log_max_height: usize) -> Vec<Vec<Vec<F>>> {
+        match &self.device {
+            Some(d) => {
+                let req: Vec<(usize, usize)> = indices
+                    .iter()
+                    .flat_map(|&index| {
+                        d.dims.iter().enumerate().map(move |(i, dim)| {
+                            (i, index >> (log_max_height - p3_util::log2_ceil_usize(dim.height)))
+                        })
+                    })
+                    .collect();
+                let mut rows = d.rows(&req).into_iter();
+                indices.iter().map(|_| rows.by_ref().take(d.dims.len()).collect()).collect()
+            }
+            None => indices
+                .iter()
+                .map(|&index| {
+                    self.leaves
+                        .iter()
+                        .map(|matrix| {
+                            let bits_reduced = log_max_height - p3_util::log2_ceil_usize(matrix.height());
+                            crate::mmcs::collect_opening_row(matrix.row(index >> bits_reduced).unwrap(), matrix.width())
+                        })
+                        .collect()
+                })
+                .collect(),
         }
     }
 

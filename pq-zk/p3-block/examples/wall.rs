@@ -97,6 +97,10 @@ fn main() {
             // only the quotient through the kernels, each checked against the CPU's
             pq_p3_gpu::enable_quotient_only();
             pq_p3_gpu::check_quotients(true);
+        } else if std::env::var_os("RESIDENT").is_some() {
+            // each proof's LDEs kept on the card from commit to opening
+            pq_p3_gpu::enable_resident();
+            println!("LDEs kept on the card from commit to opening");
         } else {
             pq_p3_gpu::enable();
         }
@@ -152,6 +156,31 @@ fn main() {
         verify(&again, &expected).unwrap();
         println!("second block with the circuits kept: folding {second:.1?}, verified");
     }
+    // COMPARE (gpu builds): the same leaves, circuits kept, proved on the CPU then on the GPU, twice each
+    #[cfg(feature = "gpu")]
+    if std::env::var_os("COMPARE").is_some() {
+        for round in 0..2 {
+            for gpu in [false, true] {
+                pq_p3_gpu::set_cpu_only(!gpu);
+                let who = if gpu { "GPU" } else { "CPU" };
+                let t = Instant::now();
+                let b = prove_block(&leaves, &mut |_| {}).unwrap();
+                let whole = t.elapsed();
+                verify(&b, &expected).unwrap();
+                let mut acc = Accumulator::new();
+                for l in &leaves[..n - 1] {
+                    acc.push(l).unwrap();
+                }
+                let t = Instant::now();
+                acc.push(&leaves[n - 1]).unwrap();
+                let streamed = acc.finish().unwrap();
+                let tail = t.elapsed();
+                verify(&streamed, &expected).unwrap();
+                println!("compare round {round}, {who}: whole block {whole:.1?}, after the last transfer {tail:.1?}, both verified");
+            }
+        }
+        pq_p3_gpu::set_cpu_only(false);
+    }
     // STREAM: the same block folded while its transfers arrive; what is left once the last one is in
     for round in 0..if std::env::var_os("STREAM").is_some() { 2 } else { 0 } {
         let mut acc = Accumulator::new();
@@ -177,6 +206,10 @@ fn main() {
         println!("  pq-p3-gpu: {} LDEs ({lde:.1}s), {} trees (gathered {stage:.1}s, C {tree:.1}s), waiting for a slot {wait:.1}s (summed over threads), {} fell back to the CPU", pq_p3_gpu::calls().0, pq_p3_gpu::calls().1, pq_p3_gpu::fallbacks());
         let (q, qt) = pq_p3_gpu::quotients();
         println!("  quotients: {q} through the kernels ({qt:.1}s), {} checked equal to the CPU's", pq_p3_gpu::quotients_checked());
+        let [commits, declined, downloads, reduces, peak] = pq_p3_gpu::resident_stats();
+        let (pg, pc) = pq_p3_gpu::proof_counts();
+        println!("  proofs: {pg} on the card, {pc} on the CPU");
+        println!("  kept on the card: {commits} commits ({declined} did not fit, on the CPU), {downloads} matrices copied back whole, {reduces} reductions on the card, peak {:.1} GB", peak as f64 / 1e9);
         let c = pq_p3_gpu::c_times();
         println!(
             "  in the C code (summed over slots): LDE in {:.1}s, kernels {:.1}s, out {:.1}s; trees in {:.1}s, kernels {:.1}s, out {:.1}s; quotients gathered {:.1}s, in {:.1}s, kernel {:.1}s, out {:.1}s",

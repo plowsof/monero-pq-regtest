@@ -199,7 +199,7 @@ pub(crate) struct TreeBuilder<'a, P, PW, H, C, M, const N: usize, const DIGEST_E
     c: &'a C,
 
     /// Every layer, from the leaves up to the root.
-    layers: Vec<Layer<'a, M>>,
+    pub(crate) layers: Vec<Layer<'a, M>>,
 
     /// Binds the packed input and digest types used by the vector arms.
     _packing: PhantomData<(P, PW)>,
