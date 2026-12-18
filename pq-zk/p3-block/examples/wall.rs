@@ -156,6 +156,31 @@ fn main() {
         verify(&again, &expected).unwrap();
         println!("second block with the circuits kept: folding {second:.1?}, verified");
     }
+    // COMPARE (gpu builds): the same leaves, circuits kept, proved on the CPU then on the GPU, twice each
+    #[cfg(feature = "gpu")]
+    if std::env::var_os("COMPARE").is_some() {
+        for round in 0..2 {
+            for gpu in [false, true] {
+                pq_p3_gpu::set_cpu_only(!gpu);
+                let who = if gpu { "GPU" } else { "CPU" };
+                let t = Instant::now();
+                let b = prove_block(&leaves, &mut |_| {}).unwrap();
+                let whole = t.elapsed();
+                verify(&b, &expected).unwrap();
+                let mut acc = Accumulator::new();
+                for l in &leaves[..n - 1] {
+                    acc.push(l).unwrap();
+                }
+                let t = Instant::now();
+                acc.push(&leaves[n - 1]).unwrap();
+                let streamed = acc.finish().unwrap();
+                let tail = t.elapsed();
+                verify(&streamed, &expected).unwrap();
+                println!("compare round {round}, {who}: whole block {whole:.1?}, after the last transfer {tail:.1?}, both verified");
+            }
+        }
+        pq_p3_gpu::set_cpu_only(false);
+    }
     // STREAM: the same block folded while its transfers arrive; what is left once the last one is in
     for round in 0..if std::env::var_os("STREAM").is_some() { 2 } else { 0 } {
         let mut acc = Accumulator::new();

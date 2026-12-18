@@ -244,6 +244,7 @@ pub fn enable() {
 
 /// Back to Plonky3's CPU code.
 pub fn disable() {
+    RESIDENT_ON.store(false, Ordering::SeqCst);
     p3_merkle_tree::device::set_device_hooks(None);
     p3_fri::gpu_hook::set_open_hooks(None);
     p3_batch_stark::gpu_hook::set_commit_quotient_evals(false);
@@ -356,7 +357,7 @@ fn lde_hook(req: &LdeRequest<'_>) -> Option<Vec<u32>> {
 }
 
 fn tree_hook(t: &HookTypes, layers: &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>> {
-    if RESIDENT_ON.load(Ordering::Relaxed) && !device_allowed() {
+    if (RESIDENT_ON.load(Ordering::Relaxed) || CPU_ONLY.load(Ordering::Relaxed)) && !device_allowed() {
         return None;
     }
     if t.field != type_name::<F>()
@@ -506,6 +507,9 @@ fn tree_hook(t: &HookTypes, layers: &[HookLayer<'_>]) -> Option<Vec<Vec<u32>>> {
 
 fn quotient_hook(req: &QuotientRequest<'_>) -> Option<Vec<u32>> {
     type EF = p3_field::extension::BinomialExtensionField<F, 8>;
+    if CPU_ONLY.load(Ordering::Relaxed) {
+        return None;
+    }
     if let Some(dev) = &req.device {
         let (mut nb, mut ne) = (0u32, 0u32);
         let d = unsafe { p3g_quotient_limits(&mut nb, &mut ne) } as usize;
@@ -1001,6 +1005,14 @@ pub fn proof_counts() -> (usize, usize) {
     (PROOFS_GPU.load(Ordering::Relaxed), PROOFS_CPU.load(Ordering::Relaxed))
 }
 
+static CPU_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// With `on`, nothing new goes to the device (matrices already there can still be read back): to time the
+/// CPU against the GPU in one process.
+pub fn set_cpu_only(on: bool) {
+    CPU_ONLY.store(on, Ordering::SeqCst);
+}
+
 fn device_allowed() -> bool {
-    !NO_DEVICE.with(|c| c.get())
+    !CPU_ONLY.load(Ordering::Relaxed) && !NO_DEVICE.with(|c| c.get())
 }
