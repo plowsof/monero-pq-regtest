@@ -8,7 +8,7 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
 [research-lab #167](https://github.com/monero-project/research-lab/issues/167), running in a patched monerod.
 
 - **Membership and spend:** one STARK per transaction proves a Poseidon2 Merkle path over every output, the balance,
-  and the key image `H(kgi, leaf index)`.
+  and the key image `H(kgi, leaf)`.
 - **Notes:** X-Wing (ML-KEM-768 + X25519), laid out as in Jamtis-383 wherever a KEM allows.
 - **No chain bloat:** the transaction proofs in a block are folded into one recursive STARK, and the per-transaction
   proofs are then pruned.
@@ -26,13 +26,13 @@ The proof side follows the sketch closely. The key exchange and spend authorizat
 | FRI zk-STARK with recursion, Poseidon on KoalaBear | Plonky3 FRI STARK and Plonky3-recursion, Poseidon2 on KoalaBear, degree-8 extension for challenges | yes |
 | hash output 8 × 31 = 248 bits | 12 elements (372 bits) everywhere, so collisions are not the weak point at 128 bits | wider |
 | output = hash commitment `C = H(S_ps ‖ a ‖ r)`, a leaf of the output tree | owner commitment `H(owner key, rho)` and amount commitment `H(AMOUNT; r, a)`, leaves of a Poseidon2 Merkle tree of all outputs | yes, in shape |
-| key image `H(s_gi ‖ C)` | `H(kgi, leaf index)`, kgi = Jamtis generate-image key | close: binds the position, so two equal outputs stay spendable |
+| key image `H(s_gi ‖ C)`, not bound to the position, so transactions can be chained | `H(kgi, leaf)`, kgi = Jamtis generate-image key, leaf = H(owner commitment, amount commitment) | yes. The output secrets are bound to the input context, so a sender cannot repeat a leaf |
 | membership: Merkle path inside the STARK | the same | yes |
 | balance and 64-bit range inside the STARK | the same | yes |
 | one proof per transaction, a couple hundred KB | one proof per transaction, 268 KB (1 in, 2 out; one canonical shape, 4 in, 16 out) | yes |
 | spend authorization: SPHINCS+ signatures proven in the STARK, t-of-n multisig | knowledge of the spend key kps inside the STARK; no SPHINCS+, no multisig | **not yet** |
 | key exchange: X448 + MIKE, one ephemeral pair for all outputs, 136 B a transaction | X-Wing (X25519 + ML-KEM-768), one ciphertext per recipient, 1,120 B | **differs** |
-| no view tags; scan by recomputing `C`, about 5 ms a transaction | 3-byte view tags from the X25519 part; 64 µs to scan a transaction that is not yours | differs |
+| no view tags; scan by recomputing `C`, about 5 ms a transaction | 3-byte view tags from the whole X-Wing secret (X25519 and ML-KEM), so solving X25519 does not find outputs; 75 µs to scan a transaction that is not yours | differs |
 | encrypted payment ID (Twofish), addresses of 250-300 characters | Jamtis-383 layout: AES-128 address index, 1,787 characters (the ML-KEM key is 1,184 B) | differs |
 | one recursive proof that trails the chain tip, folding each new block into the last | one proof per block (folded from its transaction proofs), then one proof per day of blocks | similar aim; a single running proof is the next step |
 
@@ -44,12 +44,13 @@ commitments). Blake2b only for the wallet's own derivations outside the proofs, 
 The wallet ([pq-zk/script/src/jamtis.rs](pq-zk/script/src/jamtis.rs)) copies the
 [Jamtis-383 gist](https://gist.github.com/tevador/8fc1e47ef9bce264a614fad71e335801) except the key exchange and what
 follows from it. It was checked against the 17 December revision: the one gap, aborting when the X25519 secret is
-zero (a small-order point), is fixed on sender and receiver, with a test.
+zero (a small-order point), is fixed on sender and receiver, with a test. After tevador's review on 18 December, the
+key image no longer binds the leaf position, and view tags no longer come from X25519 alone.
 
 The same as Jamtis-383:
 
-- Key tiers Master, ViewAll, ViewReceived, FindReceived, AddrGen, with the same tree (kps, svb, sgp, kgi, svr, sfr,
-  dfr, sga, sct).
+- Key tiers Master, ViewAll, ViewReceived, AddrGen, with the same tree (kps, svb, sgp, kgi, svr, sfr, dfr, sga, sct).
+  There is no separate FindReceived tier: the view tags need the ML-KEM secret too (see below).
 - Blake2b with personalization, output length per use; kps and kgi are the same 48 bytes from H48.
 - Mandatory change, 3-byte view tags, 8-byte encrypted amount, 16-byte address index under AES-128, no payment ID.
 - Address header, 128-bit checksum and base58, with `xmrq` instead of `xmr1` so a Jamtis wallet refuses it.
@@ -59,9 +60,10 @@ Different, and why:
 | Jamtis-383 | FCMP-PQ | why |
 |---|---|---|
 | M-383 Diffie-Hellman | X-Wing: X25519 + ML-KEM-768 | M-383 falls to a quantum computer. If another KEM or NIKE is picked, only this module changes |
-| spend keys become Helios-383 points (`Ks = kgi G + Kps`) | address key `H(kps, kgi)`, key image `H(kgi, index)`, inside the STARK | points are what a quantum computer breaks |
+| spend keys become Helios-383 points (`Ks = kgi G + Kps`) | address key `H(kps, kgi)`, key image `H(kgi, leaf)`, inside the STARK | points are what a quantum computer breaks |
 | address tag in every enote | once per transaction | one KEM ciphertext has one recipient |
-| view tag and j' mask bound to `input_context` | bound to the transaction's ciphertext | wallets see no key images in the output list; a copied note needs its own funded transaction, and equal outputs both stay spendable |
+| view tags from the M-383 secret, for a FindReceived tier | view tags from the whole X-Wing secret; no FindReceived tier | a view tag from X25519 alone would let a quantum attacker who knows the address find its outputs |
+| output secrets and j' mask bound to `input_context` | the same: a hash of the transaction's key images, which the daemon now lists with each output | |
 | unlinkable addresses, Janus protection | addresses of one wallet share keys and can be linked | a KEM key cannot be rerandomized; #167 has the same limit |
 
 The X448 + MIKE pair from #167 would remove most of the size cost: it is non-interactive, so one 136-byte
@@ -78,11 +80,16 @@ Volume is today's mainnet held flat: 30,347 transactions a day, about 42 a block
 | design | relayed per transaction | kept per transaction | chain growth a year | source |
 |---|---|---|---|---|
 | Monero today (CLSAG ring 16 + Bulletproofs+) | 1.5 KB | 1.5 KB | 28 GB | measured |
-| FCMP++ and Carrot | being measured | being measured | being measured | stressnet release v0.19.0.0-beta.3.1, its own transaction-building test ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh)) |
+| FCMP++ and Carrot | 7.1 KB | 7.1 KB | about 80 GB | measured on the stressnet release v0.19.0.0-beta.3.1 with its own transaction-building test ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh)): 6,233 B at 4 tree layers, plus 1,024 B of membership proof for the 6 layers mainnet needs |
 | FCMP-PQ, proof kept in every transaction | 269 KB | 269 KB | 3.0 TB | measured |
 | FCMP-PQ, one proof per block | 269 KB | 18.8 KB | 208 GB | computed from measured sizes |
 | FCMP-PQ, one proof per day | 269 KB | 1.5 KB | **17 GB** | computed from measured sizes |
 | #167 notes (X448 + MIKE) in place of X-Wing, one proof per day | about 268 KB | about 0.6 KB | about 6.5 GB | estimate: 136 B a transaction + 55 B an output, instead of 1,158 B |
+
+The FCMP++ figure and the FCMP-PQ rows count 1-in, 2-out transactions only. The 28 GB for today is mainnet's real
+growth, with its real mix of shapes; 1-in, 2-out transactions alone would give about 17 GB. FCMP++ at 2 in, 2 out is
+8.3 KB at 4 layers, 9.1 KB at 7. Its membership proof took 0.8 s to make for 1 input and 1.9 s for 2 (EPYC 7452, one
+thread, 4 layers).
 
 What stays on chain per transaction in the day-proof design is public data: the notes (1,158 B, mostly the ML-KEM
 ciphertext), key images, output commitments and fee. The proofs come to about 24 B a transaction.
@@ -99,7 +106,7 @@ Every layer is proven to at least 128 bits, and a full 42-transaction block proo
 
 | piece | what it is | role here |
 |---|---|---|
-| [Plonky3](https://github.com/Plonky3/Plonky3) 0.9 | Polygon's STARK library in Rust (AIR tables, FRI, Merkle commitments) | the transaction proof: a hand-written AIR of 246 columns by 512 rows |
+| [Plonky3](https://github.com/Plonky3/Plonky3) 0.9 | Polygon's STARK library in Rust (AIR tables, FRI, Merkle commitments) | the transaction proof: a hand-written AIR of 244 columns by 512 rows |
 | [Plonky3-recursion](https://github.com/Plonky3/Plonky3-recursion) | a circuit that verifies a Plonky3 proof inside another Plonky3 proof | folds transaction proofs into a block proof. Patched here: degree-8 configurations, and statements carried from child to parent |
 | KoalaBear field | the prime 2^31 − 2^24 + 1, fast on CPUs and GPUs | all arithmetic. Challenges come from its degree-8 extension (about 2^248), which is what makes the FRI bound provable at 128 bits |
 | Poseidon2 | a hash built from field arithmetic, cheap inside a STARK | Merkle trees, commitments, key images, the transcript; width 32 in the relation, 24 in commitments; 12-element digests |
@@ -135,17 +142,54 @@ Same block, same build, CPU then GPU, 18 December 2026, from a clean checkout of
 - The block proof grows as transactions arrive, so most of the 21 s is spent before the block is found. Earlier
   versions took over 300 s for the same block on CPU.
 
+## Poseidon2 or BLAKE2s
+
+A real BLAKE2s transaction proof costs 15 times the size and 11 times the proving time of the Poseidon2 one. That is
+an upper bound for this way of building it.
+
+[pq-zk/p3-transfer/src/blake2s.rs](pq-zk/p3-transfer/src/blake2s.rs) is the same relation (same inputs, outputs,
+tree depth 32, balance and key images) with every hash a BLAKE2s-256 compression: tags in the salt, the rest in the
+personalization, checked against the `blake2` crate. The BLAKE2s AIR ([pq-zk/blake2s-air](pq-zk/blake2s-air)) is
+adapted from Plonky3's BLAKE3 AIR: one compression a row, words as bits, 12,560 columns. A 1-in, 2-out transfer
+proves and verifies, and a wrong root, a wrong key image or an unbalanced transfer is refused. It still makes the key
+image from the leaf index; the leaf form is the same single hash, so the cost does not change.
+
+Measured on an AMD EPYC 7B13, 18 December 2026 ([bench/blake2s-cost.sh](bench/blake2s-cost.sh)):
+
+| transaction proof | size | prove, 1 thread | prove, 32 threads | verify |
+|---|---|---|---|---|
+| Poseidon2 (what the PoC uses) | 260 KB | 0.23 s | 0.05 s | 11-17 ms |
+| BLAKE2s, every hash in the relation | 3.9 MB | 2.54 s | 0.28 s | 102 ms |
+
+What this does not cover:
+
+- The proof's own commitments (FRI and Merkle trees) still use Poseidon2. Switching them to BLAKE2s costs little
+  for the prover, since BLAKE2s is fast on a CPU.
+- Recursion is where BLAKE2s costs most: a block proof must check each transaction proof's Merkle paths. With
+  BLAKE2s commitments that is a few thousand BLAKE2s compressions per transaction proof inside the block circuit
+  (58 queries, several trees, 13 levels each), in place of cheap Poseidon2 permutations. Not built.
+- A smarter BLAKE2s AIR (32-bit limbs with lookup tables in place of bits) would be several times narrower. Not
+  built either.
+
+The Ethereum Foundation's Poseidon bounties broke the first reduced-round Poseidon2 instances on KoalaBear
+([ePrint 2026/150](https://eprint.iacr.org/2026/150)), and its 2026 round moved to Poseidon1 with a full MDS matrix
+([poseidon-initiative.info](https://www.poseidon-initiative.info/)). Poseidon1 on KoalaBear is the middle option:
+still field-native, so the proof should stay near today's size, with more constraints than Poseidon2. Not yet
+measured here.
+
 ## Questions
 
 1. **Key exchange.** Is X448 + MIKE the intended pair, or would a KEM (ML-KEM, as X-Wing) be acceptable with its
    costs: about 1.1 KB a transaction on chain and 1,787-character addresses?
-2. **Key image.** The PoC binds the key image to the leaf index, `H(kgi, index)`, rather than to `C`. Any objection?
-   It keeps two equal outputs spendable, so the burning bug cannot arise.
+2. **Key image.** Now `H(kgi, leaf)` as in the sketch, with the output secrets bound to the input context. Is that
+   enough against the burning bug, or should nodes also refuse a leaf that is already in the tree?
 3. **Spend authorization.** Is SPHINCS+ inside the STARK the priority for the next step, ahead of the single running
    proof?
-4. **Hash width.** The sketch has 248-bit digests; the PoC uses 372 bits so that the generic collision bound is not
+4. **Hash.** BLAKE2s costs 15 times the size of a transaction proof (measured above), and more in recursion.
+   Would Poseidon1 on KoalaBear be acceptable, or is a bit-oriented hash required?
+5. **Hash width.** The sketch has 248-bit digests; the PoC uses 372 bits so that the generic collision bound is not
    the limit at 128 bits. Is 248 meant as enough?
-5. **Order of forks.** If FCMP++ with Jamtis-383 comes first, the turnstile has to prove Helios-383 outputs instead
+6. **Order of forks.** If FCMP++ with Jamtis-383 comes first, the turnstile has to prove Helios-383 outputs instead
    of today's Ed25519 ones. Is that the order to plan for?
 
 More detail: [BENCHMARKS.md](BENCHMARKS.md) and the raw results in [bench/results/](bench/results/).
