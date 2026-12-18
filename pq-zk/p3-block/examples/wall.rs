@@ -37,6 +37,32 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Main {
             STACK.lock().unwrap().push(name);
         }
     }
+    fn on_event(&self, e: &tracing::Event<'_>, _: Context<'_, S>) {
+        // TABLE_ROWS: each distinct set of table sizes, once
+        let profile = e.metadata().target().starts_with("p3_circuit");
+        if (e.metadata().target() == "table_rows" && std::env::var_os("TABLE_ROWS").is_some()) || profile {
+            struct V(String);
+            impl tracing::field::Visit for V {
+                fn record_debug(&mut self, f: &tracing::field::Field, v: &dyn std::fmt::Debug) {
+                    if f.name() == "message" {
+                        self.0 = format!("{v:?}");
+                    }
+                }
+            }
+            let mut v = V(String::new());
+            e.record(&mut v);
+            static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+            let mut seen = SEEN.lock().unwrap();
+            if profile && !v.0.contains("[PROFILING]") {
+                return;
+            }
+            if !seen.contains(&v.0) {
+                println!("  tables: {}", v.0);
+                seen.push(v.0);
+            }
+        }
+    }
+
     fn on_exit(&self, _: &Id, _: Context<'_, S>) {
         if std::thread::current().id() == self.0 {
             STACK.lock().unwrap().pop();
@@ -121,10 +147,25 @@ fn main() {
     println!("block proof verified; circuits built (chain, fold): {:?}", circuits_built());
     if std::env::var_os("AGAIN").is_some() {
         let t = Instant::now();
-        let again = prove_block(&leaves, &mut |_| {}).unwrap();
+        let again = prove_block(&leaves, &mut |s| println!("  again: {s}")).unwrap();
         let second = t.elapsed();
         verify(&again, &expected).unwrap();
         println!("second block with the circuits kept: folding {second:.1?}, verified");
+    }
+    // STREAM: the same block folded while its transfers arrive; what is left once the last one is in
+    for round in 0..if std::env::var_os("STREAM").is_some() { 2 } else { 0 } {
+        let mut acc = Accumulator::new();
+        let t = Instant::now();
+        for l in &leaves[..n - 1] {
+            acc.push(l).unwrap();
+        }
+        let before = t.elapsed();
+        let t = Instant::now();
+        acc.push(&leaves[n - 1]).unwrap();
+        let streamed = acc.finish().unwrap();
+        let tail = t.elapsed();
+        verify(&streamed, &expected).unwrap();
+        println!("while arriving (round {round}): {before:.1?} before the last transfer, {tail:.1?} after it, verified; circuits built {:?}", circuits_built());
     }
     let wall = (leaf_time + fold_time).as_secs_f64();
     STOP.store(true, Ordering::Relaxed);

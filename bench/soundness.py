@@ -28,6 +28,7 @@ def proven(log_d, rho, queries, pow_bits, field_bits):
 rows = [
     ("transfer proof", 8, 16, 56),
     ("folding layer", 16, 4, 112),
+    ("folding layer", 18, 8, 76),
     ("root layer", 16, 16, 56),
 ]
 DIGEST = {4: 8, 5: 8, 8: 12}  # digest elements of each build

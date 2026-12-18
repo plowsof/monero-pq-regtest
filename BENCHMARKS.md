@@ -595,8 +595,8 @@ extension (about 2^248), already in Plonky3. Proven bits ([bench/soundness.py](b
 The block proof at degree 8 now works too (feature `d8` in [pq-zk/p3-block](pq-zk/p3-block)). The recursion library
 had no degree-8 configurations; our patch adds them the way it already handles degree 5 (base-field Poseidon2 tables,
 a degree-8 FRI backend, binary and salted suites), plus three fixes that degree 8 was the first to need. Every layer
-is then proven to at least 128 bits: 131 for a transaction proof (58 queries), 128.7 for a folding layer (blowup 4,
-114 queries), 131 for the root (blowup 16, 58 queries). At degree 8 the query term sets these figures; the field-size
+is then proven to at least 128 bits: 131 for a transaction proof (58 queries), 129.1 for a folding layer (blowup 8,
+76 queries; it was blowup 4 with 114 queries, 128.7 bits, see below), 131 for the root (blowup 16, 58 queries). At degree 8 the query term sets these figures; the field-size
 term is about 2^-166 at the heights measured (folding layers up to 2^17 rows, the root 2^16), so taller circuits do
 not lower them.
 

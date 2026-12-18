@@ -1,7 +1,7 @@
 From 4abc38eb1ef53550546224886c1fced48a6890af Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Mon, 14 Dec 2026 21:21:43 +0000
-Subject: [PATCH 1/5] Layers whose statement is derived from the child's
+Subject: [PATCH 1/6] Layers whose statement is derived from the child's
  verified statement
 
 ---
@@ -197,7 +197,7 @@ index fd61d101..812cc101 100644
 From d203568dd14b60697121b0de49e07d9c8ef178c8 Mon Sep 17 00:00:00 2001
 From: pq <pq@localhost>
 Date: Tue, 15 Dec 2026 04:53:39 +0000
-Subject: [PATCH 2/5] KoalaBear degree-8 recursion: base-field Poseidon2
+Subject: [PATCH 2/6] KoalaBear degree-8 recursion: base-field Poseidon2
  tables, backend and suites
 
 ---
@@ -1906,7 +1906,7 @@ index 1c858c87..9dc525f7 100644
 From 23881b7434ce513cd5eb77c14cd5156be5133864 Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Tue, 15 Dec 2026 06:42:21 +0000
-Subject: [PATCH 3/5] Hiding MMCS with a D=1 permutation over a wider
+Subject: [PATCH 3/6] Hiding MMCS with a D=1 permutation over a wider
  extension: claim salts, embed siblings
 
 Salt limbs get an ALU row so the WitnessChecks bus has a creator for them, and Merkle siblings are embedded one base value per slot even when the digest width divides the extension degree (degree 8).
@@ -2031,7 +2031,7 @@ index 3c9b2ca9..e9913487 100644
 From c508a6360109d7f46ecb100c22d7760726b5a573 Mon Sep 17 00:00:00 2001
 From: plowsof <plowsof@protonmail.com>
 Date: Tue, 15 Dec 2026 22:57:34 +0000
-Subject: [PATCH 4/5] KoalaBear degree 8 with width-24 Poseidon2 and 12-element
+Subject: [PATCH 4/6] KoalaBear degree 8 with width-24 Poseidon2 and 12-element
  digests
 
 ---
@@ -3272,7 +3272,7 @@ index 0d91e0f7..13024c1e 100644
 From 8fab7c2db89623c9ff3d909336c6b207d90ebe87 Mon Sep 17 00:00:00 2001
 From: pq <pq@localhost>
 Date: Fri, 18 Dec 2026 11:07:19 +0000
-Subject: [PATCH 5/5] Spans in the trusted prove path; switch to skip native
+Subject: [PATCH 5/6] Spans in the trusted prove path; switch to skip native
  child checks
 
 ---
@@ -3435,6 +3435,92 @@ index 812cc101..02479226 100644
      }
  
      pub const fn params(&self) -> &ProveNextLayerParams {
+-- 
+2.34.1
+
+
+From 7335d2f7caeb73befa2f1b20be58bd0531719912 Mon Sep 17 00:00:00 2001
+From: pq <pq@localhost>
+Date: Fri, 18 Dec 2026 12:15:03 +0000
+Subject: [PATCH 6/6] Table sizes event, circuit op profile, scope fix
+
+---
+ circuit-prover/src/batch_stark_prover.rs | 7 +++++++
+ recursion/Cargo.toml                     | 1 +
+ recursion/src/pcs/fri/verifier.rs        | 1 +
+ recursion/src/prepared/trusted.rs        | 3 +++
+ 4 files changed, 12 insertions(+)
+
+diff --git a/circuit-prover/src/batch_stark_prover.rs b/circuit-prover/src/batch_stark_prover.rs
+index 374b254e..3a28db3e 100644
+--- a/circuit-prover/src/batch_stark_prover.rs
++++ b/circuit-prover/src/batch_stark_prover.rs
+@@ -2393,6 +2393,13 @@ where
+                     )));
+                 }
+             }
++            tracing::info!(
++                target: "table_rows",
++                "const {const_rows}, public {public_rows}, alu ops {}; non-primitive (rows, lanes) {:?}; padded (height x width) {:?}",
++                traces.alu_trace.op_kind.len(),
++                non_primitive_meta.iter().map(|(_, r, l, _)| (*r, *l)).collect::<Vec<_>>(),
++                trace_storage.iter().map(|m| (m.height(), m.width())).collect::<Vec<_>>()
++            );
+             let actual_degree_bits: Vec<usize> = trace_storage
+                 .iter()
+                 .map(|matrix| log2_strict_usize(matrix.height()) + self.config.is_zk())
+diff --git a/recursion/Cargo.toml b/recursion/Cargo.toml
+index c176409c..14172a71 100644
+--- a/recursion/Cargo.toml
++++ b/recursion/Cargo.toml
+@@ -86,6 +86,7 @@ parallel = [
+     "p3-circuit-prover/parallel",
+     "p3-poseidon2-circuit-air/parallel",
+ ]
++profiling = ["p3-circuit/profiling"]
+ 
+ [[test]]
+ name = "binary_boolean"
+diff --git a/recursion/src/pcs/fri/verifier.rs b/recursion/src/pcs/fri/verifier.rs
+index 213c3389..46f7f74d 100644
+--- a/recursion/src/pcs/fri/verifier.rs
++++ b/recursion/src/pcs/fri/verifier.rs
+@@ -630,6 +630,7 @@ fn evaluate_polynomial<EF: Field>(
+         "we should have at least a constant polynomial"
+     );
+     if coefficients.len() == 1 {
++        builder.pop_scope();
+         return coefficients[0];
+     }
+ 
+diff --git a/recursion/src/prepared/trusted.rs b/recursion/src/prepared/trusted.rs
+index 02479226..3c8b4b4c 100644
+--- a/recursion/src/prepared/trusted.rs
++++ b/recursion/src/prepared/trusted.rs
+@@ -358,6 +358,7 @@ where
+         backend
+             .verified_statement_targets(&result, &statement_layout, &builder)?
+             .install::<Val<OutSC>>(&mut builder)?;
++        builder.profile();
+         let circuit = builder.build().map_err(VerificationError::CircuitBuilder)?;
+         let prep = prepare_prover_with_statement::<OutSC, BatchOnly, B, D>(
+             &circuit,
+@@ -459,6 +460,7 @@ where
+         backend
+             .verified_statement_targets(&result, &statement_layout, &builder)?
+             .install_derived::<Val<OutSC>>(&mut builder, output_schema, derive)?;
++        builder.profile();
+         let circuit = builder.build().map_err(VerificationError::CircuitBuilder)?;
+         let prep = prepare_prover_with_statement::<OutSC, BatchOnly, B, D>(
+             &circuit,
+@@ -779,6 +781,7 @@ where
+             .output()
+             .clone()
+         };
++        builder.profile();
+         let circuit = builder.build().map_err(VerificationError::CircuitBuilder)?;
+         let prep = prepare_prover_with_statement::<OutSC, BatchOnly, B, D>(
+             &circuit,
 -- 
 2.34.1
 

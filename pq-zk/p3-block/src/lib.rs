@@ -98,14 +98,16 @@ fn outer_config_with(log_blowup: u32, queries: u32, pow: u32, cap: u32) -> Outer
     c.expect("outer descriptor")
 }
 
-/// Folding layers: blowup 4, 112 queries (fast). The root layer: blowup 16, 56 queries (small). At degree 8, two
-/// more queries each.
+/// Folding layers: blowup 4, 112 queries (fast). The root layer: blowup 16, 56 queries (small). At degree 8 the
+/// folding layers take blowup 8 and 76 queries (129.1 bits proven): their circuits verify fewer queries, so their
+/// tables are half as tall (2^17 rows) for the same commitment size, and one fold proves in 1.2 s, not 1.6 s
+/// (bench/results/fold-fri-sweep.txt). The root takes two more queries.
 #[cfg(not(feature = "d8"))]
 pub const FOLD: (u32, u32) = (2, 112);
 #[cfg(not(feature = "d8"))]
 pub const ROOT: (u32, u32) = (4, 56);
 #[cfg(feature = "d8")]
-pub const FOLD: (u32, u32) = (2, 114);
+pub const FOLD: (u32, u32) = (3, 76);
 #[cfg(feature = "d8")]
 pub const ROOT: (u32, u32) = (4, 58);
 
@@ -292,6 +294,16 @@ pub struct Node {
     pub kind: u64,
 }
 
+/// The kind of a proved node: its verifier, so nodes of the same shape share their parent's circuit wherever they
+/// sit in the tree (from the third level up a fold's tables stop changing).
+fn verifier_kind(tag: u64, verifier: &CircuitVerifier<Outer>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    tag.hash(&mut h);
+    verifier.encode_verifier_artifact(limits()).expect("verifier artifact").hash(&mut h);
+    h.finish()
+}
+
 fn kind_of(parts: &[u64]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -374,12 +386,9 @@ fn chain_leaf_with(owner: &LeafOwner<'_>, a: &Leaf, prev: &[F; CHAIN]) -> Result
     let private: Vec<Challenge> = prev.iter().map(|&v| Challenge::from(v)).collect();
     let out = owner.prove_with_private(a.input(), &private).map_err(err)?;
     let next = link(prev, &a.statement);
-    Ok(Node {
-        proof: out.0,
-        verifier: owner.verifier(),
-        statement: [&prev[..], &next[..], &[F::ONE]].concat(),
-        kind: a.kind,
-    })
+    let verifier = owner.verifier();
+    let kind = verifier_kind(1, &verifier);
+    Ok(Node { proof: out.0, verifier, statement: [&prev[..], &next[..], &[F::ONE]].concat(), kind })
 }
 
 /// Each leaf checked and chained to the one before; one prepared circuit per kind of leaf.
@@ -426,12 +435,9 @@ fn bundle_link(bundle: &Node, prev: &[F; CHAIN]) -> Result<Node, E> {
     let private: Vec<Challenge> = prev.iter().map(|&v| Challenge::from(v)).collect();
     let out = owner.prove_with_private(bundle.input(), &private).map_err(err)?;
     let next = link(prev, &bundle.statement);
-    Ok(Node {
-        proof: out.0,
-        verifier: owner.verifier(),
-        statement: [&prev[..], &next[..], &[bundle.statement[2 * CHAIN]]].concat(),
-        kind: kind_of(&[1, bundle.kind]),
-    })
+    let verifier = owner.verifier();
+    let kind = verifier_kind(1, &verifier);
+    Ok(Node { proof: out.0, verifier, statement: [&prev[..], &next[..], &[bundle.statement[2 * CHAIN]]].concat(), kind })
 }
 
 /// A block proof from mempool bundles, in order, instead of from each transfer proof: the miner links each bundle
@@ -500,7 +506,9 @@ fn fold_with(owner: &FoldOwner, a: &Node, b: &Node) -> Result<Node, E> {
     let out = owner.prove(a.input(), b.input()).map_err(err)?;
     let n = a.statement[2 * CHAIN] + b.statement[2 * CHAIN];
     let statement = [&a.statement[..CHAIN], &b.statement[CHAIN..2 * CHAIN], &[n]].concat();
-    Ok(Node { proof: out.0, verifier: owner.verifier(), statement, kind: kind_of(&[2, a.kind, b.kind]) })
+    let verifier = owner.verifier();
+    let kind = verifier_kind(2, &verifier);
+    Ok(Node { proof: out.0, verifier, statement, kind })
 }
 
 /// The pairs of a level folded; one prepared circuit per pair of kinds.
@@ -546,7 +554,9 @@ fn shrink(a: &Node) -> Result<Node, E> {
     )
     .map_err(err)?;
     let out = owner.prove(a.input()).map_err(err)?;
-    Ok(Node { proof: out.0, verifier: owner.verifier(), statement: a.statement.clone(), kind: kind_of(&[3, a.kind]) })
+    let verifier = owner.verifier();
+    let kind = verifier_kind(3, &verifier);
+    Ok(Node { proof: out.0, verifier, statement: a.statement.clone(), kind })
 }
 
 /// One proof for all the leaves, in order. The leaves, and then each level's pairs, are proved in parallel.

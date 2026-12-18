@@ -46,6 +46,8 @@ blowup256 = ["d8", "pq-p3-transfer/blowup256"]
 # LDEs and Merkle trees through pq-p3-gpu (on the CPU, to test, unless cuda); the proofs do not change
 gpu = ["dep:pq-p3-gpu"]
 cuda = ["gpu", "pq-p3-gpu/cuda"]
+# op counts of each recursion circuit by verifier part (examples/wall prints them)
+circuit-profile = ["p3-recursion/profiling"]
 
 [profile.release]
 opt-level = 3
