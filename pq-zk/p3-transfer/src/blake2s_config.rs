@@ -2,6 +2,8 @@
 //! one (64 bytes, a single BLAKE2s compression) and runs the Fiat-Shamir transcript. 32-byte digests give 128 bits
 //! against collisions. Everything else (hiding FRI, the extension field, blowup, queries, grinding) is the
 //! Poseidon2 configuration's, so the two can be compared.
+use core::sync::atomic::{AtomicU64, Ordering};
+
 use blake2::{Blake2s256, Digest as _};
 use p3_challenger::{HashChallenger, SerializingChallenger32};
 use p3_commit::ExtensionMmcs;
@@ -21,16 +23,28 @@ use crate::F;
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Blake2sHash;
 
+/// BLAKE2s compressions done so far (64 bytes each, at least one a hash): what a verifier inside a block proof
+/// would have to prove.
+pub static COMPRESSIONS: AtomicU64 = AtomicU64::new(0);
+
+fn count(bytes: usize) {
+    COMPRESSIONS.fetch_add(bytes.div_ceil(64).max(1) as u64, Ordering::Relaxed);
+}
+
 impl CryptographicHasher<u8, [u8; 32]> for Blake2sHash {
     fn hash_iter<I: IntoIterator<Item = u8>>(&self, input: I) -> [u8; 32] {
         let bytes: Vec<u8> = input.into_iter().collect();
+        count(bytes.len());
         Blake2s256::digest(&bytes).into()
     }
     fn hash_iter_slices<'a, I: IntoIterator<Item = &'a [u8]>>(&self, input: I) -> [u8; 32] {
         let mut h = Blake2s256::new();
+        let mut n = 0;
         for s in input {
+            n += s.len();
             h.update(s);
         }
+        count(n);
         h.finalize().into()
     }
 }
