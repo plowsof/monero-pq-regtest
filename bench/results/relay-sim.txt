@@ -1,0 +1,74 @@
+Relay of PQ transactions over a Monero-like network: four ways, simulated.
+
+  push      today's monerod: on fluff, every node sends the whole transaction to every peer but the one it came from
+            (NOTIFY_NEW_TRANSACTIONS; no announce-then-fetch), so a node receives a copy from most of its peers
+  pull      announce-then-fetch: a node announces the hash (32 B) and peers fetch the transaction once
+  pending   two tiers: the full proof goes along the Dandelion++ stem to one bundler; every node fetches only the
+            transaction's data (1.5 KB), holds it unchecked, and fetches the bundle that covers it
+  bundles   bundles only: the full proof goes along the stem to one bundler; nodes see nothing until the bundle, which
+            carries the transactions' data and is relayed by announce-then-fetch
+
+Inputs (measured unless noted): proof 267,519 B, data 1,507 B a transaction (notes, statement, inputs), bundle
+proof 723 KB whatever its size (p3-block42-bundles-wide.txt, p3-range-720-wide.txt), bundling on one EPYC 9654P
+14 + 4.5 s a transaction (63 s for 10, 199 s for 42: p3-block42-epyc9654.txt), a proof checked in 14 ms. Network:
+the Monero census on node3 (2026-12-17): about 5,900 reachable nodes answer each day; unreachable ones are not seen,
+assumed as many. Every node opens 12 outgoing connections (P2P_DEFAULT_CONNECTIONS_COUNT); Dandelion++ fluffs
+with probability 20% a hop and flushes after 2.5 s on average (cryptonote_config.h). Links: 20-150 ms, 20 Mbit/s.
+Volume: 30,347 transactions a day (mainnet, 30 days to 2026-12-14).
+
+graph: 5000 reachable + 5000 unreachable nodes, 119913 connections, degree mean 24.0 (reachable 36.0, unreachable 12.0)
+push: a node receives each transaction 23.0 times; spread to half the nodes 2.3 s, 95% 2.8 s
+pull: once; half 0.9 s, 95% 1.1 s. A 723 KB bundle: half 1.5 s, 95% 1.8 s
+Dandelion++ stem: 5.01 hops on average, about 13 s
+pull: a node holds the checked transaction 14 s after the wallet sends it (95% of nodes: 14 s)
+
+bundles only (one day of transactions; each bundler one EPYC 9654P; a bundle closes when full (42) or when its
+oldest transaction has waited; bandwidth from the bundles actually made):
+   2 bundlers, wait  15 s: bundles of  11.7 on average,  1.92 GB a day, checked after   124 s (median)    212 s (95%), in a later block than pull: 59.8%
+   2 bundlers, wait  30 s: bundles of  12.1 on average,  1.87 GB a day, checked after   125 s (median)    214 s (95%), in a later block than pull: 60.0%
+   2 bundlers, wait  60 s: bundles of  14.4 on average,  1.58 GB a day, checked after   138 s (median)    218 s (95%), in a later block than pull: 64.1%
+   2 bundlers, wait 120 s: bundles of  23.1 on average,  1.00 GB a day, checked after   202 s (median)    281 s (95%), in a later block than pull: 77.5%
+   2 bundlers, wait 240 s: bundles of  39.9 on average,  0.60 GB a day, checked after   325 s (median)    430 s (95%), in a later block than pull: 90.6%
+   3 bundlers, wait  15 s: bundles of   3.9 on average,  5.66 GB a day, checked after    65 s (median)     98 s (95%), in a later block than pull: 36.2%
+   3 bundlers, wait  30 s: bundles of   5.0 on average,  4.48 GB a day, checked after    75 s (median)    104 s (95%), in a later block than pull: 40.1%
+   3 bundlers, wait  60 s: bundles of   8.1 on average,  2.76 GB a day, checked after   104 s (median)    138 s (95%), in a later block than pull: 52.3%
+   3 bundlers, wait 120 s: bundles of  15.0 on average,  1.51 GB a day, checked after   165 s (median)    227 s (95%), in a later block than pull: 69.7%
+   3 bundlers, wait 240 s: bundles of  29.0 on average,  0.81 GB a day, checked after   289 s (median)    403 s (95%), in a later block than pull: 86.7%
+   5 bundlers, wait  15 s: bundles of   2.3 on average,  9.78 GB a day, checked after    53 s (median)     71 s (95%), in a later block than pull: 29.5%
+   5 bundlers, wait  30 s: bundles of   3.1 on average,  7.04 GB a day, checked after    67 s (median)     83 s (95%), in a later block than pull: 35.8%
+   5 bundlers, wait  60 s: bundles of   5.2 on average,  4.25 GB a day, checked after    93 s (median)    121 s (95%), in a later block than pull: 47.5%
+   5 bundlers, wait 120 s: bundles of   9.4 on average,  2.38 GB a day, checked after   142 s (median)    200 s (95%), in a later block than pull: 63.2%
+   5 bundlers, wait 240 s: bundles of  17.9 on average,  1.28 GB a day, checked after   240 s (median)    354 s (95%), in a later block than pull: 80.4%
+  10 bundlers, wait  15 s: bundles of   1.6 on average, 14.20 GB a day, checked after    48 s (median)     59 s (95%), in a later block than pull: 26.9%
+  10 bundlers, wait  30 s: bundles of   2.1 on average, 10.68 GB a day, checked after    63 s (median)     76 s (95%), in a later block than pull: 33.9%
+  10 bundlers, wait  60 s: bundles of   3.1 on average,  7.11 GB a day, checked after    91 s (median)    111 s (95%), in a later block than pull: 44.5%
+  10 bundlers, wait 120 s: bundles of   5.2 on average,  4.27 GB a day, checked after   130 s (median)    180 s (95%), in a later block than pull: 58.5%
+  10 bundlers, wait 240 s: bundles of   9.4 on average,  2.38 GB a day, checked after   209 s (median)    318 s (95%), in a later block than pull: 75.5%
+  smallest traffic with a median under one block time: 2.76 GB a day (3 bundlers, wait 60 s)
+
+bandwidth a day, average node (download; upload about the same):
+  today, push (Monero now, 1.5 KB transactions)                    1.05 GB
+  PQ, push (today's relay, 269 KB transactions)                  187.63 GB
+  PQ, pull (announce, then fetch once)                             8.19 GB
+  PQ, bundles only: 3 bundlers, wait 30 s (~5 a bundle)            4.48 GB
+  PQ, bundles only: 3 bundlers, wait 120 s (~15 a bundle)          1.51 GB
+  PQ, bundles only: 2 bundlers, wait 240 s (~40 a bundle)          0.60 GB
+  pending (data to every node, proofs to bundlers) costs the same as bundles only, plus the announcements
+
+spam, per fake transaction (cost to every node):
+  push and pull: the first node checks the proof (14 ms) and drops it: nothing reaches the rest
+  pending: the data reaches every node unchecked: 2,242 B each, and it waits in
+           every pending pool until no bundle covers it; at 1 fake a second, 0.19 GB a day per node
+  bundles only: the bundler checks it and drops it, as today; nothing reaches the rest
+
+conflicting spends sent to two bundlers at once: the bundlers swap the key images they hold;
+  swap lag 0.2 s, bundlers wait 0 s before proving: conflicts caught 0%
+  swap lag 0.2 s, bundlers wait 1 s before proving: conflicts caught 100%
+  swap lag 0.2 s, bundlers wait 2 s before proving: conflicts caught 100%
+  swap lag 0.2 s, bundlers wait 5 s before proving: conflicts caught 100%
+  swap lag 1.0 s, bundlers wait 0 s before proving: conflicts caught 0%
+  swap lag 1.0 s, bundlers wait 1 s before proving: conflicts caught 0%
+  swap lag 1.0 s, bundlers wait 2 s before proving: conflicts caught 100%
+  swap lag 1.0 s, bundlers wait 5 s before proving: conflicts caught 100%
+  (reasoned, not simulated: if a conflict is missed, one bundle cannot enter a block and holds back its other
+  honest transactions, up to 9 of a bundle of 10, until they are bundled again)

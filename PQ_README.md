@@ -8,7 +8,7 @@ built into the daemon, so it can be tried on a local regtest chain.
 
 ## Post-quantum vs today's Monero
 
-All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md). In short, for today's volume (about 42 transactions a
+All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md). The recommendation for chain growth and relay: [RECOMMENDATION.md](RECOMMENDATION.md). In short, for today's volume (about 42 transactions a
 block), with a PQ transaction of 1 input and 2 outputs:
 
 | | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
