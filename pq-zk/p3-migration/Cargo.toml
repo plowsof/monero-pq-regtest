@@ -7,6 +7,7 @@ description = "Legacy output migration as a Plonky3 multi-table STARK with BLAKE
 [workspace]
 
 [dependencies]
+bincode = { version = "2", features = ["serde"] }
 blake2 = "0.10.6"
 num-bigint = "0.4"
 num-traits = "0.2"
@@ -26,11 +27,13 @@ p3-matrix = "0.9.0-rc.2"
 p3-merkle-tree = "0.9.0-rc.2"
 p3-symmetric = "0.9.0-rc.2"
 p3-uni-stark = "0.9.0-rc.2"
+p3-util = "0.9.0-rc.2"
+pq-relation = { path = "../relation" }
+serde = "1"
 rand = { version = "0.10.1", features = ["std_rng", "thread_rng"] }
 
 [dev-dependencies]
 curve25519-dalek = "4"
-pq-relation = { path = "../relation" }
 tiny-keccak = { version = "2", features = ["keccak"] }
 
 [profile.release]

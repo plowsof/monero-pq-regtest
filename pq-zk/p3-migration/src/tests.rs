@@ -490,3 +490,76 @@ fn blake2s_amount_commitment_matches_the_relation() {
     let took = prove_tables(tables, vec![t, sink_t], 4).unwrap();
     println!("a BLAKE2s amount commitment: proved in {took:?}");
 }
+
+/// A valid spend-key (path 0) migration of an output with a hidden amount, made with curve25519-dalek.
+fn path0_input() -> pq_relation::Input {
+    use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT as G, edwards::CompressedEdwardsY, Scalar};
+    let mut rng = rand::rng();
+    let x = Scalar::from_bytes_mod_order(rng.random());
+    let owner = (G * x).compress().to_bytes();
+    let ki = (x * pq_relation::hash_to_point::hash_to_ec(&owner)).compress().to_bytes();
+    let amount: u64 = rng.random::<u32>() as u64 * 1000;
+    let z = Scalar::from_bytes_mod_order(rng.random());
+    let h = CompressedEdwardsY(crate::migration::H_BYTES).decompress().unwrap();
+    let amount_c = (G * z + h * Scalar::from(amount)).compress().to_bytes();
+    let output = pq_relation::LegacyOutput {
+        owner_commitment: owner,
+        amount_commitment: amount_c,
+        amount_commitment_valid: true,
+        tx_key: rng.random(),
+        tx_key_valid: true,
+        index: 1,
+        encrypted_amount: rng.random(),
+        encrypted_amount_valid: true,
+        ..Default::default()
+    };
+    let r: [u8; 32] = rng.random();
+    let input = pq_relation::Input {
+        statement: pq_relation::Statement {
+            legacy_key_image: ki,
+            pq_owner_commitment: rng.random(),
+            pq_amount_commitment: pq_relation::transfer::amount_commitment(amount, &r),
+            path: 0,
+        },
+        witness: pq_relation::Witness {
+            output,
+            leaf_index: rng.random::<u32>() as u64,
+            merkle_path: (0..merkle::DEPTH).map(|_| rng.random()).collect(),
+            output_secret_key: x.to_bytes(),
+            amount,
+            pq_amount_randomness: r,
+            amount_mask: z.to_bytes(),
+            amount_mask_valid: true,
+            view_secret_key: [0; 32],
+            tx_key_used: false,
+            tx_aux_key_used: false,
+            view_secret_key_valid: false,
+            key_derivation_scheme: 0,
+            seed_derived: vec![],
+            spend_secret_key: [0; 32],
+            subaddress_major: 0,
+            subaddress_minor: 0,
+            address_secret_key: [0; 32],
+            key_derivation_valid: false,
+        },
+    };
+    pq_relation::relation(&input).expect("the reference relation accepts the test input");
+    input
+}
+
+#[test]
+fn a_spend_key_migration_proves_and_verifies() {
+    let input = path0_input();
+    let start = std::time::Instant::now();
+    let proof = crate::prover::prove(&input).unwrap();
+    let took = start.elapsed();
+    let start = std::time::Instant::now();
+    let public = crate::prover::verify(&proof).unwrap();
+    println!("migration proof: {} bytes, proved in {took:?}, checked in {:?}", proof.len(), start.elapsed());
+    assert_eq!(public, pq_relation::relation(&input).unwrap());
+
+    // another key image in the public values: refused
+    let mut bad = proof.clone();
+    bad[4 + 9 + 32] ^= 1;
+    assert!(crate::prover::verify(&bad).is_err(), "a changed key image verified");
+}

@@ -8,6 +8,8 @@ pub mod field25519;
 pub mod keccak;
 pub mod leaf;
 pub mod merkle;
+pub mod migration;
+pub mod prover;
 pub mod smul;
 
 #[cfg(test)]

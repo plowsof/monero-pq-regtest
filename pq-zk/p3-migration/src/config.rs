@@ -47,7 +47,16 @@ pub const POW_BITS: usize = 16;
 
 /// `queries` FRI queries; fewer only in tests that check constraints, never for a real proof.
 pub fn config_with(queries: usize) -> Config {
-    let rng = || rand::make_rng::<StdRng>();
+    config_seeded(queries, None)
+}
+
+/// With a seed, the commitment randomness is fixed: for the fixed (preprocessed) tables, whose commitment the
+/// verifier recomputes. Without, fresh randomness hides the traces.
+pub fn config_seeded(queries: usize, seed: Option<u64>) -> Config {
+    let rng = || match seed {
+        Some(s) => StdRng::seed_from_u64(s),
+        None => rand::make_rng::<StdRng>(),
+    };
     let mmcs = Mmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), 0, rng());
     let fri = FriParameters {
         log_blowup: LOG_BLOWUP,
@@ -59,7 +68,6 @@ pub fn config_with(queries: usize) -> Config {
         query_proof_of_work_bits: POW_BITS,
         mmcs: ExtensionMmcs::new(mmcs.clone()),
     };
-    let _ = StdRng::seed_from_u64;
     StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, 8, rng()), Challenger::from_hasher(Vec::new(), Blake2sHash))
 }
 

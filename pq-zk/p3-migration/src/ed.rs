@@ -465,3 +465,56 @@ pub fn hash_to_point<O: Ops>(o: &mut O, s: &Fe<O::T>) -> (Fe<O::T>, Fe<O::T>) {
     let zi = inverse(o, &rz);
     (o.mul(&rx5, &zi), o.mul(&ry, &zi))
 }
+
+/// P + Q for two points in extended coordinates (add-2008-hwcd-3).
+pub fn add_full<O: Ops>(o: &mut O, p: &Point<O::T>, q: &Point<O::T>) -> Point<O::T> {
+    let a = {
+        let l = o.lin(&[(1, &p.y), (-1, &p.x)], 2); // < 765
+        let r = o.lin(&[(1, &q.y), (-1, &q.x)], 2);
+        o.mul(&l, &r)
+    };
+    let b = {
+        let l = o.lin(&[(1, &p.y), (1, &p.x)], 0); // < 510
+        let r = o.lin(&[(1, &q.y), (1, &q.x)], 0);
+        o.mul(&l, &r)
+    };
+    let tt = o.mul(&p.t, &q.t);
+    let k = o.konst(&fe(&(BigUint::from(2u8) * d())));
+    let c = o.mul(&tt, &k);
+    let z2 = o.lin(&[(2, &p.z)], 0); // < 510
+    let dd = o.mul(&z2, &q.z);
+    let e = o.lin(&[(1, &b), (-1, &a)], 2);
+    let f = o.lin(&[(1, &dd), (-1, &c)], 2);
+    let g = o.lin(&[(1, &dd), (1, &c)], 0);
+    let h = o.lin(&[(1, &b), (1, &a)], 0);
+    Point { x: o.mul(&e, &f), y: o.mul(&g, &h), t: o.mul(&e, &h), z: o.mul(&f, &g) }
+}
+
+/// The affine point with this 32-byte encoding, if there is one.
+pub fn decompress(enc: &[u8; 32]) -> Option<(BigUint, BigUint)> {
+    let p = modulus();
+    let mut yb = *enc;
+    let sign = yb[31] >> 7;
+    yb[31] &= 0x7f;
+    let y = BigUint::from_bytes_le(&yb);
+    if y >= p {
+        return None;
+    }
+    let y2 = &y * &y % &p;
+    let u = (&y2 + &p - BigUint::from(1u8)) % &p;
+    let v = (d() * &y2 + BigUint::from(1u8)) % &p;
+    let x2 = u * inv(&v) % &p;
+    // p = 5 mod 8: x = x2^((p + 3) / 8), times sqrt(-1) if that squares to -x2
+    let mut x = x2.modpow(&((&p + BigUint::from(3u8)) >> 3u32), &p);
+    if &x * &x % &p != x2 {
+        let sqrtm1 = BigUint::from(2u8).modpow(&((&p - BigUint::from(1u8)) >> 2u32), &p);
+        x = x * sqrtm1 % &p;
+    }
+    if &x * &x % &p != x2 {
+        return None;
+    }
+    if (x.to_bytes_le()[0] & 1) != sign {
+        x = (&p - x) % &p;
+    }
+    Some((x, y))
+}
