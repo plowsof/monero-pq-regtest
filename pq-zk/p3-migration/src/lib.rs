@@ -2,7 +2,9 @@
 
 pub mod bytes;
 pub mod config;
+pub mod ed;
 pub mod field25519;
+pub mod smul;
 
 #[cfg(test)]
 mod tests;

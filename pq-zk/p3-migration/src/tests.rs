@@ -8,6 +8,9 @@ use rand::RngExt;
 use crate::bytes::{self, ByteCounts, ByteTable};
 use crate::config::{config_with, F};
 use crate::field25519::{self, LIMBS, MUL_COLS};
+use crate::smul::{self, Job, ScalarMul};
+use crate::ed;
+use num_bigint::BigUint;
 
 /// A test table: one multiplication a b mod p a row, a and b sent to the byte table too.
 #[derive(Clone, Copy)]
@@ -33,29 +36,65 @@ impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Mu
     }
 }
 
+/// A test table that takes each scalar multiplication's message off the bus.
 #[derive(Clone, Copy)]
+struct Sink(usize);
+
+impl<F: Field> BaseAir<F> for Sink {
+    fn width(&self) -> usize {
+        self.0
+    }
+}
+
+impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Sink {
+    fn eval(&self, builder: &mut AB) {
+        let row: Vec<AB::Var> = builder.main().current_slice().to_vec();
+        let (active, msg) = row.split_last().unwrap();
+        builder.assert_bool(*active);
+        let active: AB::Expr = (*active).into();
+        builder.push_interaction(smul::BUS, msg.iter().map(|&v| v.into()), p3_lookup::Count::bounded(-active, 1));
+    }
+}
+
+#[derive(Clone)]
 enum Table {
     Bytes(ByteTable),
     Mul(MulTest),
+    Smul(ScalarMul<F>),
+    Sink(Sink),
 }
 
-impl<F: Field> BaseAir<F> for Table {
+impl BaseAir<F> for Table {
     fn width(&self) -> usize {
         match self {
             Table::Bytes(t) => <ByteTable as BaseAir<F>>::width(t),
             Table::Mul(t) => <MulTest as BaseAir<F>>::width(t),
+            Table::Smul(t) => <ScalarMul<F> as BaseAir<F>>::width(t),
+            Table::Sink(t) => <Sink as BaseAir<F>>::width(t),
+        }
+    }
+    fn num_periodic_columns(&self) -> usize {
+        match self {
+            Table::Smul(t) => <ScalarMul<F> as BaseAir<F>>::num_periodic_columns(t),
+            _ => 0,
+        }
+    }
+    fn periodic_columns(&self) -> std::borrow::Cow<'_, [Vec<F>]> {
+        match self {
+            Table::Smul(t) => t.periodic_columns(),
+            _ => std::borrow::Cow::Owned(vec![]),
         }
     }
     fn preprocessed_trace(&self) -> Option<RowMajorMatrix<F>> {
         match self {
             Table::Bytes(t) => t.preprocessed_trace(),
-            Table::Mul(_) => None,
+            _ => None,
         }
     }
     fn preprocessed_width(&self) -> usize {
         match self {
             Table::Bytes(t) => <ByteTable as BaseAir<F>>::preprocessed_width(t),
-            Table::Mul(_) => 0,
+            _ => 0,
         }
     }
     fn preprocessed_next_row_columns(&self) -> Vec<usize> {
@@ -63,11 +102,13 @@ impl<F: Field> BaseAir<F> for Table {
     }
 }
 
-impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Table {
+impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB> for Table {
     fn eval(&self, builder: &mut AB) {
         match self {
             Table::Bytes(t) => t.eval(builder),
             Table::Mul(t) => t.eval(builder),
+            Table::Smul(t) => t.eval(builder),
+            Table::Sink(t) => t.eval(builder),
         }
     }
 }
@@ -81,7 +122,7 @@ fn mul_trace(pairs: &[([u8; 32], [u8; 32])], counts: &mut ByteCounts) -> RowMajo
         }
         counts.add(a);
         counts.add(b);
-        field25519::mul_witness(a, b, &mut row[2 * LIMBS..], counts);
+        field25519::mul_witness(&a.map(|v| v as i64), &b.map(|v| v as i64), &mut row[2 * LIMBS..], counts);
     }
     RowMajorMatrix::new(v, W)
 }
@@ -91,7 +132,7 @@ fn prove_muls(pairs: &[([u8; 32], [u8; 32])], queries: usize) -> Result<(), Stri
     let mut counts = ByteCounts::default();
     let mul = mul_trace(pairs, &mut counts);
     let byte_trace = counts.trace::<F>();
-    let tables = [Table::Bytes(ByteTable), Table::Mul(MulTest)];
+    let tables = vec![Table::Bytes(ByteTable), Table::Mul(MulTest)];
     let traces = [byte_trace, mul];
     let instances: Vec<_> = tables.iter().zip(&traces).map(|(air, trace)| StarkInstance { air, trace, public_values: vec![] }).collect();
     let data = ProverData::from_instances(&config, &instances).map_err(|e| format!("{e:?}"))?;
@@ -137,7 +178,7 @@ fn a_wrong_product_is_refused() {
     // Change one byte of r on row 3: the limb equations no longer hold
     mul.values[3 * W + 2 * LIMBS] += F::ONE;
     let byte_trace = counts.trace::<F>();
-    let tables = [Table::Bytes(ByteTable), Table::Mul(MulTest)];
+    let tables = vec![Table::Bytes(ByteTable), Table::Mul(MulTest)];
     let traces = [byte_trace, mul];
     let instances: Vec<_> = tables.iter().zip(&traces).map(|(air, trace)| StarkInstance { air, trace, public_values: vec![] }).collect();
     let data = ProverData::from_instances(&config, &instances).unwrap();
@@ -145,4 +186,86 @@ fn a_wrong_product_is_refused() {
         prove_batch(&config, &instances, &data).ok().map(|proof| verify_batch(&config, &tables, &proof, &[vec![], vec![]], &data.common).is_ok())
     }));
     assert!(!matches!(refused, Ok(Some(true))), "a wrong product verified");
+}
+
+fn prove_tables(tables: Vec<Table>, traces: Vec<RowMajorMatrix<F>>, queries: usize) -> Result<std::time::Duration, String> {
+    let config = config_with(queries);
+    let instances: Vec<_> = tables.iter().zip(&traces).map(|(air, trace)| StarkInstance { air, trace, public_values: vec![] }).collect();
+    let data = ProverData::from_instances(&config, &instances).map_err(|e| format!("{e:?}"))?;
+    let start = std::time::Instant::now();
+    let proof = prove_batch(&config, &instances, &data).map_err(|e| format!("{e:?}"))?;
+    let took = start.elapsed();
+    let pvs = vec![vec![]; tables.len()];
+    verify_batch(&config, &tables, &proof, &pvs, &data.common).map_err(|e| format!("{e:?}"))?;
+    Ok(took)
+}
+
+#[test]
+fn scalar_multiplications_match_dalek() {
+    use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
+    let mut rng = rand::rng();
+    let (gx, gy) = ed::generator();
+    // x G for random x, then y P for that P: a fixed and a variable base
+    let x: [u8; 32] = Scalar::from_bytes_mod_order(rng.random()).to_bytes();
+    let y: [u8; 32] = Scalar::from_bytes_mod_order(rng.random()).to_bytes();
+    let p_dalek = ED25519_BASEPOINT_POINT * Scalar::from_bytes_mod_order(x);
+    let q_dalek = p_dalek * Scalar::from_bytes_mod_order(y);
+    let affine = |pt: &curve25519_dalek::EdwardsPoint| {
+        let c = pt.compress().to_bytes();
+        let mut yb = c;
+        yb[31] &= 0x7f;
+        let yv = BigUint::from_bytes_le(&yb);
+        (c[31] >> 7, yv)
+    };
+    let (px_sign, py) = affine(&p_dalek);
+    // x of P from the dalek point, via our formulas' own normalisation below
+    let jobs0 = vec![Job { scalar: x, x: gx.clone(), y: gy.clone(), active: true }];
+    let mut counts = ByteCounts::default();
+    let (_, res0) = smul::trace::<F>(&jobs0, &mut counts);
+    let (px, py_ours) = ed::affine(&res0[0]);
+    assert_eq!(py_ours, py, "x G differs from dalek");
+    assert_eq!((px.to_bytes_le()[0] & 1), px_sign, "sign of x differs from dalek");
+    let jobs = vec![jobs0[0].clone(), Job { scalar: y, x: px, y: py_ours, active: true }];
+    let mut counts = ByteCounts::default();
+    let (smul_trace, results) = smul::trace::<F>(&jobs, &mut counts);
+    let (_, qy) = ed::affine(&results[1]);
+    assert_eq!(qy, affine(&q_dalek).1, "y P differs from dalek");
+    let msgs: Vec<Vec<F>> = jobs.iter().zip(&results).map(|(j, r)| smul::message::<F>(j, r)).collect();
+    let (sink, sink_t) = sink_trace(&msgs);
+    let tables = vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink)];
+    let traces = vec![counts.trace::<F>(), smul_trace, sink_t];
+    let took = prove_tables(tables, traces, 4).unwrap();
+    println!("2 scalar multiplications (512 rows x {} columns): proved in {took:?}", smul::WIDTH);
+}
+
+#[test]
+fn a_wrong_scalar_multiplication_is_refused() {
+    let (gx, gy) = ed::generator();
+    let jobs = vec![Job { scalar: [7; 32], x: gx.clone(), y: gy.clone(), active: true }];
+    let mut counts = ByteCounts::default();
+    let (smul_trace, results) = smul::trace::<F>(&jobs, &mut counts);
+    // claim a different result: the sink's message no longer matches what the table sends
+    let mut wrong = results[0].clone();
+    wrong.y[0] ^= 1;
+    let (sink, sink_t) = sink_trace(&[smul::message::<F>(&jobs[0], &results[0])]);
+    // the honest trace proves, so the refusal below is the wrong result's doing
+    prove_tables(vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink)], vec![counts.trace::<F>(), smul_trace.clone(), sink_t], 4).unwrap();
+    let (sink, sink_t) = sink_trace(&[smul::message::<F>(&jobs[0], &wrong)]);
+    let tables = vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink)];
+    let traces = vec![counts.trace::<F>(), smul_trace, sink_t];
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prove_tables(tables, traces, 4)));
+    assert!(!matches!(r, Ok(Ok(_))), "a wrong result verified");
+}
+
+/// The sink's trace: one active row a message, padded to 64 rows (hiding needs more rows than queries x opening points x 8).
+fn sink_trace(msgs: &[Vec<F>]) -> (Sink, RowMajorMatrix<F>) {
+    let width = msgs[0].len() + 1;
+    let mut v = vec![];
+    for m in msgs {
+        v.extend_from_slice(m);
+        v.push(F::ONE);
+    }
+    let rows = msgs.len().next_power_of_two().max(64);
+    v.resize(rows * width, F::ZERO);
+    (Sink(width), RowMajorMatrix::new(v, width))
 }
