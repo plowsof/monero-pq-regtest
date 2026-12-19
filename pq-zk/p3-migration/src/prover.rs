@@ -1,6 +1,6 @@
 //! Proving and checking a migration with the multi-table STARK.
 //!
-//! A proof on the wire: "PQM4", log2 of each table's height (11 bytes, in `airs()` order), the public values (the
+//! A proof on the wire: "PQM4", log2 of each table's height (12 bytes, in `airs()` order), the public values (the
 //! relation's `PublicValues::to_bytes`, 129 bytes), then the batch STARK (bincode).
 
 use p3_air::{Air, AirBuilder, BaseAir, PermutationAirBuilder};
@@ -22,11 +22,11 @@ use crate::pbkdf2::{self, Pbkdf2};
 use crate::sha256::{self, Sha256};
 use crate::smul::{self, ScalarMul};
 
-pub const MAGIC: &[u8; 4] = b"PQM4";
+pub const MAGIC: &[u8; 4] = b"PQM5";
 /// Rows every table has at least: hiding needs more than 2 (8 x 2 opening points + 58 queries) = 148.
 pub const MIN_ROWS: usize = 256;
 const SEED: u64 = 0x5051_4d33;
-const TABLES: usize = 11;
+const TABLES: usize = 12;
 const MIGRATION: usize = TABLES - 1;
 
 #[derive(Clone)]
@@ -69,6 +69,9 @@ pub fn airs(s: &Settings) -> Vec<MigrationAir> {
         MigrationAir::Merkle(Merkle::default()),
         MigrationAir::Smul(ScalarMul::default()),
         MigrationAir::Blake(Blake2s::new(1, MIN_ROWS)),
+        // two SHA-256 tables: KoalaBear's FFTs stop at 2^24 points, so a table has at most 2^20 rows (16384
+        // compressions) at blowup 16, and polyseed needs about 20000
+        MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Pbkdf2(Pbkdf2 { rounds: s.polyseed_rounds }),
         MigrationAir::Migration(MigrationTable::default()),
@@ -149,8 +152,10 @@ pub fn traces(input: &pq_relation::Input, s: &Settings) -> Result<(Vec<RowMajorM
     let (blake_t, _) = blake::trace::<F>(&Blake2s::new(req.blake.len(), MIN_ROWS), &req.blake);
     let (pbkdf2_t, more_sha, _) = pbkdf2::trace::<F>(&Pbkdf2 { rounds: s.polyseed_rounds }, req.pbkdf2.as_ref(), MIN_ROWS, &mut counts, &mut xors);
     let sha_jobs: Vec<sha256::Job> = req.sha.iter().copied().chain(more_sha).collect();
-    let (sha_t, _) = sha256::trace::<F>(&sha_jobs, MIN_ROWS, &mut counts);
-    Ok((vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t, sha_t, pbkdf2_t, mig_t], pvs))
+    let (first, second) = sha_jobs.split_at(sha_jobs.len().div_ceil(2));
+    let (sha_a, _) = sha256::trace::<F>(first, MIN_ROWS, &mut counts);
+    let (sha_b, _) = sha256::trace::<F>(second, MIN_ROWS, &mut counts);
+    Ok((vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t, sha_a, sha_b, pbkdf2_t, mig_t], pvs))
 }
 
 /// Bus messages packed per lookup column: more lowers the proof size (each column is 8 base columns) and raises
@@ -161,7 +166,7 @@ fn lookup_budget() -> usize {
 
 fn prover_data(config: &Config, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
     // the tables that range-check many bytes: leaf, scalar multiplication, PBKDF2, migration
-    let budgets: Vec<usize> = (0..airs.len()).map(|i| match i { 4 => 5, 6 | 9 | MIGRATION => lookup_budget(), _ => 0 }).collect();
+    let budgets: Vec<usize> = (0..airs.len()).map(|i| match i { 4 => 5, 6 | 10 | MIGRATION => lookup_budget(), _ => 0 }).collect();
     Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, crate::config::LOG_BLOWUP).map_err(|e| format!("{e:?}"))?)
 }
 
@@ -179,6 +184,9 @@ pub fn prove_with(input: &pq_relation::Input, queries: usize) -> Result<Vec<u8>,
 pub fn prove_settings(input: &pq_relation::Input, s: &Settings) -> Result<Vec<u8>, String> {
     let queries = s.queries;
     let (traces, pvs) = traces(input, s)?;
+    if traces.iter().any(|t| t.height() > 1 << 20) {
+        return Err("a table is past 2^20 rows, the most KoalaBear's FFTs take at blowup 16".into());
+    }
     let airs = airs(s);
     let fixed = config_seeded(queries, Some(SEED));
     let degrees: Vec<usize> = traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) + 1).collect();
@@ -209,7 +217,7 @@ pub fn verify_settings(bytes: &[u8], s: &Settings) -> Result<PublicValues, Strin
         return Err("not a migration proof".into());
     }
     let logs = &bytes[4..4 + TABLES];
-    if logs.iter().any(|&l| !(8..=24).contains(&l)) {
+    if logs.iter().any(|&l| !(8..=20).contains(&l)) {
         return Err("bad table height".into());
     }
     let pv_bytes = &bytes[4 + TABLES..head];
