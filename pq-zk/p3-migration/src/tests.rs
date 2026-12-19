@@ -12,6 +12,7 @@ use crate::config::{config_with, F};
 use crate::field25519::{self, LIMBS, MUL_COLS};
 use crate::smul::{self, Job, ScalarMul};
 use crate::ed;
+use crate::blake;
 use crate::keccak::{self, Hasher, KeccakPerm};
 use num_bigint::BigUint;
 
@@ -71,6 +72,7 @@ enum Table {
     Leaf(LeafHash),
     Merkle(Merkle<F>),
     H2p(H2pTest),
+    Blake(blake::Blake2s),
 }
 
 impl BaseAir<F> for Table {
@@ -86,6 +88,7 @@ impl BaseAir<F> for Table {
             Table::Leaf(t) => <LeafHash as BaseAir<F>>::width(t),
             Table::Merkle(t) => <Merkle<F> as BaseAir<F>>::width(t),
             Table::H2p(t) => <H2pTest as BaseAir<F>>::width(t),
+            Table::Blake(t) => <blake::Blake2s as BaseAir<F>>::width(t),
         }
     }
     fn num_periodic_columns(&self) -> usize {
@@ -134,6 +137,7 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
             Table::Leaf(t) => t.eval(builder),
             Table::Merkle(t) => t.eval(builder),
             Table::H2p(t) => t.eval(builder),
+            Table::Blake(t) => t.eval(builder),
         }
     }
 }
@@ -469,4 +473,20 @@ fn hash_to_point_matches_crypto_ops() {
     let tables = vec![Table::Bytes(ByteTable), Table::H2p(table), Table::Sink(Sink(sink.0, "h2p"))];
     let took = prove_tables(tables, vec![counts.trace::<F>(), t, sink_t], 4).unwrap();
     println!("{} hashes to point ({} columns): proved in {took:?}", inputs.len(), table.0);
+}
+
+#[test]
+fn blake2s_amount_commitment_matches_the_relation() {
+    let mut rng = rand::rng();
+    let r: [u8; 32] = rng.random();
+    let amount: u64 = rng.random();
+    let words = |b: &[u8; 32]| -> [u32; 8] { core::array::from_fn(|i| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap())) };
+    let job = blake::Job { tag: 3, c: [amount as u32, (amount >> 32) as u32, 0], a: words(&r), b: [0; 8] };
+    let (t, digests) = blake::trace::<F>(&[job], 64);
+    let got: Vec<u8> = digests[0].iter().flat_map(|w| w.to_le_bytes()).collect();
+    assert_eq!(got, pq_relation::transfer::amount_commitment(amount, &r).to_vec());
+    let (sink, sink_t) = sink_trace(&[blake::message::<F>(&job, &digests[0])]);
+    let tables = vec![Table::Blake(blake::Blake2s), Table::Sink(Sink(sink.0, blake::BUS))];
+    let took = prove_tables(tables, vec![t, sink_t], 4).unwrap();
+    println!("a BLAKE2s amount commitment: proved in {took:?}");
 }

@@ -18,6 +18,7 @@ p3-dft = { version = "0.9.0-rc.2", features = ["parallel"] }
 p3-field = "0.9.0-rc.2"
 p3-fri = "0.9.0-rc.2"
 p3-koala-bear = "0.9.0-rc.2"
+pq-blake2s-air = { path = "../blake2s-air" }
 p3-keccak-air = "0.9.0-rc.2"
 p3-lookup = "0.9.0-rc.2"
 keccak = "0.1"
