@@ -43,7 +43,8 @@ The proof side follows the sketch closely. The key exchange and spend authorizat
 **Hash:** BLAKE2s for everything inside the transaction proofs (tree, commitments, key images, FRI and Merkle
 commitments, transcript). Blake2b only for the wallet's own derivations outside the proofs, as in Jamtis. The one
 place Poseidon is left is SP1, which still makes the migration proofs; it goes when our own migration STARK
-([pq-zk/p3-migration](pq-zk/p3-migration), BLAKE2s, SHA-256 and Keccak tables) is finished and wired in. What
+([pq-zk/p3-migration](pq-zk/p3-migration): BLAKE2s, Keccak, SHA-256, SHA-512 and secp256k1 tables; it proves every
+seed scheme SP1 does, about 17 MB a proof for now) is finished and wired in. What
 BLAKE2s costs against Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 
 ## Where the wallet departs from Jamtis-383
