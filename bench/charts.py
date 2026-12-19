@@ -174,14 +174,21 @@ FCMP_TX = 6233 + 1024
 # BLAKE2s recursion is not built. Block proof: the table that does one transaction proof's 9,447 checking
 # compressions came to 526-553 KB (blake2s-block-cost.txt); 600 KB a block is assumed. Day proof: 1 MB a day assumed.
 B2_BLOCK_PROOF, B2_DAY_PROOF = 600e3, 1e6
+# FCMP++ with Jamtis-383 is not built anywhere: estimated from the measured FCMP++ transaction (fcmp-sizes.txt, 1 in,
+# 2 out). Its bytes that are not curve elements: per output a 3 B view tag, 8 B encrypted amount and 16 B tag, plus fee
+# and headers, about 80 B; Jamtis-383 enotes carry the same 3 + 8 + 16 B. Every curve point and scalar becomes 48 B
+# instead of 32 (Helios-383 and M-383, Jamtis-383 section 3.3), with the same number of them.
+FCMP_PLAIN = 80
+FCMP383_TX = (FCMP_TX - FCMP_PLAIN) * 48 / 32 + FCMP_PLAIN
 
 
 def chain_growth_blake2s():
     years = [y / 4 for y in range(0, 21)]
     lines = [("FCMP-PQ, proof in every tx", per_year(B2_TX), EVERY, "-", 0),
              ("FCMP-PQ, one proof per block (estimate)", per_year(NOTES + B2_STATEMENT, B2_BLOCK_PROOF), BLOCK,
-              (0, (4, 2.5)), 0),
-             ("FCMP++ and Carrot (stressnet build)", per_year(FCMP_TX), "#7c3aed", "-", 0),
+              (0, (4, 2.5)), 9),
+             ("FCMP++ and Jamtis-383 (estimate)", per_year(FCMP383_TX), "#7c3aed", (0, (4, 2.5)), -5),
+             ("FCMP++ and Carrot (stressnet build)", per_year(FCMP_TX), "#a78bfa", "-", -6),
              ("Monero today", YEAR_TODAY, TODAY, "-", 7),
              ("FCMP-PQ, one proof per day (estimate)", per_year(NOTES + B2_STATEMENT) + 365 * B2_DAY_PROOF, RANGE,
               (0, (4, 2.5)), -7)]
@@ -208,11 +215,11 @@ def chain_growth_blake2s():
     fig.text(0.012, 0.97, "Full node size with BLAKE2s proofs (no Poseidon), today's volume", fontsize=13.5,
              fontweight="bold", va="top")
     fig.text(0.012, 0.905, "Log scale. FCMP-PQ = STARK membership + Jamtis-383 wallet with X-Wing. Solid: measured.\nDashed: BLAKE2s block "
-             "and day proofs are not built yet: 600 KB a block, 1 MB a day assumed; notes and statement measured.", fontsize=10, color=TEXT2, va="top")
+             "and day proofs, and FCMP++ on 383-bit curves, are not built: see FCMP-PQ.md for how each is estimated.", fontsize=10, color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. All 1 in -> 2 out.\n"
-             "FCMP-PQ: 427 KB a transaction as monerod took it (blake2s-e2e.txt); notes 1,158 B, statement 232 B. "
-             "FCMP++: fcmp-sizes.sh.", fontsize=8.5, color=TEXT2)
-    fig.subplots_adjust(left=0.1, right=0.53, top=0.84, bottom=0.12)
+             "FCMP-PQ: 427 KB a transaction as monerod took it (blake2s-e2e.txt). FCMP++: fcmp-sizes.txt;\n"
+             "with Jamtis-383: the same transaction with every curve point and scalar at 48 B instead of 32.", fontsize=8.5, color=TEXT2)
+    fig.subplots_adjust(left=0.1, right=0.53, top=0.84, bottom=0.15)
     fig.savefig(os.path.join(OUT, "chain-growth-blake2s.png"), facecolor="white")
     plt.close(fig)
 
