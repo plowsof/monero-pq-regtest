@@ -29,6 +29,7 @@ rand = { version = "0.10.1", features = ["std_rng", "thread_rng"] }
 
 [dev-dependencies]
 curve25519-dalek = "4"
+pq-relation = { path = "../relation" }
 tiny-keccak = { version = "2", features = ["keccak"] }
 
 [profile.release]

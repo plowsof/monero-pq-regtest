@@ -5,6 +5,8 @@ pub mod config;
 pub mod ed;
 pub mod field25519;
 pub mod keccak;
+pub mod leaf;
+pub mod merkle;
 pub mod smul;
 
 #[cfg(test)]

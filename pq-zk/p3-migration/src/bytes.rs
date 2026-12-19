@@ -72,3 +72,59 @@ pub fn send<AB: InteractionBuilder>(builder: &mut AB, values: &[AB::Expr]) {
         builder.push_interaction(BUS, [pair[0].clone(), y], 1);
     }
 }
+
+pub const XOR_BUS: &str = "xor";
+
+/// The XOR table: every (x, y, x ^ y) for bytes x and y once, and how many times each was asked for.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct XorTable;
+
+impl<F: Field> BaseAir<F> for XorTable {
+    fn width(&self) -> usize {
+        1
+    }
+    fn preprocessed_trace(&self) -> Option<RowMajorMatrix<F>> {
+        let mut v = F::zero_vec(ROWS * 3);
+        for i in 0..ROWS {
+            let (x, y) = (i & 0xff, i >> 8);
+            v[3 * i] = F::from_u64(x as u64);
+            v[3 * i + 1] = F::from_u64(y as u64);
+            v[3 * i + 2] = F::from_u64((x ^ y) as u64);
+        }
+        Some(RowMajorMatrix::new(v, 3))
+    }
+    fn preprocessed_width(&self) -> usize {
+        3
+    }
+    fn preprocessed_next_row_columns(&self) -> Vec<usize> {
+        vec![]
+    }
+}
+
+impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for XorTable {
+    fn eval(&self, builder: &mut AB) {
+        let pre = builder.preprocessed();
+        let (x, y, z) = (pre.current(0).unwrap(), pre.current(1).unwrap(), pre.current(2).unwrap());
+        let m = builder.main().current(0).unwrap();
+        builder.push_interaction(XOR_BUS, [x.into(), y.into(), z.into()], Count::provided(-m.into()));
+    }
+}
+
+/// Counts the XORs other tables ask for.
+#[derive(Clone)]
+pub struct XorCounts(pub Vec<u32>);
+
+impl Default for XorCounts {
+    fn default() -> Self {
+        Self(vec![0; ROWS])
+    }
+}
+
+impl XorCounts {
+    pub fn add(&mut self, x: u8, y: u8) {
+        self.0[x as usize | (y as usize) << 8] += 1;
+    }
+    pub fn trace<F: Field>(&self) -> RowMajorMatrix<F> {
+        RowMajorMatrix::new(self.0.iter().map(|&m| F::from_u64(m as u64)).collect(), 1)
+    }
+}

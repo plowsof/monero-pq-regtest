@@ -5,7 +5,9 @@ use p3_lookup::InteractionBuilder;
 use p3_matrix::dense::RowMajorMatrix;
 use rand::RngExt;
 
-use crate::bytes::{self, ByteCounts, ByteTable};
+use crate::bytes::{self, ByteCounts, ByteTable, XorCounts, XorTable};
+use crate::leaf::{self, LeafHash};
+use crate::merkle::{self, Merkle};
 use crate::config::{config_with, F};
 use crate::field25519::{self, LIMBS, MUL_COLS};
 use crate::smul::{self, Job, ScalarMul};
@@ -65,6 +67,9 @@ enum Table {
     Sink(Sink),
     Perm(KeccakPerm),
     Hasher(Hasher),
+    Xor(XorTable),
+    Leaf(LeafHash),
+    Merkle(Merkle<F>),
 }
 
 impl BaseAir<F> for Table {
@@ -76,29 +81,36 @@ impl BaseAir<F> for Table {
             Table::Sink(t) => <Sink as BaseAir<F>>::width(t),
             Table::Perm(t) => <KeccakPerm as BaseAir<F>>::width(t),
             Table::Hasher(t) => <Hasher as BaseAir<F>>::width(t),
+            Table::Xor(t) => <XorTable as BaseAir<F>>::width(t),
+            Table::Leaf(t) => <LeafHash as BaseAir<F>>::width(t),
+            Table::Merkle(t) => <Merkle<F> as BaseAir<F>>::width(t),
         }
     }
     fn num_periodic_columns(&self) -> usize {
         match self {
             Table::Smul(t) => <ScalarMul<F> as BaseAir<F>>::num_periodic_columns(t),
+            Table::Merkle(t) => <Merkle<F> as BaseAir<F>>::num_periodic_columns(t),
             _ => 0,
         }
     }
     fn periodic_columns(&self) -> std::borrow::Cow<'_, [Vec<F>]> {
         match self {
             Table::Smul(t) => t.periodic_columns(),
+            Table::Merkle(t) => t.periodic_columns(),
             _ => std::borrow::Cow::Owned(vec![]),
         }
     }
     fn preprocessed_trace(&self) -> Option<RowMajorMatrix<F>> {
         match self {
             Table::Bytes(t) => t.preprocessed_trace(),
+            Table::Xor(t) => t.preprocessed_trace(),
             _ => None,
         }
     }
     fn preprocessed_width(&self) -> usize {
         match self {
             Table::Bytes(t) => <ByteTable as BaseAir<F>>::preprocessed_width(t),
+            Table::Xor(t) => <XorTable as BaseAir<F>>::preprocessed_width(t),
             _ => 0,
         }
     }
@@ -116,6 +128,9 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
             Table::Sink(t) => t.eval(builder),
             Table::Perm(t) => t.eval(builder),
             Table::Hasher(t) => t.eval(builder),
+            Table::Xor(t) => t.eval(builder),
+            Table::Leaf(t) => t.eval(builder),
+            Table::Merkle(t) => t.eval(builder),
         }
     }
 }
@@ -312,4 +327,62 @@ fn keccak_blocks_match_monero_keccak() {
     let traces = vec![counts.trace::<F>(), perm_t, hasher_t, sink_t];
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prove_tables(tables, traces, 4)));
     assert!(!matches!(r, Ok(Ok(_))), "a wrong digest verified");
+}
+
+fn to_f(b: &[u8]) -> Vec<F> {
+    b.iter().map(|&v| F::from_u8(v)).collect()
+}
+
+#[test]
+fn leaf_and_merkle_path_match_the_relation() {
+    let mut rng = rand::rng();
+    let l = pq_relation::LegacyOutput {
+        owner_commitment: rng.random(),
+        amount_commitment: rng.random(),
+        amount_commitment_valid: true,
+        open_amount: 0,
+        open_amount_valid: false,
+        tx_key: rng.random(),
+        tx_key_valid: true,
+        tx_aux_key: [0; 32],
+        tx_aux_key_valid: false,
+        index: 3,
+        encrypted_amount: rng.random(),
+        encrypted_amount_valid: true,
+        encrypted_mask_long: [0; 32],
+        encrypted_amount_long: [0; 32],
+        encrypted_mask_and_amount_long_valid: false,
+    };
+    let bytes_ = pq_relation::leaf_bytes(&l);
+    assert_eq!(bytes_.len(), 7 + leaf::CONTENT);
+    let content: [u8; leaf::CONTENT] = bytes_[7..].try_into().unwrap();
+    let (digest, _) = leaf::hash(&content);
+    assert_eq!(digest, pq_relation::leaf_hash(&l));
+    let index: u64 = rng.random::<u32>() as u64;
+    let siblings: Vec<[u8; 32]> = (0..merkle::DEPTH).map(|_| rng.random()).collect();
+    let root = pq_relation::merkle_root_from_path(digest, index, &siblings).unwrap();
+
+    let mut counts = ByteCounts::default();
+    let mut xors = XorCounts::default();
+    let (leaf_t, mut perms) = leaf::trace::<F>(&[content], 64, &mut counts, &mut xors);
+    let (merkle_t, blocks, roots) = merkle::trace::<F>(&[merkle::Path { leaf: digest, index, siblings }], 64);
+    assert_eq!(roots[0], root);
+    let (hasher_t, inputs, _) = keccak::hasher_trace::<F>(&blocks, 64, &mut counts);
+    perms.extend(inputs);
+    let perm_t = keccak::perm_trace::<F>(&perms, 64);
+    let (leaf_sink, leaf_sink_t) = sink_trace(&[to_f(&[&content[..], &digest[..]].concat())]);
+    let (root_sink, root_sink_t) = sink_trace(&[to_f(&[digest, root].concat())]);
+    let tables = vec![
+        Table::Bytes(ByteTable),
+        Table::Xor(XorTable),
+        Table::Perm(KeccakPerm),
+        Table::Hasher(Hasher),
+        Table::Leaf(LeafHash),
+        Table::Merkle(Merkle::default()),
+        Table::Sink(Sink(leaf_sink.0, leaf::BUS)),
+        Table::Sink(Sink(root_sink.0, merkle::BUS)),
+    ];
+    let traces = vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, leaf_sink_t, root_sink_t];
+    let took = prove_tables(tables, traces, 4).unwrap();
+    println!("a leaf and a 32-level path ({} permutations): proved in {took:?}", perms.len());
 }
