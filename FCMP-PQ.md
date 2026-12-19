@@ -73,31 +73,35 @@ tried here yet.
 
 ## Sizes and chain growth
 
-With block proofs folded into one proof a day, FCMP-PQ grows the chain by about 17 GB a year, against 28 GB for
-Monero today. Proofs travel in the mempool but are not kept.
+With BLAKE2s everywhere, a transaction is 427 KB as monerod accepts it. Kept in every transaction, that grows the
+chain by 4.7 TB a year. Folding the proofs into one proof a day would bring it to about 16 GB a year, under today's
+28 GB, but BLAKE2s block and day proofs are not built yet, so those rows are estimates.
+
+![Full node size with BLAKE2s proofs](bench/charts/chain-growth-blake2s.png)
 
 Volume is today's mainnet held flat: 30,347 transactions a day, about 42 a block. A transaction is 1 in, 2 out.
 
 | design | relayed per transaction | kept per transaction | chain growth a year | source |
 |---|---|---|---|---|
 | Monero today (CLSAG ring 16 + Bulletproofs+) | 1.5 KB | 1.5 KB | 28 GB | measured |
-| FCMP++ and Carrot | 7.1 KB | 7.1 KB | about 80 GB | measured on the stressnet release v0.19.0.0-beta.3.1 with its own transaction-building test ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh)): 6,233 B at 4 tree layers, plus 1,024 B of membership proof for the 6 layers mainnet needs |
-| FCMP-PQ, proof kept in every transaction | 269 KB | 269 KB | 3.0 TB | measured |
-| FCMP-PQ, one proof per block | 269 KB | 18.8 KB | 208 GB | computed from measured sizes |
-| FCMP-PQ, one proof per day | 269 KB | 1.5 KB | **17 GB** | computed from measured sizes |
-| #167 notes (X448 + MIKE) in place of X-Wing, one proof per day | about 268 KB | about 0.6 KB | about 6.5 GB | estimate: 136 B a transaction + 55 B an output, instead of 1,158 B |
+| FCMP++ and Carrot | 7.3 KB | 7.3 KB | about 80 GB | measured on the stressnet release v0.19.0.0-beta.3.1 with its own transaction-building test ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh)): 6,233 B at 4 tree layers, plus 1,024 B of membership proof for the 6 layers mainnet needs |
+| FCMP-PQ, proof kept in every transaction (no block or day proofs) | 427 KB | 427 KB | **4.7 TB** | measured: monerod took two transfers of 426,698 and 427,690 B in the full regtest test ([blake2s-e2e.txt](bench/results/blake2s-e2e.txt)) |
+| FCMP-PQ, one proof per block | 427 KB | about 15.6 KB | about 173 GB | estimate: notes and statement measured (1,390 B), block proof assumed 600 KB |
+| FCMP-PQ, one proof per day | 427 KB | about 1.4 KB | **about 16 GB** | estimate: notes and statement measured, day proof assumed 1 MB |
+| #167 notes (X448 + MIKE) in place of X-Wing, one proof per day | about 426 KB | about 0.5 KB | about 6 GB | estimate: 136 B a transaction + 55 B an output, instead of 1,158 B |
+
+The 600 KB block proof is a guess from [blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt), where one
+transaction proof's checking work, proven on its own, came to 526-553 KB. The Poseidon2 version had both proofs
+built and measured: 728 KB a block and 723 KB a day.
 
 The FCMP++ figure and the FCMP-PQ rows count 1-in, 2-out transactions only. The 28 GB for today is mainnet's real
-growth, with its real mix of shapes; 1-in, 2-out transactions alone would give about 17 GB. FCMP++ at 2 in, 2 out is
-8.3 KB at 4 layers, 9.1 KB at 7. Its membership proof took 0.8 s to make for 1 input and 1.9 s for 2 (EPYC 7452, one
-thread, 4 layers).
+growth, with its real mix of shapes; 1-in, 2-out transactions alone would give about 17 GB.
 
 What stays on chain per transaction in the day-proof design is public data: the notes (1,158 B, mostly the ML-KEM
-ciphertext), key images, output commitments and fee. The proofs come to about 24 B a transaction.
+ciphertext), the key image, the output commitments, the fee and the root (232 B, all 32-byte values).
 
-Relay is the cost that stays: a 269 KB transaction is about 180 times today's and does not fit Tor or I2P message
-limits. Mempool bundles (several transactions proven together) cut relay to about a quarter. Transaction relay v2,
-now in Monero's master, also changes these numbers and has not been simulated yet.
+Relay is the cost that stays: a 427 KB transaction is about 280 times today's and does not fit Tor or I2P message
+limits. Transaction relay v2, now in Monero's master, changes these numbers and has not been simulated yet.
 
 ## Soundness and proving cost
 

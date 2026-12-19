@@ -1,0 +1,16 @@
+PQ proof of concept with SP1 STARK proofs (compressed), 2026-12-18, 128 CPUs, 503 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB proof (zstd)    raw bytes
+path 3 seed, polyseed, coinbase (execute only)   14424164     12712         -        -            -            -
+path 3 seed, cake, coinbase (execute only)       658121     12130         -        -            -            -
+path 3 seed, trezor, coinbase (execute only)     632188     12051         -        -            -            -
+path 3 seed, mymonero, coinbase (execute only)     619353     12180         -        -            -            -
+path 3 seed, ledger, coinbase (execute only)     619071     12108         -        -            -            -
+path 3 seed (default wallet), RingCT, 2 in one proof    1373920         -      76.3     27.0       790991      1272832
+path 3 seed, polyseed, coinbase, 1 in one proof   14428861         -     159.0     67.7       794049      1272735
+path 3 seed, cake, coinbase, 1 in one proof      662818         -      93.2     30.4       790645      1272735
+path 2 spend + view key, 1 in one proof          616491         -      71.1     27.2       790344      1272735
+path 1 spend key, 1 in one proof                 619989         -      71.7     27.3       789680      1272735
+path 2 spend + view key, 8 in one proof         4878260         -      95.2     35.7       790738      1273414
+PQ transfer, 1 in -> 2 out                            0         -       0.4      0.5       426698       426698
+PQ transfer, 1 in -> 2 out                            0         -       0.3      0.5       427690       427690
