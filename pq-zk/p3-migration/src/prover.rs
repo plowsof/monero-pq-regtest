@@ -108,6 +108,9 @@ pub fn traces(input: &pq_relation::Input) -> Result<(Vec<RowMajorMatrix<F>>, Vec
     let mut counts = ByteCounts::default();
     let mut xors = XorCounts::default();
     let (_, mig_t, pvs, req) = migration::trace::<F>(input, &mut counts)?;
+    for &(a, b) in &req.xors {
+        xors.add(a, b);
+    }
     let (leaf_t, mut perms) = leaf::trace::<F>(&[req.leaf], MIN_ROWS, &mut counts, &mut xors);
     let (merkle_t, mut blocks, _) = merkle::trace::<F>(&[req.path], MIN_ROWS);
     blocks.extend_from_slice(&req.blocks);

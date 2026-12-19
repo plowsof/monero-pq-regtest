@@ -1,5 +1,5 @@
-//! The migration table: one row a migration, checking the relation's equations for a spend-key migration (path
-//! 0) against the other tables through their buses.
+//! The migration table: one row a migration, checking the relation's equations against the other tables through
+//! their buses.
 //!
 //! 1. membership: the row sends its leaf content to the leaf hash, and (leaf, root) to the Merkle table, the root
 //!    being the public legacy root.
@@ -7,6 +7,7 @@
 //! 3. key image: P = hash_to_point(Keccak(owner commitment)), and (8 x) P compressed is the public key image.
 //!    (8 x) P = x (8 P), the Hp of crypto-ops; 8 x fits 256 bits because x < 2^253.
 //! 4. amount: the open amount if the leaf has one, else z G + a H compressed is the leaf's amount commitment.
+//! 5-10. paths 1 and 2: see `scan`.
 //! 11. the new output's amount commitment is H(AMOUNT; r, a), through the BLAKE2s table.
 //!
 //! Only the first row is active; the public values are the relation's, one byte each.
@@ -20,6 +21,7 @@ use p3_matrix::dense::RowMajorMatrix;
 use crate::bytes::{self, ByteCounts};
 use crate::ed::{self, Eval, Fe, Ops, Point, Witness};
 use crate::field25519::LIMBS;
+use crate::scan::{self, Hints, Msg, RowIn};
 use crate::{blake, keccak, leaf, merkle, smul};
 
 /// The point H of the amount commitments.
@@ -68,6 +70,7 @@ struct Checked<T> {
     kt: Fe<T>,
     enc_ki: Fe<T>,
     enc_c: Fe<T>,
+    msgs: Vec<Msg<T>>,
 }
 
 fn point<T: Clone>(v: &[T]) -> Point<T> {
@@ -75,7 +78,17 @@ fn point<T: Clone>(v: &[T]) -> Point<T> {
 }
 
 /// The field work of a row, the same for the trace and the AIR.
-fn row_ops<O: Ops>(o: &mut O, ki_d: &Fe<O::T>, out_g: &Point<O::T>, out_ki: &Point<O::T>, out_ah: &Point<O::T>, out_zg: &Point<O::T>) -> Checked<O::T> {
+#[allow(clippy::too_many_arguments)]
+fn row_ops<O: Ops>(
+    o: &mut O,
+    ki_d: &Fe<O::T>,
+    out_g: &Point<O::T>,
+    out_ki: &Point<O::T>,
+    out_ah: &Point<O::T>,
+    out_zg: &Point<O::T>,
+    rin: &RowIn<O::T>,
+    hints: Option<&Hints>,
+) -> Checked<O::T> {
     let enc_g = ed::compress(o, out_g);
     let (ax, ay) = ed::hash_to_point(o, ki_d);
     let axy = o.mul(&ax, &ay);
@@ -84,7 +97,8 @@ fn row_ops<O: Ops>(o: &mut O, ki_d: &Fe<O::T>, out_g: &Point<O::T>, out_ki: &Poi
     let enc_ki = ed::compress(o, out_ki);
     let c = ed::add_full(o, out_ah, out_zg);
     let enc_c = ed::compress(o, &c);
-    Checked { enc_g, ax, ay, kt, enc_ki, enc_c }
+    let msgs = scan::scan_ops(o, rin, hints);
+    Checked { enc_g, ax, ay, kt, enc_ki, enc_c, msgs }
 }
 
 /// Columns the field work takes.
@@ -95,7 +109,9 @@ pub fn ops_width() -> usize {
     let id = ed::identity();
     let mut d = vec![0i64; 32];
     d[0] = 1;
-    row_ops(&mut o, &d, &id, &id, &id, &id);
+    let z = |n: usize| vec![0i64; n];
+    let rin = RowIn { active: 0, path: 0, content: z(leaf::CONTENT), flags: z(6), x: z(32), mask: z(32), amount: z(8) };
+    row_ops(&mut o, &d, &id, &id, &id, &id, &rin, Some(&Hints::default()));
     o.pos
 }
 
@@ -149,7 +165,6 @@ impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Mi
         for i in 0..PUBLIC_VALUES {
             builder.when_first_row().assert_eq(row[PUB + i], pv[i].clone());
         }
-        builder.assert_zero(pv[PV_PATH].clone());
 
         // bytes
         let mut sent = e(CONTENT..LEAF_D);
@@ -180,10 +195,24 @@ impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Mi
         let ki_d = e(KI_D..OUT_G);
         let (out_g, out_ki, out_ah, out_zg) =
             (point(&e(OUT_G..OUT_KI)), point(&e(OUT_KI..OUT_AH)), point(&e(OUT_AH..OUT_ZG)), point(&e(OUT_ZG..FLAG_BITS)));
+        let rin = RowIn {
+            active: active.clone(),
+            path: x(PUB + PV_PATH),
+            content: e(CONTENT..LEAF_D),
+            flags: bits.clone(),
+            x: e(X..S8),
+            mask: e(MASK..RPQ),
+            amount: e(AMOUNT..MASK),
+        };
         let c = {
             let mut o = Eval { builder: &mut *builder, cols: &row[OPS..], pos: 0 };
-            row_ops(&mut o, &ki_d, &out_g, &out_ki, &out_ah, &out_zg)
+            row_ops(&mut o, &ki_d, &out_g, &out_ki, &out_ah, &out_zg, &rin, None)
         };
+        // the row asks the Keccak and scalar multiplication tables (they send), and sends to the XOR table
+        for m in c.msgs {
+            let count = if m.bus == crate::bytes::XOR_BUS { m.gate } else { -m.gate };
+            builder.push_interaction(m.bus, m.fields, Count::bounded(count, 1));
+        }
 
         // 2. ownership, 3. key image
         for i in 0..32 {
@@ -244,6 +273,7 @@ pub struct Requests {
     pub blocks: Vec<[u8; keccak::RATE]>,
     pub smul: Vec<smul::Job>,
     pub blake: Vec<blake::Job>,
+    pub xors: Vec<(u8, u8)>,
 }
 
 fn reduce(b: &[u8; 32]) -> [u8; 32] {
@@ -255,9 +285,7 @@ fn reduce(b: &[u8; 32]) -> [u8; 32] {
 pub fn trace<F: Field>(input: &pq_relation::Input, counts: &mut ByteCounts) -> Result<(MigrationTable, RowMajorMatrix<F>, Vec<F>, Requests), String> {
     let st = &input.statement;
     let w = &input.witness;
-    if st.path != pq_relation::PATH_SPEND_KEY {
-        return Err("only path 0 (spend key) is in the migration STARK so far".into());
-    }
+    let hints = hints::<F>(input)?;
     let table = MigrationTable::default();
     let width = table.width;
     let rows = 256;
@@ -314,6 +342,9 @@ pub fn trace<F: Field>(input: &pq_relation::Input, counts: &mut ByteCounts) -> R
         *p = F::from_u8(*b);
     }
 
+    let mut blocks = vec![block];
+    let mut xors = vec![];
+    let mut scan_jobs = vec![];
     let mut v = F::zero_vec(rows * width);
     for (r, row) in v.chunks_mut(width).enumerate() {
         let active = r == 0;
@@ -354,8 +385,33 @@ pub fn trace<F: Field>(input: &pq_relation::Input, counts: &mut ByteCounts) -> R
         sent.push(8 * x[31]);
         counts.add(&sent);
         let ki_l = ki_d.map(|b| b as i64).to_vec();
+        let l = |b: &[u8]| b.iter().map(|&v| v as i64).collect::<Vec<i64>>();
+        let rin = RowIn {
+            active: active as i64,
+            path: st.path as i64,
+            content: l(&content),
+            flags: (0..6).map(|i| ((content[FLAGS] >> i) & 1) as i64).collect(),
+            x: l(&x),
+            mask: l(&w.amount_mask),
+            amount: l(&amount),
+        };
         let mut o = Witness { row: &mut row[OPS..], pos: 0, counts };
-        let c = row_ops(&mut o, &ki_l, &outs[0], &outs[1], &outs[2], &outs[3]);
+        let c = row_ops(&mut o, &ki_l, &outs[0], &outs[1], &outs[2], &outs[3], &rin, Some(&hints));
+        if active {
+            for m in c.msgs.iter().filter(|m| m.gate == 1) {
+                let f = &m.fields;
+                match m.bus {
+                    keccak::BUS => blocks.push(f[..keccak::RATE].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap()),
+                    crate::bytes::XOR_BUS => xors.push((f[0] as u8, f[1] as u8)),
+                    smul::BUS => {
+                        let big = |v: &[i64]| crate::field25519::value(v).to_biguint().unwrap() % crate::field25519::modulus();
+                        let scalar: [u8; 32] = f[..32].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap();
+                        scan_jobs.push(smul::Job { scalar, x: big(&f[32..64]), y: big(&f[64..96]), active: true });
+                    }
+                    b => return Err(format!("unexpected bus {b}")),
+                }
+            }
+        }
         if active {
             let bytes_of = |f: &Fe<i64>| f.iter().map(|&v| v as u8).collect::<Vec<u8>>();
             if bytes_of(&c.enc_g) != owner {
@@ -372,9 +428,51 @@ pub fn trace<F: Field>(input: &pq_relation::Input, counts: &mut ByteCounts) -> R
     let requests = Requests {
         leaf: content,
         path: merkle::Path { leaf: leaf_d, index: w.leaf_index, siblings: w.merkle_path.clone() },
-        blocks: vec![block],
-        smul: jobs,
+        blocks,
+        smul: jobs.into_iter().chain(scan_jobs).collect(),
         blake: vec![bjob],
+        xors,
     };
     Ok((table, RowMajorMatrix::new(v, width), pvs, requests))
+}
+
+/// What paths 1 and 2 need beyond the row's columns.
+fn hints<F: Field>(input: &pq_relation::Input) -> Result<Hints, String> {
+    let st = &input.statement;
+    let w = &input.witness;
+    let l = &w.output;
+    let mut h = Hints::default();
+    if st.path == pq_relation::PATH_SPEND_KEY {
+        return Ok(h);
+    }
+    h.p1 = st.path == pq_relation::PATH_SPEND_KEY_AND_VIEW_KEY;
+    h.p2 = st.path == pq_relation::PATH_SEED;
+    if !h.p1 && !h.p2 {
+        return Err("unknown path".into());
+    }
+    h.use_tx = w.tx_key_used;
+    h.use_aux = w.tx_aux_key_used;
+    let r = if h.use_tx { l.tx_key } else { l.tx_aux_key };
+    let (rx, ry) = scan::decompress_native(&r).ok_or("R is not a point")?;
+    h.view = w.view_secret_key;
+    let v = BigUint::from_bytes_le(&reduce(&w.view_secret_key));
+    let v8 = crate::field25519::to_bytes::<32>(&(v * BigUint::from(8u8)));
+    let mut scratch = ByteCounts::default();
+    h.smul_out = smul::trace::<F>(&[smul::Job { scalar: v8, x: rx, y: ry, active: true }], &mut scratch).1.remove(0);
+    if h.p2 {
+        h.s = w.address_secret_key;
+        h.major_minor[..4].copy_from_slice(&w.subaddress_major.to_le_bytes());
+        h.major_minor[4..].copy_from_slice(&w.subaddress_minor.to_le_bytes());
+        use pq_relation::kdf;
+        match w.key_derivation_scheme {
+            kdf::LEDGER | kdf::WALLET2_ELECTRUM_HASHED => h.keccak_seed = true,
+            kdf::MYMONERO => h.mymonero = true,
+            s => return Err(format!("key derivation scheme {} is not in the migration STARK yet", kdf::scheme_name(s))),
+        }
+        if w.seed_derived.len() > 32 {
+            return Err("seed bytes too long".into());
+        }
+        h.seed[..w.seed_derived.len()].copy_from_slice(&w.seed_derived);
+    }
+    Ok(h)
 }

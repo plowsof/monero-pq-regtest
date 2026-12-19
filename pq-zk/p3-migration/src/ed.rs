@@ -11,7 +11,7 @@ use p3_field::{Field, PrimeCharacteristicRing};
 use p3_lookup::InteractionBuilder;
 
 use crate::bytes::ByteCounts;
-use crate::field25519::{self, limbs_of, modulus, p_limbs, LIMBS, MUL_COLS};
+use crate::field25519::{self, limbs_of, modulus, p_limbs, Modulus, LIMBS, MUL_COLS};
 
 pub type Fe<T> = Vec<T>;
 
@@ -38,6 +38,10 @@ pub trait Ops {
     fn tconst(&self, v: i64) -> Self::T;
     /// A bit's value when generating the trace; None in the AIR.
     fn bit_value(&self, b: &Self::T) -> Option<bool>;
+    /// A small value when generating the trace; None in the AIR.
+    fn t_int(&self, t: &Self::T) -> Option<i64>;
+    /// Sends values that must be bytes to the byte table.
+    fn range_bytes(&mut self, v: &[Self::T]);
     fn konst(&self, c: &Fe<i64>) -> Fe<Self::T> {
         c.iter().map(|&v| self.tconst(v)).collect()
     }
@@ -45,6 +49,10 @@ pub trait Ops {
     fn alloc_fe(&mut self, v: Option<BigUint>) -> Fe<Self::T>;
     /// A bit the prover supplies, in a new column constrained to 0 or 1.
     fn alloc_bit(&mut self, v: Option<bool>) -> Self::T;
+    /// `n` bytes the prover supplies, sent to the byte table.
+    fn alloc_bytes(&mut self, v: Option<Vec<u8>>, n: usize) -> Vec<Self::T>;
+    /// `n` values the prover supplies, unchecked here (another table checks them through a bus).
+    fn alloc_raw(&mut self, v: Option<Vec<i64>>, n: usize) -> Vec<Self::T>;
     fn assert_t_eq(&mut self, a: &Self::T, b: &Self::T);
     fn assert_fe_eq(&mut self, a: &Fe<Self::T>, b: &Fe<Self::T>) {
         for i in 0..LIMBS {
@@ -52,12 +60,20 @@ pub trait Ops {
         }
     }
     /// For `a` with byte limbs: a < p, by a + u = p - 1 with u bytes (32 new columns and 31 carry bits).
-    fn canonical(&mut self, a: &Fe<Self::T>);
+    fn canonical(&mut self, a: &Fe<Self::T>) {
+        self.canonical_mod(&field25519::P, a)
+    }
+    /// For `a` with byte limbs: a < m.
+    fn canonical_mod(&mut self, m: &Modulus, a: &Fe<Self::T>);
     /// The low bit of a's first limb, for a with byte limbs: a_0 = bit + 2 h with h a byte (2 new columns).
     fn parity(&mut self, a: &Fe<Self::T>) -> Self::T;
     /// sum of coeff * value, plus kp * p limb by limb.
     fn lin(&self, terms: &[(i64, &Fe<Self::T>)], kp: i64) -> Fe<Self::T>;
-    fn mul(&mut self, a: &Fe<Self::T>, b: &Fe<Self::T>) -> Fe<Self::T>;
+    fn mul(&mut self, a: &Fe<Self::T>, b: &Fe<Self::T>) -> Fe<Self::T> {
+        self.mul_mod(&field25519::P, a, b)
+    }
+    /// a b mod m.
+    fn mul_mod(&mut self, m: &Modulus, a: &Fe<Self::T>, b: &Fe<Self::T>) -> Fe<Self::T>;
     /// `one` if bit is 1, else `zero`, in 32 new columns.
     fn select(&mut self, bit: &Self::T, one: &Fe<Self::T>, zero: &Fe<Self::T>) -> Fe<Self::T>;
 }
@@ -128,6 +144,12 @@ impl<F: Field> Ops for Witness<'_, F> {
     fn bit_value(&self, b: &i64) -> Option<bool> {
         Some(*b == 1)
     }
+    fn t_int(&self, t: &i64) -> Option<i64> {
+        Some(*t)
+    }
+    fn range_bytes(&mut self, v: &[i64]) {
+        self.counts.add(&v.iter().map(|&b| b as u8).collect::<Vec<_>>());
+    }
     fn alloc_fe(&mut self, v: Option<BigUint>) -> Fe<i64> {
         let l = limbs_of(&(v.unwrap() % modulus()));
         for &b in &l {
@@ -135,6 +157,23 @@ impl<F: Field> Ops for Witness<'_, F> {
         }
         self.counts.add(&l.map(|b| b as u8));
         l.to_vec()
+    }
+    fn alloc_bytes(&mut self, v: Option<Vec<u8>>, n: usize) -> Vec<i64> {
+        let v = v.unwrap();
+        assert_eq!(v.len(), n);
+        for &b in &v {
+            self.put(b as i64);
+        }
+        self.counts.add(&v);
+        v.iter().map(|&b| b as i64).collect()
+    }
+    fn alloc_raw(&mut self, v: Option<Vec<i64>>, n: usize) -> Vec<i64> {
+        let v = v.unwrap();
+        assert_eq!(v.len(), n);
+        for &b in &v {
+            self.put(b);
+        }
+        v
     }
     fn alloc_bit(&mut self, v: Option<bool>) -> i64 {
         let b = v.unwrap() as i64;
@@ -144,8 +183,8 @@ impl<F: Field> Ops for Witness<'_, F> {
     fn assert_t_eq(&mut self, a: &i64, b: &i64) {
         assert_eq!(a, b, "a constraint fails in the trace");
     }
-    fn canonical(&mut self, a: &Fe<i64>) {
-        let pm1 = { let mut v = p_limbs(); v[0] -= 1; v };
+    fn canonical_mod(&mut self, m: &Modulus, a: &Fe<i64>) {
+        let pm1 = { let mut v = m.0; v[0] -= 1; v };
         let av = field25519::value(a).to_biguint().unwrap();
         let u = limbs_of(&(field25519::value(&pm1).to_biguint().unwrap() - av));
         for &b in &u {
@@ -170,8 +209,8 @@ impl<F: Field> Ops for Witness<'_, F> {
         let pl = p_limbs();
         (0..LIMBS).map(|i| terms.iter().map(|(c, v)| c * v[i]).sum::<i64>() + kp * pl[i]).collect()
     }
-    fn mul(&mut self, a: &Fe<i64>, b: &Fe<i64>) -> Fe<i64> {
-        let r = field25519::mul_witness(a, b, &mut self.row[self.pos..self.pos + MUL_COLS], self.counts);
+    fn mul_mod(&mut self, m: &Modulus, a: &Fe<i64>, b: &Fe<i64>) -> Fe<i64> {
+        let r = field25519::mul_witness_mod(m, a, b, &mut self.row[self.pos..self.pos + MUL_COLS], self.counts);
         self.pos += MUL_COLS;
         r.to_vec()
     }
@@ -211,10 +250,24 @@ impl<AB: AirBuilder + InteractionBuilder> Ops for Eval<'_, AB> {
     fn bit_value(&self, _: &AB::Expr) -> Option<bool> {
         None
     }
+    fn t_int(&self, _: &AB::Expr) -> Option<i64> {
+        None
+    }
+    fn range_bytes(&mut self, v: &[AB::Expr]) {
+        crate::bytes::send(self.builder, v);
+    }
     fn alloc_fe(&mut self, _: Option<BigUint>) -> Fe<AB::Expr> {
         let v = self.take(LIMBS);
         crate::bytes::send(self.builder, &v);
         v
+    }
+    fn alloc_bytes(&mut self, _: Option<Vec<u8>>, n: usize) -> Vec<AB::Expr> {
+        let v = self.take(n);
+        crate::bytes::send(self.builder, &v);
+        v
+    }
+    fn alloc_raw(&mut self, _: Option<Vec<i64>>, n: usize) -> Vec<AB::Expr> {
+        self.take(n)
     }
     fn alloc_bit(&mut self, _: Option<bool>) -> AB::Expr {
         let b = self.take(1).pop().unwrap();
@@ -224,8 +277,8 @@ impl<AB: AirBuilder + InteractionBuilder> Ops for Eval<'_, AB> {
     fn assert_t_eq(&mut self, a: &AB::Expr, b: &AB::Expr) {
         self.builder.assert_eq(a.clone(), b.clone());
     }
-    fn canonical(&mut self, a: &Fe<AB::Expr>) {
-        let pm1 = { let mut v = p_limbs(); v[0] -= 1; v };
+    fn canonical_mod(&mut self, m: &Modulus, a: &Fe<AB::Expr>) {
+        let pm1 = { let mut v = m.0; v[0] -= 1; v };
         let u = self.take(LIMBS);
         crate::bytes::send(self.builder, &u);
         let c = self.take(LIMBS - 1);
@@ -258,10 +311,10 @@ impl<AB: AirBuilder + InteractionBuilder> Ops for Eval<'_, AB> {
             })
             .collect()
     }
-    fn mul(&mut self, a: &Fe<AB::Expr>, b: &Fe<AB::Expr>) -> Fe<AB::Expr> {
+    fn mul_mod(&mut self, m: &Modulus, a: &Fe<AB::Expr>, b: &Fe<AB::Expr>) -> Fe<AB::Expr> {
         let cols = &self.cols[self.pos..self.pos + MUL_COLS];
         self.pos += MUL_COLS;
-        field25519::eval_mul(self.builder, a, b, cols)
+        field25519::eval_mul_mod(self.builder, m, a, b, cols)
     }
     fn select(&mut self, bit: &AB::Expr, one: &Fe<AB::Expr>, zero: &Fe<AB::Expr>) -> Fe<AB::Expr> {
         let cols = &self.cols[self.pos..self.pos + LIMBS];
@@ -517,4 +570,74 @@ pub fn decompress(enc: &[u8; 32]) -> Option<(BigUint, BigUint)> {
         x = (&p - x) % &p;
     }
     Some((x, y))
+}
+
+/// a mod l as canonical bytes: a * 1 mod l, checked below l. `a` must be non-negative with limbs below 2^11.
+pub fn reduce_l<O: Ops>(o: &mut O, a: &Fe<O::T>) -> Fe<O::T> {
+    let one = o.konst(&fe(&BigUint::from(1u8)));
+    let r = o.mul_mod(&field25519::L, a, &one);
+    o.canonical_mod(&field25519::L, &r);
+    r
+}
+
+/// The even square root of (y^2 - 1) / (d y^2 + 1), the x that decompression negates for a set sign bit.
+pub fn even_root(y: &BigUint) -> Option<BigUint> {
+    let p = modulus();
+    let y = y % &p;
+    let y2 = &y * &y % &p;
+    let u = (&y2 + &p - BigUint::from(1u8)) % &p;
+    let v = (d() * &y2 + BigUint::from(1u8)) % &p;
+    let x2 = u * inv(&v) % &p;
+    let mut x = x2.modpow(&((&p + BigUint::from(3u8)) >> 3u32), &p);
+    if &x * &x % &p != x2 {
+        let sqrtm1 = BigUint::from(2u8).modpow(&((&p - BigUint::from(1u8)) >> 2u32), &p);
+        x = x * sqrtm1 % &p;
+    }
+    if &x * &x % &p != x2 {
+        return None;
+    }
+    if x.bit(0) {
+        x = (&p - x) % &p;
+    }
+    Some(x)
+}
+
+/// An encoded point as decompression reads it (y with the top bit cleared, any y below 2^255, sign negating
+/// the even root), with the affine point it gives: (x0, x canonical, y mod p). Checks: x0 even and canonical,
+/// x = sign ? -x0 : x0, and -x^2 + y^2 = 1 + d x^2 y^2.
+pub struct Decompressed<T> {
+    pub x: Fe<T>,
+    pub y: Fe<T>,
+    pub kt: Fe<T>,
+}
+
+pub fn decompress_ops<O: Ops>(o: &mut O, r: &Fe<O::T>) -> Decompressed<O::T> {
+    let one = o.konst(&fe(&BigUint::from(1u8)));
+    let sgn_v = o.t_int(&r[LIMBS - 1]).map(|v| v >= 128);
+    let sgn = o.alloc_bit(sgn_v);
+    let top = r[LIMBS - 1].clone() - sgn.clone() * o.tconst(128);
+    o.range_bytes(&[top.clone() * o.tconst(2)]);
+    let mut ry = r.clone();
+    ry[LIMBS - 1] = top;
+    let yv = o.value(&ry);
+    let x0 = o.alloc_fe(yv.map(|y| even_root(&y).unwrap_or_default()));
+    o.canonical(&x0);
+    let par = o.parity(&x0);
+    let zero = o.tconst(0);
+    o.assert_t_eq(&par, &zero);
+    let minus = o.lin(&[(-1, &x0)], 1); // p - x0, in (-255, 255)
+    let xs = o.select(&sgn, &minus, &x0);
+    let x = o.mul(&xs, &one);
+    let y = o.mul(&ry, &one);
+    let xx = o.mul(&x, &x);
+    let yy = o.mul(&y, &y);
+    let xxyy = o.mul(&xx, &yy);
+    let dk = o.konst(&fe(&d()));
+    let dt = o.mul(&xxyy, &dk);
+    let e = o.lin(&[(1, &yy), (-1, &xx), (-1, &one), (-1, &dt)], 4); // < 1275
+    assert_zero(o, &e);
+    let xy = o.mul(&x, &y);
+    let k = o.konst(&fe(&(BigUint::from(2u8) * d())));
+    let kt = o.mul(&xy, &k);
+    Decompressed { x, y, kt }
 }

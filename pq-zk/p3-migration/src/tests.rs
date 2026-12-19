@@ -586,3 +586,154 @@ fn table_widths() {
         println!("{n:10} {:6} rows x {:6} columns", p3_matrix::Matrix::height(t), t.width);
     }
 }
+
+/// How a path 1 or 2 test output was made.
+struct Scan {
+    path: u8,
+    scheme: u8,
+    aux: bool,
+    long: bool,
+    index: u64,
+    sub: (u32, u32),
+}
+
+/// An output received the wallet2 way (R = r G, k = Hs(8 v R || varint(index)), x = k + s), with keys from seed
+/// bytes, and the input of its migration on `path`.
+fn scan_input(c: Scan) -> pq_relation::Input {
+    use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT as G, edwards::CompressedEdwardsY, Scalar};
+    use pq_relation::kdf;
+    let mut rng = rand::rng();
+    let hs = |parts: &[&[u8]]| Scalar::from_bytes_mod_order(pq_relation::keccak(parts));
+    let seed: Vec<u8> = (0..kdf::seed_len(c.scheme).unwrap()).map(|_| rng.random()).collect();
+    let (spend, view) = kdf::derive_keys(c.scheme, &seed).unwrap();
+    let m = if c.sub == (0, 0) {
+        Scalar::ZERO
+    } else {
+        hs(&[b"SubAddr\0", &view, &c.sub.0.to_le_bytes(), &c.sub.1.to_le_bytes()])
+    };
+    let s = Scalar::from_bytes_mod_order(spend) + m;
+    let r = Scalar::from_bytes_mod_order(rng.random());
+    let big_r = (G * r).compress().to_bytes();
+    let d = (Scalar::from_bytes_mod_order(view) * CompressedEdwardsY(big_r).decompress().unwrap()).mul_by_cofactor().compress();
+    let mut dk = d.to_bytes().to_vec();
+    let mut v = c.index;
+    while v >= 0x80 {
+        dk.push((v as u8 & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    dk.push(v as u8);
+    let k = hs(&[&dk]);
+    let x = k + s;
+    let owner = (G * x).compress().to_bytes();
+    let ki = (x * pq_relation::hash_to_point::hash_to_ec(&owner)).compress().to_bytes();
+    let amount: u64 = rng.random::<u32>() as u64 * 1000 + 7;
+    let mut output = pq_relation::LegacyOutput {
+        owner_commitment: owner,
+        amount_commitment_valid: true,
+        index: c.index,
+        ..Default::default()
+    };
+    if c.aux {
+        output.tx_aux_key = big_r;
+        output.tx_aux_key_valid = true;
+        output.tx_key = rng.random();
+        output.tx_key_valid = true;
+    } else {
+        output.tx_key = big_r;
+        output.tx_key_valid = true;
+    }
+    let z = if c.long {
+        let first = hs(&[&k.to_bytes()]);
+        let second = hs(&[&first.to_bytes()]);
+        let z = Scalar::from_bytes_mod_order(rng.random());
+        output.encrypted_mask_long = (z + first).to_bytes();
+        output.encrypted_amount_long = (Scalar::from(amount) + second).to_bytes();
+        output.encrypted_mask_and_amount_long_valid = true;
+        z
+    } else {
+        let pad = pq_relation::keccak(&[b"amount", &k.to_bytes()]);
+        for i in 0..8 {
+            output.encrypted_amount[i] = amount.to_le_bytes()[i] ^ pad[i];
+        }
+        output.encrypted_amount_valid = true;
+        hs(&[b"commitment_mask", &k.to_bytes()])
+    };
+    let h = CompressedEdwardsY(crate::migration::H_BYTES).decompress().unwrap();
+    output.amount_commitment = (G * z + h * Scalar::from(amount)).compress().to_bytes();
+    let rpq: [u8; 32] = rng.random();
+    let input = pq_relation::Input {
+        statement: pq_relation::Statement {
+            legacy_key_image: ki,
+            pq_owner_commitment: rng.random(),
+            pq_amount_commitment: pq_relation::transfer::amount_commitment(amount, &rpq),
+            path: c.path,
+        },
+        witness: pq_relation::Witness {
+            output,
+            leaf_index: rng.random::<u32>() as u64,
+            merkle_path: (0..merkle::DEPTH).map(|_| rng.random()).collect(),
+            output_secret_key: x.to_bytes(),
+            amount,
+            pq_amount_randomness: rpq,
+            amount_mask: z.to_bytes(),
+            amount_mask_valid: true,
+            view_secret_key: view,
+            tx_key_used: !c.aux,
+            tx_aux_key_used: c.aux,
+            view_secret_key_valid: true,
+            key_derivation_scheme: c.scheme,
+            seed_derived: seed,
+            spend_secret_key: spend,
+            subaddress_major: c.sub.0,
+            subaddress_minor: c.sub.1,
+            address_secret_key: s.to_bytes(),
+            key_derivation_valid: c.path == 2,
+        },
+    };
+    pq_relation::relation(&input).expect("the reference relation accepts the test input");
+    input
+}
+
+/// A migration the prover cannot make a valid proof of: the trace generator stops, or the proof fails.
+fn refused(input: &pq_relation::Input) -> bool {
+    let input = input.clone();
+    let r = std::panic::catch_unwind(move || crate::prover::prove(&input).and_then(|p| crate::prover::verify(&p).map(|_| ())));
+    !matches!(r, Ok(Ok(())))
+}
+
+fn prove_and_check(name: &str, input: &pq_relation::Input) {
+    let start = std::time::Instant::now();
+    let proof = crate::prover::prove(input).unwrap();
+    let took = start.elapsed();
+    let pv = crate::prover::verify(&proof).unwrap();
+    let want = pq_relation::relation(input).unwrap();
+    assert_eq!(pv.statement_key_image, want.statement_key_image);
+    assert_eq!(pv.path, want.path);
+    println!("{name}: {} bytes, proved in {took:?}", proof.len());
+}
+
+#[test]
+fn a_view_key_migration_proves_and_verifies() {
+    use pq_relation::kdf;
+    // aux tx key, long amount encryption, a two-byte varint
+    let input = scan_input(Scan { path: 1, scheme: kdf::LEDGER, aux: true, long: true, index: 300, sub: (0, 0) });
+    prove_and_check("path 1", &input);
+    // a wrong view key is refused
+    let mut bad = input.clone();
+    bad.witness.view_secret_key[0] ^= 1;
+    assert!(refused(&bad));
+}
+
+#[test]
+fn seed_migrations_prove_and_verify() {
+    use pq_relation::kdf;
+    let a = scan_input(Scan { path: 2, scheme: kdf::LEDGER, aux: false, long: false, index: 5, sub: (2, 7) });
+    prove_and_check("path 2, ledger, subaddress", &a);
+    let b = scan_input(Scan { path: 2, scheme: kdf::MYMONERO, aux: false, long: false, index: 1 << 40, sub: (0, 0) });
+    prove_and_check("path 2, mymonero", &b);
+    // a wrong address secret is refused
+    let mut bad = a.clone();
+    bad.witness.address_secret_key[3] ^= 1;
+    assert!(refused(&bad));
+}
+
