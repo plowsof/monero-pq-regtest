@@ -588,7 +588,7 @@ fn a_spend_key_migration_proves_and_verifies() {
 #[ignore]
 fn table_widths() {
     let input = path0_input();
-    let (traces, _) = crate::prover::traces(&input).unwrap();
+    let (traces, _) = crate::prover::traces(&input, &Default::default()).unwrap();
     let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "migration"];
     for (n, t) in names.iter().zip(&traces) {
         println!("{n:10} {:6} rows x {:6} columns", p3_matrix::Matrix::height(t), t.width);
@@ -603,6 +603,8 @@ struct Scan {
     long: bool,
     index: u64,
     sub: (u32, u32),
+    /// polyseed's PBKDF2 rounds: fewer than 10000 makes an input only the matching test settings accept
+    rounds: usize,
 }
 
 /// An output received the wallet2 way (R = r G, k = Hs(8 v R || varint(index)), x = k + s), with keys from seed
@@ -613,7 +615,13 @@ fn scan_input(c: Scan) -> pq_relation::Input {
     let mut rng = rand::rng();
     let hs = |parts: &[&[u8]]| Scalar::from_bytes_mod_order(pq_relation::keccak(parts));
     let seed: Vec<u8> = (0..kdf::seed_len(c.scheme).unwrap()).map(|_| rng.random()).collect();
-    let (spend, view) = kdf::derive_keys(c.scheme, &seed).unwrap();
+    let (spend, view) = if c.scheme == kdf::POLYSEED && c.rounds != crate::pbkdf2::POLYSEED_ROUNDS {
+        let job = crate::pbkdf2::Job { password: seed[..32].try_into().unwrap(), salt: seed[32..].try_into().unwrap() };
+        let spend = Scalar::from_bytes_mod_order(crate::scan::pbkdf2_rounds(&job, c.rounds)).to_bytes();
+        (spend, hs(&[&spend]).to_bytes())
+    } else {
+        kdf::derive_keys(c.scheme, &seed).unwrap()
+    };
     let m = if c.sub == (0, 0) {
         Scalar::ZERO
     } else {
@@ -698,7 +706,9 @@ fn scan_input(c: Scan) -> pq_relation::Input {
             key_derivation_valid: c.path == 2,
         },
     };
-    pq_relation::relation(&input).expect("the reference relation accepts the test input");
+    if c.scheme != pq_relation::kdf::POLYSEED || c.rounds == crate::pbkdf2::POLYSEED_ROUNDS {
+        pq_relation::relation(&input).expect("the reference relation accepts the test input");
+    }
     input
 }
 
@@ -724,7 +734,7 @@ fn prove_and_check(name: &str, input: &pq_relation::Input) {
 fn a_view_key_migration_proves_and_verifies() {
     use pq_relation::kdf;
     // aux tx key, long amount encryption, a two-byte varint
-    let input = scan_input(Scan { path: 1, scheme: kdf::LEDGER, aux: true, long: true, index: 300, sub: (0, 0) });
+    let input = scan_input(Scan { path: 1, scheme: kdf::LEDGER, aux: true, long: true, index: 300, sub: (0, 0), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
     prove_and_check("path 1", &input);
     // a wrong view key is refused
     let mut bad = input.clone();
@@ -735,9 +745,9 @@ fn a_view_key_migration_proves_and_verifies() {
 #[test]
 fn seed_migrations_prove_and_verify() {
     use pq_relation::kdf;
-    let a = scan_input(Scan { path: 2, scheme: kdf::LEDGER, aux: false, long: false, index: 5, sub: (2, 7) });
+    let a = scan_input(Scan { path: 2, scheme: kdf::LEDGER, aux: false, long: false, index: 5, sub: (2, 7), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
     prove_and_check("path 2, ledger, subaddress", &a);
-    let b = scan_input(Scan { path: 2, scheme: kdf::MYMONERO, aux: false, long: false, index: 1 << 40, sub: (0, 0) });
+    let b = scan_input(Scan { path: 2, scheme: kdf::MYMONERO, aux: false, long: false, index: 1 << 40, sub: (0, 0), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
     prove_and_check("path 2, mymonero", &b);
     // a wrong address secret is refused
     let mut bad = a.clone();
@@ -801,4 +811,29 @@ fn pbkdf2_matches_the_pbkdf2_crate() {
     bad[0][50] += F::ONE;
     let (_, bad_t) = sink_trace(&bad);
     assert!(prove_tables(tables, vec![counts.trace::<F>(), xors.trace::<F>(), st, pt, bad_t], 4).is_err());
+}
+
+#[test]
+fn a_polyseed_migration_with_few_rounds_proves_and_verifies() {
+    use crate::prover::{prove_settings, verify_settings, Settings};
+    use pq_relation::kdf;
+    let rounds = 4;
+    let input = scan_input(Scan { path: 2, scheme: kdf::POLYSEED, aux: false, long: false, index: 9, sub: (0, 3), rounds });
+    let s = Settings { polyseed_rounds: rounds, ..Settings::default() };
+    let start = std::time::Instant::now();
+    let proof = prove_settings(&input, &s).unwrap();
+    println!("polyseed, {rounds} rounds: {} bytes, proved in {:?}", proof.len(), start.elapsed());
+    let pv = verify_settings(&proof, &s).unwrap();
+    assert_eq!(pv.statement_key_image, input.statement.legacy_key_image);
+    // the same proof under polyseed's real round count is refused
+    assert!(verify_settings(&proof, &Settings::default()).is_err());
+}
+
+/// Polyseed's 10000 rounds: about 20000 SHA-256 compressions, too big for a laptop.
+#[test]
+#[ignore]
+fn a_polyseed_migration_proves_and_verifies() {
+    use pq_relation::kdf;
+    let input = scan_input(Scan { path: 2, scheme: kdf::POLYSEED, aux: false, long: false, index: 9, sub: (0, 3), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
+    prove_and_check("polyseed", &input);
 }

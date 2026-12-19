@@ -22,7 +22,7 @@ use crate::bytes::{self, ByteCounts};
 use crate::ed::{self, Eval, Fe, Ops, Point, Witness};
 use crate::field25519::LIMBS;
 use crate::scan::{self, Hints, Msg, RowIn};
-use crate::{blake, keccak, leaf, merkle, smul};
+use crate::{blake, keccak, leaf, merkle, pbkdf2, sha256, smul};
 
 /// The point H of the amount commitments.
 pub const H_BYTES: [u8; 32] = [
@@ -274,6 +274,8 @@ pub struct Requests {
     pub smul: Vec<smul::Job>,
     pub blake: Vec<blake::Job>,
     pub xors: Vec<(u8, u8)>,
+    pub sha: Vec<sha256::Job>,
+    pub pbkdf2: Option<pbkdf2::Job>,
 }
 
 fn reduce(b: &[u8; 32]) -> [u8; 32] {
@@ -282,10 +284,10 @@ fn reduce(b: &[u8; 32]) -> [u8; 32] {
 }
 
 /// The table's trace (256 rows, the first the migration), its public values, and what it asks of the others.
-pub fn trace<F: Field>(input: &pq_relation::Input, counts: &mut ByteCounts) -> Result<(MigrationTable, RowMajorMatrix<F>, Vec<F>, Requests), String> {
+pub fn trace<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize, counts: &mut ByteCounts) -> Result<(MigrationTable, RowMajorMatrix<F>, Vec<F>, Requests), String> {
     let st = &input.statement;
     let w = &input.witness;
-    let hints = hints::<F>(input)?;
+    let hints = hints::<F>(input, polyseed_rounds)?;
     let table = MigrationTable::default();
     let width = table.width;
     let rows = 256;
@@ -345,6 +347,8 @@ pub fn trace<F: Field>(input: &pq_relation::Input, counts: &mut ByteCounts) -> R
     let mut blocks = vec![block];
     let mut xors = vec![];
     let mut scan_jobs = vec![];
+    let mut sha_jobs = vec![];
+    let mut pbkdf2_job = None;
     let mut v = F::zero_vec(rows * width);
     for (r, row) in v.chunks_mut(width).enumerate() {
         let active = r == 0;
@@ -408,6 +412,13 @@ pub fn trace<F: Field>(input: &pq_relation::Input, counts: &mut ByteCounts) -> R
                         let scalar: [u8; 32] = f[..32].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap();
                         scan_jobs.push(smul::Job { scalar, x: big(&f[32..64]), y: big(&f[64..96]), active: true });
                     }
+                    sha256::BUS => {
+                        let w = |i: usize| (f[2 * i] + (f[2 * i + 1] << 16)) as u32;
+                        sha_jobs.push(sha256::Job { h: core::array::from_fn(w), m: core::array::from_fn(|i| w(8 + i)) });
+                    }
+                    pbkdf2::BUS => {
+                        pbkdf2_job = Some(pbkdf2::Job { password: hints.seed[..32].try_into().unwrap(), salt: hints.seed[32..].try_into().unwrap() })
+                    }
                     b => return Err(format!("unexpected bus {b}")),
                 }
             }
@@ -432,12 +443,14 @@ pub fn trace<F: Field>(input: &pq_relation::Input, counts: &mut ByteCounts) -> R
         smul: jobs.into_iter().chain(scan_jobs).collect(),
         blake: vec![bjob],
         xors,
+        sha: sha_jobs,
+        pbkdf2: pbkdf2_job,
     };
     Ok((table, RowMajorMatrix::new(v, width), pvs, requests))
 }
 
 /// What paths 1 and 2 need beyond the row's columns.
-fn hints<F: Field>(input: &pq_relation::Input) -> Result<Hints, String> {
+fn hints<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize) -> Result<Hints, String> {
     let st = &input.statement;
     let w = &input.witness;
     let l = &w.output;
@@ -467,12 +480,17 @@ fn hints<F: Field>(input: &pq_relation::Input) -> Result<Hints, String> {
         match w.key_derivation_scheme {
             kdf::LEDGER | kdf::WALLET2_ELECTRUM_HASHED => h.keccak_seed = true,
             kdf::MYMONERO => h.mymonero = true,
+            kdf::POLYSEED => h.polyseed = true,
             s => return Err(format!("key derivation scheme {} is not in the migration STARK yet", kdf::scheme_name(s))),
         }
-        if w.seed_derived.len() > 32 {
+        if w.seed_derived.len() > 64 {
             return Err("seed bytes too long".into());
         }
         h.seed[..w.seed_derived.len()].copy_from_slice(&w.seed_derived);
+        if h.polyseed {
+            let job = pbkdf2::Job { password: h.seed[..32].try_into().unwrap(), salt: h.seed[32..].try_into().unwrap() };
+            h.pbkdf2_out = scan::pbkdf2_rounds(&job, polyseed_rounds);
+        }
     }
     Ok(h)
 }

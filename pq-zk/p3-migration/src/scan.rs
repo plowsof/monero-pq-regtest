@@ -6,8 +6,8 @@
 //!    for the long form z = enc_mask - Hs(k) and a = enc_amount - Hs(Hs(k)) mod l.
 //! Path 2 only:
 //! 6. x = k + s mod l.
-//! 8. sk_spend and sk_view from the seed bytes: Hs(seed) and Hs(sk_spend) (ledger, wallet2 hashed), or for mymonero
-//!    Hs(seed16) and Hs(Keccak(seed16)).
+//! 8. sk_spend and sk_view from the seed bytes: Hs(seed) and Hs(sk_spend) (ledger, wallet2 hashed), for mymonero
+//!    Hs(seed16) and Hs(Keccak(seed16)), for polyseed reduce(PBKDF2-HMAC-SHA256(p, salt, 10000)) and Hs(sk_spend).
 //! 9, 10. s = sk_spend + m, with m = 0 for (0, 0), else Hs("SubAddr\0" || sk_view || major || minor).
 //!
 //! Every check is gated by a bit that is the row's active flag times the path's, so a path 0 row (and a
@@ -18,7 +18,7 @@ use num_bigint::BigUint;
 use crate::bytes::XOR_BUS;
 use crate::ed::{self, Fe, Ops, Point};
 use crate::field25519::LIMBS;
-use crate::{keccak, smul};
+use crate::{keccak, pbkdf2, sha256, smul};
 
 // leaf content offsets (after "pq_leaf")
 pub const TX_KEY: usize = 73;
@@ -56,7 +56,9 @@ pub struct Hints {
     pub major_minor: [u8; 8],
     pub mymonero: bool,
     pub keccak_seed: bool,
-    pub seed: [u8; 32],
+    pub polyseed: bool,
+    pub seed: [u8; 64],
+    pub pbkdf2_out: [u8; 32],
 }
 
 impl Default for Hints {
@@ -72,7 +74,9 @@ impl Default for Hints {
             major_minor: [0; 8],
             mymonero: false,
             keccak_seed: false,
-            seed: [0; 32],
+            polyseed: false,
+            seed: [0; 64],
+            pbkdf2_out: [0; 32],
         }
     }
 }
@@ -168,6 +172,40 @@ fn times8<O: Ops>(o: &mut O, a: &Fe<O::T>) -> Fe<O::T> {
         o.assert_t_eq(&lhs, &rhs);
     }
     r
+}
+
+/// Big-endian words of bytes, as (lo, hi) halves.
+fn be_halves<O: Ops>(o: &O, b: &[O::T]) -> Vec<O::T> {
+    let k = o.tconst(256);
+    b.chunks(4)
+        .flat_map(|w| [w[2].clone() * k.clone() + w[3].clone(), w[0].clone() * k.clone() + w[1].clone()])
+        .collect()
+}
+
+/// PBKDF2-HMAC-SHA256 over `rounds` rounds, with the table's compressions.
+pub fn pbkdf2_rounds(job: &pbkdf2::Job, rounds: usize) -> [u8; 32] {
+    let (is, os) = pbkdf2::states(&job.password);
+    let salt = sha256::words(&[&job.salt[..], &[0u8; 32]].concat());
+    let mut m = [0u32; 16];
+    m[..8].copy_from_slice(&salt[..8]);
+    m[8] = 1;
+    m[9] = 0x8000_0000;
+    m[15] = 800;
+    let mut acc = [0u8; 32];
+    for _ in 0..rounds {
+        let inner = sha256::compress(is, m);
+        let mut om = [0u32; 16];
+        om[..8].copy_from_slice(&inner);
+        om[8] = 0x8000_0000;
+        om[15] = 768;
+        let u = sha256::compress(os, om);
+        for (i, b) in u.iter().flat_map(|w| w.to_be_bytes()).enumerate() {
+            acc[i] ^= b;
+        }
+        m = om;
+        m[..8].copy_from_slice(&u);
+    }
+    acc
 }
 
 fn bytes_fe<O: Ops>(o: &O, b: &[O::T]) -> Fe<O::T> {
@@ -287,22 +325,52 @@ pub fn scan_ops<O: Ops>(o: &mut O, r: &RowIn<O::T>, h: Option<&Hints>) -> Vec<Ms
     let zeros = consts(o, &[0u8; 32]);
     let m = o.select(&zb, &zeros, &m_raw);
 
-    // 8. the keys from the seed bytes
+    // 8. the keys from the seed bytes: one scheme
     let mym = o.alloc_bit(h.map(|h| h.mymonero));
     let kh = o.alloc_bit(h.map(|h| h.keccak_seed));
-    o.assert_t_eq(&(mym.clone() * kh.clone()), &zero);
-    o.assert_t_eq(&(s2.clone() * (mym.clone() + kh)), &s2);
-    let seed = o.alloc_bytes(h.map(|h| h.seed.to_vec()), 32);
-    // mymonero hashes 16 bytes: the pad byte follows them
-    let mut seed16 = seed[..16].to_vec();
+    let poly = o.alloc_bit(h.map(|h| h.polyseed));
+    for (x, y) in [(&mym, &kh), (&mym, &poly), (&kh, &poly)] {
+        o.assert_t_eq(&(x.clone() * y.clone()), &zero);
+    }
+    o.assert_t_eq(&(s2.clone() * (mym.clone() + kh + poly.clone())), &s2);
+    let gp = gate(o, s2.clone() * poly.clone());
+    let gk = gate(o, s2.clone() - gp.clone());
+    let seed = o.alloc_bytes(h.map(|h| h.seed.to_vec()), 64);
+    let (pw, salt) = (seed[..32].to_vec(), seed[32..].to_vec());
+
+    // ledger, wallet2 hashed: Keccak(seed); mymonero hashes 16 bytes, the pad byte follows them
+    let mut seed16 = pw[..16].to_vec();
     seed16.push(one.clone());
     seed16.resize(32, zero.clone());
-    let sb = o.select(&mym, &seed16, &seed);
+    let sb = o.select(&mym, &seed16, &pw);
     let mut block = sb;
     block.push(one.clone() - mym.clone());
     block.extend(consts(o, &last_bytes(33)));
-    let sd = hash_block(o, &mut msgs, &s2, block);
-    let spend = ed::reduce_l(o, &sd);
+    let sd = hash_block(o, &mut msgs, &gk, block);
+
+    // polyseed: PBKDF2-HMAC-SHA256(password, salt, 10000), the HMAC key states from the SHA-256 table
+    let pads = h.map(|h| pbkdf2::key_blocks(h.seed[..32].try_into().unwrap()));
+    let kx = o.alloc_bytes(pads.map(|p| p.0[..32].to_vec()), 32);
+    let ko = o.alloc_bytes(pads.map(|p| p.1[..32].to_vec()), 32);
+    for i in 0..32 {
+        msgs.push(Msg { bus: XOR_BUS, fields: vec![pw[i].clone(), o.tconst(0x36), kx[i].clone()], gate: gp.clone() });
+        msgs.push(Msg { bus: XOR_BUS, fields: vec![pw[i].clone(), o.tconst(0x5c), ko[i].clone()], gate: gp.clone() });
+    }
+    let states = h.map(|h| pbkdf2::states(h.seed[..32].try_into().unwrap()));
+    let words_halves = |v: &[u32; 8]| v.iter().flat_map(|&w| [(w & 0xffff) as i64, (w >> 16) as i64]).collect::<Vec<i64>>();
+    let is = o.alloc_raw(states.map(|s| words_halves(&s.0)), 16);
+    let os = o.alloc_raw(states.map(|s| words_halves(&s.1)), 16);
+    let iv: Vec<O::T> = sha256::IV.iter().flat_map(|&w| [o.tconst((w & 0xffff) as i64), o.tconst((w >> 16) as i64)]).collect();
+    for (key, pad, st) in [(&kx, 0x36u8, &is), (&ko, 0x5c, &os)] {
+        let mut block = be_halves(o, key);
+        block.extend(be_halves(o, &consts(o, &[pad; 32])));
+        msgs.push(Msg { bus: sha256::BUS, fields: [iv.clone(), block, st.clone()].concat(), gate: gp.clone() });
+    }
+    let pout = o.alloc_bytes(h.map(|h| h.pbkdf2_out.to_vec()), 32);
+    msgs.push(Msg { bus: pbkdf2::BUS, fields: [is, os, be_halves(o, &salt), pout.clone()].concat(), gate: gp.clone() });
+
+    let src = o.select(&poly, &pout, &sd);
+    let spend = ed::reduce_l(o, &src);
     let vin = o.select(&mym, &sd, &spend);
     let vd = hash(o, &mut msgs, &s2, b"", &vin);
     let vr = ed::reduce_l(o, &vd);
