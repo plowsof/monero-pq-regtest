@@ -178,10 +178,10 @@ B2_BLOCK_PROOF, B2_DAY_PROOF = 600e3, 1e6
 
 def chain_growth_blake2s():
     years = [y / 4 for y in range(0, 21)]
-    lines = [("FCMP-PQ, proof in every transaction", per_year(B2_TX), EVERY, "-", 0),
+    lines = [("FCMP-PQ, proof in every tx", per_year(B2_TX), EVERY, "-", 0),
              ("FCMP-PQ, one proof per block (estimate)", per_year(NOTES + B2_STATEMENT, B2_BLOCK_PROOF), BLOCK,
               (0, (4, 2.5)), 0),
-             ("FCMP++ and Carrot", per_year(FCMP_TX), "#7c3aed", "-", 0),
+             ("FCMP++ and Carrot (stressnet build)", per_year(FCMP_TX), "#7c3aed", "-", 0),
              ("Monero today", YEAR_TODAY, TODAY, "-", 7),
              ("FCMP-PQ, one proof per day (estimate)", per_year(NOTES + B2_STATEMENT) + 365 * B2_DAY_PROOF, RANGE,
               (0, (4, 2.5)), -7)]
@@ -207,9 +207,8 @@ def chain_growth_blake2s():
         ax.spines[side].set_color(GRID)
     fig.text(0.012, 0.97, "Full node size with BLAKE2s proofs (no Poseidon), today's volume", fontsize=13.5,
              fontweight="bold", va="top")
-    fig.text(0.012, 0.905, "Log scale. Solid: measured transaction sizes. Dashed: BLAKE2s block and day proofs are not "
-             "built yet,\nso their sizes are assumed (600 KB a block, 1 MB a day); the notes and statement under them "
-             "are measured.", fontsize=10, color=TEXT2, va="top")
+    fig.text(0.012, 0.905, "Log scale. FCMP-PQ = STARK membership + Jamtis-383 wallet with X-Wing. Solid: measured.\nDashed: BLAKE2s block "
+             "and day proofs are not built yet: 600 KB a block, 1 MB a day assumed; notes and statement measured.", fontsize=10, color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. All 1 in -> 2 out.\n"
              "FCMP-PQ: 427 KB a transaction as monerod took it (blake2s-e2e.txt); notes 1,158 B, statement 232 B. "
              "FCMP++: fcmp-sizes.sh.", fontsize=8.5, color=TEXT2)
