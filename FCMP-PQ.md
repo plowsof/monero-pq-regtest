@@ -84,20 +84,27 @@ Volume is today's mainnet held flat: 30,347 transactions a day, about 42 a block
 | design | relayed per transaction | kept per transaction | chain growth a year | source |
 |---|---|---|---|---|
 | Monero today (CLSAG ring 16 + Bulletproofs+) | 1.5 KB | 1.5 KB | 28 GB | measured |
-| FCMP++ and Carrot | 7.3 KB | 7.3 KB | about 80 GB | measured on the stressnet release v0.19.0.0-beta.3.1 with its own transaction-building test ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh)): 6,233 B at 4 tree layers, plus 1,024 B of membership proof for the 6 layers mainnet needs. Not post-quantum |
-| FCMP++ and Jamtis-383 | about 10.8 KB | about 10.8 KB | about 120 GB | estimate, not built anywhere: the measured FCMP++ transaction ([fcmp-sizes.txt](bench/results/fcmp-sizes.txt)) with every curve point and scalar at 48 B instead of 32 |
+| FCMP++ and Carrot (255-bit curves) | 7.3 KB | 7.3 KB | about 80 GB | measured on the stressnet release v0.19.0.0-beta.3.1 with its own transaction-building test ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh)): 6,233 B at 4 tree layers, plus 1,024 B of membership proof for the 6 layers mainnet needs. Not post-quantum |
+| FCMP++ on 383-bit curves, as Jamtis-383 assumes | 13.3 KB | 13.3 KB | about 148 GB | built: FCMP++'s membership proof on Helios-383 and Selene-383 proves and verifies, 11,232 B at 6 layers; the rest counted from the transaction's writers at 48 B an element ([fcmp383.txt](bench/results/fcmp383.txt)) |
 | FCMP-PQ, proof kept in every transaction (no block or day proofs) | 427 KB | 427 KB | **4.7 TB** | measured: monerod took two transfers of 426,698 and 427,690 B in the full regtest test ([blake2s-e2e.txt](bench/results/blake2s-e2e.txt)) |
 | FCMP-PQ, one proof per block | 427 KB | about 15.6 KB | about 173 GB | estimate: notes and statement measured (1,390 B), block proof assumed 600 KB |
 | FCMP-PQ, one proof per day | 427 KB | about 1.4 KB | **about 16 GB** | estimate: notes and statement measured, day proof assumed 1 MB |
 | #167 notes (X448 + MIKE) in place of X-Wing, one proof per day | about 426 KB | about 0.5 KB | about 6 GB | estimate: 136 B a transaction + 55 B an output, instead of 1,158 B |
 
-FCMP++ with Jamtis-383 is what Monero would run if FCMP++ moves to 383-bit curves, as the Jamtis-383 gist plans.
-No code for it exists, so it is estimated from the measured FCMP++ transaction (1 in, 2 out, 6 tree layers:
-7,257 B). About 80 B of that are not curve elements: per output a 3 B view tag, 8 B encrypted amount and 16 B tag,
-plus fee and headers; Jamtis-383 enotes carry the same 3 + 8 + 16 B. The other 7,177 B are curve points and scalars
-(membership proof, spend authorization, range proof, keys and commitments), which become 48 B each instead of 32 on
-Helios-383 and M-383. That gives 7,177 × 1.5 + 80 = 10,846 B, assuming the proofs keep the same number of elements.
-Like FCMP++ with Carrot, it is not post-quantum.
+FCMP++ with Jamtis-383 is what Monero would run if FCMP++ moves to the 383-bit curves the Jamtis-383 gist plans.
+It is built here ([bench/fcmp383](bench/fcmp383)): the Helios-383 and Selene-383 cycle from tevador's curve gist,
+plugged into FCMP++'s own code (monero-oxide at the commit the stressnet builds). The circuit packed each discrete
+logarithm into 256 slots, which only fits 255-bit scalars; at 383 bits each discrete logarithm and divisor takes
+384 slots, and the coordinates of an input's points get 128 of their own. With that, proofs prove and verify at 1 to
+7 layers, a proof against another tree is refused, and each proof is exactly the size the generalised size formula
+gives. The original curves still pass upstream's own test.
+
+The membership proof at mainnet's 6 layers is 11,232 B, 1.93 times the 5,824 B on today's curves: 48-byte elements
+and more commitments, since each discrete logarithm and divisor takes 3 words instead of 2. The rest of a 1-in,
+2-out transaction is counted from the code that writes it: the input tuple and spend authorization (15 elements), the
+key image, pseudo-out, output keys, amount commitments and ephemeral key (7), and the range proof (20), at 48 B an
+element, plus 89 B that are not curve elements. The same count at 32 B gives exactly the measured 7,257 B of today's
+FCMP++, so the 383-bit total is 13,337 B. Like FCMP++ with Carrot, it is not post-quantum.
 
 The 600 KB block proof is a guess from [blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt), where one
 transaction proof's checking work, proven on its own, came to 526-553 KB. The Poseidon2 version had both proofs
