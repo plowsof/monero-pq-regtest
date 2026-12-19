@@ -74,6 +74,8 @@ enum Table {
     H2p(H2pTest),
     Blake(blake::Blake2s),
     Sha(crate::sha256::Sha256),
+    Sha512(crate::sha512::Sha512),
+    Secp(crate::secp::SecpMul<F>),
     Pbkdf2(crate::pbkdf2::Pbkdf2),
 }
 
@@ -92,6 +94,8 @@ impl BaseAir<F> for Table {
             Table::H2p(t) => <H2pTest as BaseAir<F>>::width(t),
             Table::Blake(t) => <blake::Blake2s as BaseAir<F>>::width(t),
             Table::Sha(t) => <crate::sha256::Sha256 as BaseAir<F>>::width(t),
+            Table::Sha512(t) => <crate::sha512::Sha512 as BaseAir<F>>::width(t),
+            Table::Secp(t) => <crate::secp::SecpMul<F> as BaseAir<F>>::width(t),
             Table::Pbkdf2(t) => <crate::pbkdf2::Pbkdf2 as BaseAir<F>>::width(t),
         }
     }
@@ -100,6 +104,8 @@ impl BaseAir<F> for Table {
             Table::Smul(t) => <ScalarMul<F> as BaseAir<F>>::num_periodic_columns(t),
             Table::Merkle(t) => <Merkle<F> as BaseAir<F>>::num_periodic_columns(t),
             Table::Sha(t) => <crate::sha256::Sha256 as BaseAir<F>>::num_periodic_columns(t),
+            Table::Sha512(t) => <crate::sha512::Sha512 as BaseAir<F>>::num_periodic_columns(t),
+            Table::Secp(t) => <crate::secp::SecpMul<F> as BaseAir<F>>::num_periodic_columns(t),
             _ => 0,
         }
     }
@@ -108,6 +114,8 @@ impl BaseAir<F> for Table {
             Table::Smul(t) => t.periodic_columns(),
             Table::Merkle(t) => t.periodic_columns(),
             Table::Sha(t) => t.periodic_columns(),
+            Table::Sha512(t) => t.periodic_columns(),
+            Table::Secp(t) => t.periodic_columns(),
             _ => std::borrow::Cow::Owned(vec![]),
         }
     }
@@ -156,6 +164,8 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
             Table::H2p(t) => t.eval(builder),
             Table::Blake(t) => t.eval(builder),
             Table::Sha(t) => t.eval(builder),
+            Table::Sha512(t) => t.eval(builder),
+            Table::Secp(t) => t.eval(builder),
             Table::Pbkdf2(t) => t.eval(builder),
         }
     }
@@ -755,6 +765,28 @@ fn seed_migrations_prove_and_verify() {
     assert!(refused(&bad));
 }
 
+#[test]
+fn a_trezor_migration_proves_and_verifies() {
+    use pq_relation::kdf;
+    let a = scan_input(Scan { path: 2, scheme: kdf::TREZOR, aux: true, long: false, index: 77, sub: (1, 0), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
+    prove_and_check("path 2, trezor", &a);
+    // a changed seed byte in the second SHA-512 block is refused
+    let mut bad = a.clone();
+    bad.witness.seed_derived[150] ^= 1;
+    assert!(refused(&bad));
+}
+
+
+#[test]
+fn a_cake_migration_proves_and_verifies() {
+    use pq_relation::kdf;
+    let a = scan_input(Scan { path: 2, scheme: kdf::CAKE, aux: false, long: true, index: 4, sub: (0, 0), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
+    prove_and_check("path 2, cake", &a);
+    // a changed chain code is refused
+    let mut bad = a.clone();
+    bad.witness.seed_derived[40] ^= 1;
+    assert!(refused(&bad));
+}
 
 #[test]
 fn sha256_compressions_match_sha2() {
@@ -779,6 +811,71 @@ fn sha256_compressions_match_sha2() {
     // a wrong digest is refused
     let mut bad = msgs.clone();
     bad[1][60] += F::ONE;
+    let (_, bad_t) = sink_trace(&bad);
+    assert!(prove_tables(tables, vec![counts.trace::<F>(), t, bad_t], 4).is_err());
+}
+
+#[test]
+fn sha512_compressions_match_sha2() {
+    use sha2::Digest as _;
+    use crate::sha512;
+    use sha2::digest::generic_array::GenericArray;
+    let mut rng = rand::rng();
+    let mut jobs: Vec<sha512::Job> = (0..2).map(|_| sha512::Job { h: rng.random(), m: rng.random() }).collect();
+    // and the two compressions of a 192-byte message, as the trezor scheme hashes its seed
+    let seed: Vec<u8> = (0..192).map(|_| rng.random()).collect();
+    let (two, d) = sha512::jobs(&seed);
+    let want: [u8; 64] = sha2::Sha512::digest(&seed).into();
+    assert_eq!(d.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>(), want);
+    jobs.extend(two);
+    let mut counts = ByteCounts::default();
+    let (t, digests) = sha512::trace::<F>(&jobs, 256, &mut counts);
+    for (job, d) in jobs.iter().zip(&digests) {
+        let mut st = job.h;
+        let block: Vec<u8> = job.m.iter().flat_map(|w| w.to_be_bytes()).collect();
+        sha2::compress512(&mut st, &[GenericArray::clone_from_slice(&block)]);
+        assert_eq!(&st, d);
+    }
+    let msgs: Vec<Vec<F>> = jobs.iter().zip(&digests).map(|(j, d)| sha512::message::<F>(j, d)).collect();
+    let (sink, sink_t) = sink_trace(&msgs);
+    let sink = Sink(sink.0, sha512::BUS);
+    let tables = vec![Table::Bytes(ByteTable), Table::Sha512(sha512::Sha512::default()), Table::Sink(sink)];
+    let took = prove_tables(tables.clone(), vec![counts.trace::<F>(), t.clone(), sink_t.clone()], 4).unwrap();
+    println!("4 SHA-512 compressions: proved in {took:?}");
+    // a wrong digest is refused
+    let mut bad = msgs.clone();
+    bad[3][100] += F::ONE;
+    let (_, bad_t) = sink_trace(&bad);
+    assert!(prove_tables(tables, vec![counts.trace::<F>(), t, bad_t], 4).is_err());
+}
+
+#[test]
+fn secp256k1_multiplications_match_k256() {
+    use crate::secp;
+    use k256::elliptic_curve::sec1::ToEncodedPoint;
+    let mut rng = rand::rng();
+    let mut scalars: Vec<[u8; 32]> = (0..1).map(|_| rng.random()).collect();
+    scalars[0][31] &= 0x7f; // below n
+    scalars.push({ let mut one = [0u8; 32]; one[0] = 1; one });
+    let mut counts = ByteCounts::default();
+    let (t, outs) = secp::trace::<F>(&scalars, &mut counts);
+    for (s, out) in scalars.iter().zip(&outs) {
+        let mut be = *s;
+        be.reverse();
+        let sk = k256::SecretKey::from_slice(&be).unwrap();
+        let enc = sk.public_key().to_encoded_point(false);
+        let (x, y) = secp::affine(out);
+        assert_eq!(BigUint::from_bytes_be(enc.x().unwrap()), x);
+        assert_eq!(BigUint::from_bytes_be(enc.y().unwrap()), y);
+    }
+    let msgs: Vec<Vec<F>> = scalars.iter().zip(&outs).map(|(s, o)| secp::message::<F>(s, o)).collect();
+    let (sink, sink_t) = sink_trace(&msgs);
+    let sink = Sink(sink.0, secp::BUS);
+    let tables = vec![Table::Bytes(ByteTable), Table::Secp(secp::SecpMul::default()), Table::Sink(sink)];
+    let took = prove_tables(tables.clone(), vec![counts.trace::<F>(), t.clone(), sink_t.clone()], 4).unwrap();
+    println!("2 secp256k1 multiplications: proved in {took:?}");
+    let mut bad = msgs.clone();
+    bad[0][40] += F::ONE;
     let (_, bad_t) = sink_trace(&bad);
     assert!(prove_tables(tables, vec![counts.trace::<F>(), t, bad_t], 4).is_err());
 }

@@ -794,6 +794,7 @@ dependencies = [
  "blake2",
  "curve25519-dalek",
  "hmac",
+ "k256",
  "keccak",
  "num-bigint 0.4.8",
  "num-traits",

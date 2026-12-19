@@ -1,7 +1,7 @@
 //! Proving and checking a migration with the multi-table STARK.
 //!
-//! A proof on the wire: "PQM4", log2 of each table's height (13 bytes, in `airs()` order), the public values (the
-//! relation's `PublicValues::to_bytes`, 129 bytes), then the batch STARK (bincode).
+//! A proof on the wire: "PQM8", log2 of each table's height (one byte a table, in `airs()` order), the public values
+//! (the relation's `PublicValues::to_bytes`, 129 bytes), then the batch STARK (bincode).
 
 use p3_air::{Air, AirBuilder, BaseAir, PermutationAirBuilder};
 use p3_batch_stark::{prove_batch, verify_batch, BatchProof, ProverData, StarkInstance};
@@ -20,19 +20,22 @@ use crate::merkle::{self, Merkle};
 use crate::migration::{self, MigrationTable, PUBLIC_VALUES};
 use crate::pbkdf2::{self, Pbkdf2};
 use crate::sha256::{self, Sha256};
+use crate::sha512::{self, Sha512};
+use crate::secp::{self, SecpMul};
 use crate::smul::{self, ScalarMul};
 
-pub const MAGIC: &[u8; 4] = b"PQM6";
+pub const MAGIC: &[u8; 4] = b"PQM8";
 /// Rows every table has at least: hiding needs more than 2 (8 x 2 opening points + 58 queries) = 148.
 pub const MIN_ROWS: usize = 256;
 const SEED: u64 = 0x5051_4d33;
-const TABLES: usize = 13;
+const TABLES: usize = 15;
 /// SHA-256 tables, and the most rows a table may have: KoalaBear's FFTs stop at 2^24 points, and a hiding trace
 /// doubles before the blowup of 16. Polyseed needs about 20000 compressions, 8192 a table.
 const SHA_TABLES: usize = 3;
 const MAX_LOG_ROWS: usize = 19;
 const MIGRATION: usize = TABLES - 1;
 const PBKDF2: usize = TABLES - 2;
+const SECP: usize = TABLES - 3;
 
 #[derive(Clone)]
 pub enum MigrationAir {
@@ -45,6 +48,8 @@ pub enum MigrationAir {
     Smul(ScalarMul<F>),
     Blake(Blake2s),
     Sha(Sha256),
+    Sha512(Sha512),
+    Secp(SecpMul<F>),
     Pbkdf2(Pbkdf2),
     Migration(MigrationTable),
 }
@@ -77,6 +82,8 @@ pub fn airs(s: &Settings) -> Vec<MigrationAir> {
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha(Sha256::default()),
+        MigrationAir::Sha512(Sha512::default()),
+        MigrationAir::Secp(SecpMul::default()),
         MigrationAir::Pbkdf2(Pbkdf2 { rounds: s.polyseed_rounds }),
         MigrationAir::Migration(MigrationTable::default()),
     ]
@@ -94,6 +101,8 @@ macro_rules! each {
             MigrationAir::Smul($t) => $e,
             MigrationAir::Blake($t) => $e,
             MigrationAir::Sha($t) => $e,
+            MigrationAir::Sha512($t) => $e,
+            MigrationAir::Secp($t) => $e,
             MigrationAir::Pbkdf2($t) => $e,
             MigrationAir::Migration($t) => $e,
         }
@@ -160,9 +169,11 @@ pub fn traces(input: &pq_relation::Input, s: &Settings) -> Result<(Vec<RowMajorM
     let sha_t: Vec<_> = (0..SHA_TABLES)
         .map(|i| sha256::trace::<F>(sha_jobs.get(i * per..((i + 1) * per).min(sha_jobs.len())).unwrap_or(&[]), MIN_ROWS, &mut counts).0)
         .collect();
+    let (sha512_t, _) = sha512::trace::<F>(&req.sha512, MIN_ROWS, &mut counts);
+    let (secp_t, _) = secp::trace::<F>(&req.secp, &mut counts);
     let mut all = vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t];
     all.extend(sha_t);
-    all.extend([pbkdf2_t, mig_t]);
+    all.extend([sha512_t, secp_t, pbkdf2_t, mig_t]);
     Ok((all, pvs))
 }
 
@@ -173,8 +184,8 @@ fn lookup_budget() -> usize {
 }
 
 fn prover_data(config: &Config, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
-    // the tables that range-check many bytes: leaf, scalar multiplication, PBKDF2, migration
-    let budgets: Vec<usize> = (0..airs.len()).map(|i| match i { 4 => 5, 6 | PBKDF2 | MIGRATION => lookup_budget(), _ => 0 }).collect();
+    // the tables that range-check many bytes: leaf, both scalar multiplications, PBKDF2, migration
+    let budgets: Vec<usize> = (0..airs.len()).map(|i| match i { 4 => 5, 6 | SECP | PBKDF2 | MIGRATION => lookup_budget(), _ => 0 }).collect();
     Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, crate::config::LOG_BLOWUP).map_err(|e| format!("{e:?}"))?)
 }
 

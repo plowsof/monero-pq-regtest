@@ -7,7 +7,9 @@
 //! Path 2 only:
 //! 6. x = k + s mod l.
 //! 8. sk_spend and sk_view from the seed bytes: Hs(seed) and Hs(sk_spend) (ledger, wallet2 hashed), for mymonero
-//!    Hs(seed16) and Hs(Keccak(seed16)), for polyseed reduce(PBKDF2-HMAC-SHA256(p, salt, 10000)) and Hs(sk_spend).
+//!    Hs(seed16) and Hs(Keccak(seed16)), for polyseed reduce(PBKDF2-HMAC-SHA256(p, salt, 10000)) and Hs(sk_spend),
+//!    for trezor reduce(first 32 bytes of SHA-512(seed192)) and Hs(sk_spend), for cake reduce(k) and Hs(sk_spend)
+//!    with k = k_par + first 32 bytes of HMAC-SHA512(c_par, compressed(k_par G) || 0000) mod n on secp256k1.
 //! 9, 10. s = sk_spend + m, with m = 0 for (0, 0), else Hs("SubAddr\0" || sk_view || major || minor).
 //!
 //! Every check is gated by a bit that is the row's active flag times the path's, so a path 0 row (and a
@@ -18,7 +20,8 @@ use num_bigint::BigUint;
 use crate::bytes::XOR_BUS;
 use crate::ed::{self, Fe, Ops, Point};
 use crate::field25519::LIMBS;
-use crate::{keccak, pbkdf2, sha256, smul};
+use crate::field25519::{SECP_N, SECP_P};
+use crate::{keccak, pbkdf2, secp, sha256, sha512, smul};
 
 // leaf content offsets (after "pq_leaf")
 pub const TX_KEY: usize = 73;
@@ -57,9 +60,79 @@ pub struct Hints {
     pub mymonero: bool,
     pub keccak_seed: bool,
     pub polyseed: bool,
-    pub seed: [u8; 64],
+    pub trezor: bool,
+    /// seed_derived_bytes, zero after their length
+    pub seed: [u8; SEED_BYTES],
     pub pbkdf2_out: [u8; 32],
+    /// SHA-512 of the trezor seed: the chaining value after its first block, and the digest
+    pub sha512_mid: [u64; 8],
+    pub sha512_out: [u64; 8],
+    pub cake: bool,
+    pub cake_hints: CakeHints,
 }
+
+/// What the cake scheme's checks need: k_par G from the secp table, and the HMAC's compressions.
+#[derive(Clone)]
+pub struct CakeHints {
+    pub point: secp::Proj<i64>,
+    pub istate: [u64; 8],
+    pub ostate: [u64; 8],
+    pub inner: [u8; 64],
+    pub mac: [u64; 8],
+}
+
+impl CakeHints {
+    /// For k_par and c_par as the seed holds them (big-endian k_par); k_par must be in 1..n.
+    pub fn new(k_par_be: &[u8], c_par: &[u8]) -> Self {
+        let mut k_le: [u8; 32] = k_par_be.try_into().unwrap();
+        k_le.reverse();
+        let point = secp::trace::<p3_koala_bear::KoalaBear>(&[k_le], &mut crate::bytes::ByteCounts::default()).1.remove(0);
+        let msg = cake_message(&point);
+        let words = |b: &[u8]| sha512::words(b);
+        let pad = |x: u8| {
+            let mut k = [x; 128];
+            for (i, &c) in c_par.iter().enumerate() {
+                k[i] ^= c;
+            }
+            k
+        };
+        let istate = sha512::compress(sha512::IV, words(&pad(0x36)));
+        let ostate = sha512::compress(sha512::IV, words(&pad(0x5c)));
+        let mut blk = [0u8; 128];
+        blk[..37].copy_from_slice(&msg);
+        blk[37..].copy_from_slice(&padding(37));
+        let inner: [u8; 64] = sha512::compress(istate, words(&blk)).iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>().try_into().unwrap();
+        blk[..64].copy_from_slice(&inner);
+        blk[64..].copy_from_slice(&padding(64));
+        let mac = sha512::compress(ostate, words(&blk));
+        CakeHints { point, istate, ostate, inner, mac }
+    }
+}
+
+impl Default for CakeHints {
+    fn default() -> Self {
+        CakeHints { point: secp::identity(), istate: [0; 8], ostate: [0; 8], inner: [0; 64], mac: [0; 8] }
+    }
+}
+
+/// compressed(P) || 00000000 for the point the secp table gives.
+fn cake_message(pt: &secp::Proj<i64>) -> [u8; 37] {
+    let (x, y) = secp::affine(pt);
+    let mut m = [0u8; 37];
+    m[0] = 2 + (y.bit(0) as u8);
+    let xb = x.to_bytes_be();
+    m[33 - xb.len()..33].copy_from_slice(&xb);
+    m
+}
+
+/// SHA-512 padding bytes after `n` bytes of a second block that follows one full block.
+fn padding(n: usize) -> Vec<u8> {
+    let pad = sha512::jobs(&vec![0u8; 128 + n]).0[1].m;
+    pad.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>()[n..].to_vec()
+}
+
+/// The longest seed_derived_bytes: trezor's 192.
+pub const SEED_BYTES: usize = 192;
 
 impl Default for Hints {
     fn default() -> Self {
@@ -75,8 +148,13 @@ impl Default for Hints {
             mymonero: false,
             keccak_seed: false,
             polyseed: false,
-            seed: [0; 64],
+            trezor: false,
+            seed: [0; SEED_BYTES],
             pbkdf2_out: [0; 32],
+            sha512_mid: [0; 8],
+            sha512_out: [0; 8],
+            cake: false,
+            cake_hints: CakeHints::default(),
         }
     }
 }
@@ -182,6 +260,16 @@ fn be_halves<O: Ops>(o: &O, b: &[O::T]) -> Vec<O::T> {
         .collect()
 }
 
+/// Big-endian 64-bit words of bytes, as quarters, low first.
+fn be_quarters<O: Ops>(o: &O, b: &[O::T]) -> Vec<O::T> {
+    let k = o.tconst(256);
+    b.chunks(8).flat_map(|w| (0..4).rev().map(|j| w[2 * j].clone() * k.clone() + w[2 * j + 1].clone()).collect::<Vec<_>>()).collect()
+}
+
+fn word_quarters(v: &[u64]) -> Vec<i64> {
+    v.iter().flat_map(|&w| (0..4).map(move |j| ((w >> (16 * j)) & 0xffff) as i64)).collect()
+}
+
 /// PBKDF2-HMAC-SHA256 over `rounds` rounds, with the table's compressions.
 pub fn pbkdf2_rounds(job: &pbkdf2::Job, rounds: usize) -> [u8; 32] {
     let (is, os) = pbkdf2::states(&job.password);
@@ -206,6 +294,23 @@ pub fn pbkdf2_rounds(job: &pbkdf2::Job, rounds: usize) -> [u8; 32] {
         m[..8].copy_from_slice(&u);
     }
     acc
+}
+
+/// Bytes that are not all zero where g is 1: their sum s (at most 8160) has s - 1 = lo + 256 hi with lo and hi
+/// bytes, which s = 0 (s - 1 = p - 1 in the field) cannot meet.
+fn nonzero_bytes<O: Ops>(o: &mut O, g: &O::T, b: &[O::T]) {
+    let sum = b.iter().fold(o.tconst(0), |acc, x| acc + x.clone());
+    let v = match (o.t_int(g), o.t_int(&sum)) {
+        (Some(1), Some(s)) => {
+            assert!(s >= 1, "the bytes are all zero");
+            Some(vec![((s - 1) & 255) as u8, ((s - 1) >> 8) as u8])
+        }
+        (Some(_), Some(_)) => Some(vec![0, 0]),
+        _ => None,
+    };
+    let lh = o.alloc_bytes(v, 2);
+    let rhs = lh[0].clone() + lh[1].clone() * o.tconst(256);
+    o.assert_t_eq(&(g.clone() * (sum - o.tconst(1))), &(g.clone() * rhs));
 }
 
 fn bytes_fe<O: Ops>(o: &O, b: &[O::T]) -> Fe<O::T> {
@@ -329,14 +434,21 @@ pub fn scan_ops<O: Ops>(o: &mut O, r: &RowIn<O::T>, h: Option<&Hints>) -> Vec<Ms
     let mym = o.alloc_bit(h.map(|h| h.mymonero));
     let kh = o.alloc_bit(h.map(|h| h.keccak_seed));
     let poly = o.alloc_bit(h.map(|h| h.polyseed));
-    for (x, y) in [(&mym, &kh), (&mym, &poly), (&kh, &poly)] {
-        o.assert_t_eq(&(x.clone() * y.clone()), &zero);
+    let trez = o.alloc_bit(h.map(|h| h.trezor));
+    let cake = o.alloc_bit(h.map(|h| h.cake));
+    let bits = [&mym, &kh, &poly, &trez, &cake];
+    for i in 0..bits.len() {
+        for j in i + 1..bits.len() {
+            o.assert_t_eq(&(bits[i].clone() * bits[j].clone()), &zero);
+        }
     }
-    o.assert_t_eq(&(s2.clone() * (mym.clone() + kh + poly.clone())), &s2);
+    o.assert_t_eq(&(s2.clone() * (mym.clone() + kh + poly.clone() + trez.clone() + cake.clone())), &s2);
     let gp = gate(o, s2.clone() * poly.clone());
-    let gk = gate(o, s2.clone() - gp.clone());
-    let seed = o.alloc_bytes(h.map(|h| h.seed.to_vec()), 64);
-    let (pw, salt) = (seed[..32].to_vec(), seed[32..].to_vec());
+    let gt = gate(o, s2.clone() * trez.clone());
+    let gc = gate(o, s2.clone() * cake.clone());
+    let gk = gate(o, s2.clone() - gp.clone() - gt.clone() - gc.clone());
+    let seed = o.alloc_bytes(h.map(|h| h.seed.to_vec()), SEED_BYTES);
+    let (pw, salt) = (seed[..32].to_vec(), seed[32..64].to_vec());
 
     // ledger, wallet2 hashed: Keccak(seed); mymonero hashes 16 bytes, the pad byte follows them
     let mut seed16 = pw[..16].to_vec();
@@ -349,12 +461,18 @@ pub fn scan_ops<O: Ops>(o: &mut O, r: &RowIn<O::T>, h: Option<&Hints>) -> Vec<Ms
     let sd = hash_block(o, &mut msgs, &gk, block);
 
     // polyseed: PBKDF2-HMAC-SHA256(password, salt, 10000), the HMAC key states from the SHA-256 table
-    let pads = h.map(|h| pbkdf2::key_blocks(h.seed[..32].try_into().unwrap()));
+    // the HMAC key, 32 bytes: polyseed's password or cake's c_par; its pads through the XOR table
+    let key = o.select(&cake, &salt, &pw);
+    let gpc = gate(o, gp.clone() + gc.clone());
+    let pads = h.map(|h| {
+        let at = if h.cake { 32 } else { 0 };
+        pbkdf2::key_blocks(h.seed[at..at + 32].try_into().unwrap())
+    });
     let kx = o.alloc_bytes(pads.map(|p| p.0[..32].to_vec()), 32);
     let ko = o.alloc_bytes(pads.map(|p| p.1[..32].to_vec()), 32);
     for i in 0..32 {
-        msgs.push(Msg { bus: XOR_BUS, fields: vec![pw[i].clone(), o.tconst(0x36), kx[i].clone()], gate: gp.clone() });
-        msgs.push(Msg { bus: XOR_BUS, fields: vec![pw[i].clone(), o.tconst(0x5c), ko[i].clone()], gate: gp.clone() });
+        msgs.push(Msg { bus: XOR_BUS, fields: vec![key[i].clone(), o.tconst(0x36), kx[i].clone()], gate: gpc.clone() });
+        msgs.push(Msg { bus: XOR_BUS, fields: vec![key[i].clone(), o.tconst(0x5c), ko[i].clone()], gate: gpc.clone() });
     }
     let states = h.map(|h| pbkdf2::states(h.seed[..32].try_into().unwrap()));
     let words_halves = |v: &[u32; 8]| v.iter().flat_map(|&w| [(w & 0xffff) as i64, (w >> 16) as i64]).collect::<Vec<i64>>();
@@ -369,7 +487,79 @@ pub fn scan_ops<O: Ops>(o: &mut O, r: &RowIn<O::T>, h: Option<&Hints>) -> Vec<Ms
     let pout = o.alloc_bytes(h.map(|h| h.pbkdf2_out.to_vec()), 32);
     msgs.push(Msg { bus: pbkdf2::BUS, fields: [is, os, be_halves(o, &salt), pout.clone()].concat(), gate: gp.clone() });
 
-    let src = o.select(&poly, &pout, &sd);
+    // trezor: SHA-512 of the 192 seed bytes, two compressions; the first 32 digest bytes
+    let iv512: Vec<O::T> = word_quarters(&sha512::IV).into_iter().map(|q| o.tconst(q)).collect();
+    let mid = o.alloc_raw(h.map(|h| word_quarters(&h.sha512_mid)), 32);
+    msgs.push(Msg { bus: sha512::BUS, fields: [iv512, be_quarters(o, &seed[..128]), mid.clone()].concat(), gate: gt.clone() });
+    let pad = sha512::jobs(&[0u8; SEED_BYTES]).0[1].m;
+    let mut last = seed[128..].to_vec();
+    last.extend(consts(o, &pad.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>()[64..]));
+    let td = o.alloc_bytes(h.map(|h| h.sha512_out[..4].iter().flat_map(|w| w.to_be_bytes()).collect()), 32);
+    let rest = o.alloc_raw(h.map(|h| word_quarters(&h.sha512_out[4..])), 16);
+    msgs.push(Msg { bus: sha512::BUS, fields: [mid, be_quarters(o, &last), be_quarters(o, &td), rest].concat(), gate: gt.clone() });
+
+    // cake: k_par G through the secp table, compressed; HMAC-SHA512(c_par, that || 0000); k = k_par + tweak mod n
+    let ch = h.map(|h| h.cake_hints.clone());
+    let mut kp_le: Vec<O::T> = pw.iter().rev().cloned().collect();
+    let one_fe = { let mut v = vec![one.clone()]; v.resize(32, zero.clone()); v };
+    kp_le = o.select(&cake, &kp_le, &one_fe);
+    o.canonical_mod(&SECP_N, &kp_le);
+    nonzero_bytes(o, &gc, &kp_le);
+    let pt = o.alloc_raw(ch.as_ref().map(|c| [c.point.x.clone(), c.point.y.clone(), c.point.z.clone()].concat()), 96);
+    msgs.push(Msg { bus: secp::BUS, fields: [kp_le.clone(), pt.clone()].concat(), gate: gc.clone() });
+    let (px, py, pz) = (pt[..32].to_vec(), pt[32..64].to_vec(), pt[64..].to_vec());
+    // on rows that are not cake the point is (0 : 1 : 0); take Z = 1 there so the inverse exists
+    let pz = o.select(&cake, &pz, &one_fe);
+    let zi_v = ch.as_ref().map(|c| {
+        let p = secp::p();
+        let z = if h.unwrap().cake { secp::value_mod(&SECP_P, &c.point.z) } else { BigUint::from(1u8) };
+        z.modpow(&(&p - BigUint::from(2u8)), &p)
+    });
+    let zi = o.alloc_bytes(zi_v.map(|v| crate::field25519::to_bytes::<32>(&v).to_vec()), 32);
+    let t = o.mul_mod(&SECP_P, &pz, &zi);
+    o.canonical_mod(&SECP_P, &t);
+    gated_eq(o, "8g (Z has an inverse)", &one, &t, &one_fe);
+    let x = o.mul_mod(&SECP_P, &px, &zi);
+    o.canonical_mod(&SECP_P, &x);
+    let y = o.mul_mod(&SECP_P, &py, &zi);
+    o.canonical_mod(&SECP_P, &y);
+    let odd = o.parity(&y);
+    let mut msg = vec![odd + o.tconst(2)];
+    msg.extend(x.iter().rev().cloned());
+    msg.extend(consts(o, &[0u8; 4]));
+    let ist = o.alloc_raw(ch.as_ref().map(|c| word_quarters(&c.istate)), 32);
+    let ost = o.alloc_raw(ch.as_ref().map(|c| word_quarters(&c.ostate)), 32);
+    let iv512: Vec<O::T> = word_quarters(&sha512::IV).into_iter().map(|q| o.tconst(q)).collect();
+    for (k, pad, st) in [(&kx, 0x36u8, &ist), (&ko, 0x5c, &ost)] {
+        let mut blk = k.clone();
+        blk.extend(consts(o, &[pad; 96]));
+        msgs.push(Msg { bus: sha512::BUS, fields: [iv512.clone(), be_quarters(o, &blk), st.clone()].concat(), gate: gc.clone() });
+    }
+    let inner = o.alloc_bytes(ch.as_ref().map(|c| c.inner.to_vec()), 64);
+    let mut blk = msg;
+    blk.extend(consts(o, &padding(37)));
+    msgs.push(Msg { bus: sha512::BUS, fields: [ist, be_quarters(o, &blk), be_quarters(o, &inner)].concat(), gate: gc.clone() });
+    let tw = o.alloc_bytes(ch.as_ref().map(|c| c.mac[..4].iter().flat_map(|w| w.to_be_bytes()).collect()), 32);
+    let mrest = o.alloc_raw(ch.as_ref().map(|c| word_quarters(&c.mac[4..])), 16);
+    let mut blk = inner.clone();
+    blk.extend(consts(o, &padding(64)));
+    msgs.push(Msg { bus: sha512::BUS, fields: [ost, be_quarters(o, &blk), be_quarters(o, &tw), mrest].concat(), gate: gc.clone() });
+    // the tweak is below n (libsecp256k1 refuses it otherwise), and k = k_par + tweak mod n is not zero
+    let zero_fe = consts(o, &[0u8; 32]);
+    let tw_le: Vec<O::T> = tw.iter().rev().cloned().collect();
+    let tw_le = o.select(&cake, &tw_le, &zero_fe);
+    o.canonical_mod(&SECP_N, &tw_le);
+    let sum = o.lin(&[(1, &kp_le), (1, &tw_le)], 0);
+    let one_n = o.konst(&crate::field25519::limbs_of(&BigUint::from(1u8)).to_vec());
+    let k_le = o.mul_mod(&SECP_N, &sum, &one_n);
+    o.canonical_mod(&SECP_N, &k_le);
+    nonzero_bytes(o, &gc, &k_le);
+    // libsecp256k1 gives k big-endian, and the spec reads those bytes as little-endian
+    let k_be: Vec<O::T> = k_le.iter().rev().cloned().collect();
+
+    let st = o.select(&trez, &td, &sd);
+    let st = o.select(&cake, &k_be, &st);
+    let src = o.select(&poly, &pout, &st);
     let spend = ed::reduce_l(o, &src);
     let vin = o.select(&mym, &sd, &spend);
     let vd = hash(o, &mut msgs, &s2, b"", &vin);

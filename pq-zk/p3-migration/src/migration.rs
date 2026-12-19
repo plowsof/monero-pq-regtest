@@ -22,7 +22,7 @@ use crate::bytes::{self, ByteCounts};
 use crate::ed::{self, Eval, Fe, Ops, Point, Witness};
 use crate::field25519::LIMBS;
 use crate::scan::{self, Hints, Msg, RowIn};
-use crate::{blake, keccak, leaf, merkle, pbkdf2, sha256, smul};
+use crate::{blake, keccak, leaf, merkle, pbkdf2, sha256, sha512, smul};
 
 /// The point H of the amount commitments.
 pub const H_BYTES: [u8; 32] = [
@@ -275,6 +275,8 @@ pub struct Requests {
     pub blake: Vec<blake::Job>,
     pub xors: Vec<(u8, u8)>,
     pub sha: Vec<sha256::Job>,
+    pub sha512: Vec<sha512::Job>,
+    pub secp: Vec<[u8; 32]>,
     pub pbkdf2: Option<pbkdf2::Job>,
 }
 
@@ -348,6 +350,8 @@ pub fn trace<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize, count
     let mut xors = vec![];
     let mut scan_jobs = vec![];
     let mut sha_jobs = vec![];
+    let mut sha512_jobs = vec![];
+    let mut secp_jobs: Vec<[u8; 32]> = vec![];
     let mut pbkdf2_job = None;
     let mut v = F::zero_vec(rows * width);
     for (r, row) in v.chunks_mut(width).enumerate() {
@@ -416,8 +420,15 @@ pub fn trace<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize, count
                         let w = |i: usize| (f[2 * i] + (f[2 * i + 1] << 16)) as u32;
                         sha_jobs.push(sha256::Job { h: core::array::from_fn(w), m: core::array::from_fn(|i| w(8 + i)) });
                     }
+                    crate::secp::BUS => {
+                        secp_jobs.push(f[..32].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap());
+                    }
+                    sha512::BUS => {
+                        let w = |i: usize| (0..4).fold(0u64, |acc, j| acc | ((f[4 * i + j] as u64) << (16 * j)));
+                        sha512_jobs.push(sha512::Job { h: core::array::from_fn(w), m: core::array::from_fn(|i| w(8 + i)) });
+                    }
                     pbkdf2::BUS => {
-                        pbkdf2_job = Some(pbkdf2::Job { password: hints.seed[..32].try_into().unwrap(), salt: hints.seed[32..].try_into().unwrap() })
+                        pbkdf2_job = Some(pbkdf2::Job { password: hints.seed[..32].try_into().unwrap(), salt: hints.seed[32..64].try_into().unwrap() })
                     }
                     b => return Err(format!("unexpected bus {b}")),
                 }
@@ -444,6 +455,8 @@ pub fn trace<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize, count
         blake: vec![bjob],
         xors,
         sha: sha_jobs,
+        sha512: sha512_jobs,
+        secp: secp_jobs,
         pbkdf2: pbkdf2_job,
     };
     Ok((table, RowMajorMatrix::new(v, width), pvs, requests))
@@ -481,15 +494,30 @@ fn hints<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize) -> Result
             kdf::LEDGER | kdf::WALLET2_ELECTRUM_HASHED => h.keccak_seed = true,
             kdf::MYMONERO => h.mymonero = true,
             kdf::POLYSEED => h.polyseed = true,
+            kdf::TREZOR => h.trezor = true,
+            kdf::CAKE => h.cake = true,
             s => return Err(format!("key derivation scheme {} is not in the migration STARK yet", kdf::scheme_name(s))),
         }
-        if w.seed_derived.len() > 64 {
-            return Err("seed bytes too long".into());
+        if kdf::seed_len(w.key_derivation_scheme) != Some(w.seed_derived.len()) {
+            return Err("seed bytes have the wrong length for the scheme".into());
         }
         h.seed[..w.seed_derived.len()].copy_from_slice(&w.seed_derived);
         if h.polyseed {
-            let job = pbkdf2::Job { password: h.seed[..32].try_into().unwrap(), salt: h.seed[32..].try_into().unwrap() };
+            let job = pbkdf2::Job { password: h.seed[..32].try_into().unwrap(), salt: h.seed[32..64].try_into().unwrap() };
             h.pbkdf2_out = scan::pbkdf2_rounds(&job, polyseed_rounds);
+        }
+        if h.cake {
+            let n = crate::field25519::SECP_N.big();
+            let k = BigUint::from_bytes_be(&h.seed[..32]);
+            if k == BigUint::from(0u8) || k >= n {
+                return Err("cake: k_par is not a secp256k1 secret key".into());
+            }
+            h.cake_hints = scan::CakeHints::new(&h.seed[..32], &h.seed[32..64]);
+        }
+        if h.trezor {
+            let (jobs, out) = sha512::jobs(&w.seed_derived);
+            h.sha512_mid = jobs[1].h;
+            h.sha512_out = out;
         }
     }
     Ok(h)

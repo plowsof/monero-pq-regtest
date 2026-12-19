@@ -48,7 +48,7 @@ const fn hex_digit(c: u8) -> u8 {
     }
 }
 
-const fn le(hex_be: &[u8; 64]) -> [i64; LIMBS] {
+pub const fn le(hex_be: &[u8; 64]) -> [i64; LIMBS] {
     let mut out = [0i64; LIMBS];
     let mut i = 0;
     while i < LIMBS {
@@ -62,6 +62,10 @@ const fn le(hex_be: &[u8; 64]) -> [i64; LIMBS] {
 
 /// p = 2^255 - 19.
 pub const P: Modulus = Modulus(le(b"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed"));
+/// secp256k1's field prime, 2^256 - 2^32 - 977.
+pub const SECP_P: Modulus = Modulus(le(b"fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f"));
+/// secp256k1's group order.
+pub const SECP_N: Modulus = Modulus(le(b"fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"));
 /// l = 2^252 + 27742317777372353535851937790883648493, the order of the base point.
 pub const L: Modulus = Modulus(le(b"1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed"));
 
