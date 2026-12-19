@@ -2,7 +2,7 @@
 name = "pq-p3-transfer"
 version = "0.1.0"
 edition = "2021"
-description = "PQ transfer relation as a dedicated Plonky3 STARK (Poseidon2 over KoalaBear)"
+description = "PQ transfer relation as a dedicated Plonky3 STARK (BLAKE2s over KoalaBear)"
 
 [workspace]
 

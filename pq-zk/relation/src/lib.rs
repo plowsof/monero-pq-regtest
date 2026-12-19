@@ -551,7 +551,7 @@ pub fn relation(input: &Input) -> Result<PublicValues, &'static str> {
         }
     }
 
-    // 11. new output: pq_amount_commitment = H(AMOUNT; r, a), the transfer side's Poseidon2 commitment
+    // 11. new output: pq_amount_commitment = H(AMOUNT; r, a), the transfer side's BLAKE2s commitment
     if transfer::amount_commitment(w.amount, &w.pq_amount_randomness) != st.pq_amount_commitment {
         return Err("equation 11");
     }
