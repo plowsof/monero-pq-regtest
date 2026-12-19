@@ -1,19 +1,19 @@
 //! Proving and checking a migration with the multi-table STARK.
 //!
-//! A proof on the wire: "PQM9", which tables it has (2 bytes, little-endian, bit i for table i of `airs()`), log2 of
-//! each present table's height (one byte a table), the public values (the relation's `PublicValues::to_bytes`,
-//! 129 bytes), then the batch STARK (bincode).
+//! A proof of 1 to 64 migrations. On the wire: "PQM9", which tables it has (2 bytes, little-endian, bit i for table
+//! i of `airs()`), log2 of each present table's height (one byte a table), the public values (the relation's
+//! `BatchPublic::to_bytes`: root, notes hash, count, then each migration's statement), then the batch STARK (bincode).
 //!
 //! A table nobody asks anything of is left out. The verifier sums every bus in one LogUp total, so a request to a
 //! table that is not there leaves the total nonzero and the proof fails.
 
 use p3_air::{Air, AirBuilder, BaseAir, PermutationAirBuilder};
 use p3_batch_stark::{prove_batch, verify_batch, BatchProof, ProverData, StarkInstance};
-use p3_field::{Field, PrimeCharacteristicRing, PrimeField64};
+use p3_field::{Field, PrimeCharacteristicRing};
 use p3_lookup::InteractionBuilder;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
-use pq_relation::PublicValues;
+use pq_relation::{BatchPublic, MigrationBatch, PublicValues};
 
 use crate::blake::{self, Blake2s};
 use crate::bytes::{ByteCounts, ByteTable, XorCounts, XorTable};
@@ -21,7 +21,7 @@ use crate::config::{config_seeded, Config, F, QUERIES};
 use crate::keccak::{self, Hasher, KeccakPerm};
 use crate::leaf::{self, LeafHash};
 use crate::merkle::{self, Merkle};
-use crate::migration::{self, MigrationTable, PUBLIC_VALUES};
+use crate::migration::{self, MigrationTable};
 use crate::pbkdf2::{self, Pbkdf2};
 use crate::sha256::{self, Sha256};
 use crate::sha512::{self, Sha512};
@@ -76,7 +76,7 @@ impl Default for Settings {
 }
 
 /// Every table a migration can use, in wire order.
-fn all_airs(s: &Settings) -> Vec<MigrationAir> {
+fn all_airs(s: &Settings, public: &BatchPublic) -> Vec<MigrationAir> {
     vec![
         MigrationAir::Bytes(ByteTable),
         MigrationAir::Xor(XorTable),
@@ -85,20 +85,21 @@ fn all_airs(s: &Settings) -> Vec<MigrationAir> {
         MigrationAir::Leaf(LeafHash),
         MigrationAir::Merkle(Merkle::default()),
         MigrationAir::Smul(ScalarMul::default()),
-        MigrationAir::Blake(Blake2s::new(1, MIN_ROWS)),
+        // one amount commitment a migration
+        MigrationAir::Blake(Blake2s::new(public.items.len(), MIN_ROWS)),
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha512(Sha512::default()),
         MigrationAir::Secp(SecpMul::default()),
         MigrationAir::Pbkdf2(Pbkdf2 { rounds: s.polyseed_rounds }),
-        MigrationAir::Migration(MigrationTable::default()),
+        MigrationAir::Migration(MigrationTable::new(public)),
     ]
 }
 
 /// The tables in a proof with these tables present.
-pub fn airs(s: &Settings, present: u16) -> Vec<MigrationAir> {
-    all_airs(s).into_iter().enumerate().filter(|(i, _)| present >> i & 1 == 1).map(|(_, a)| a).collect()
+pub fn airs(s: &Settings, present: u16, public: &BatchPublic) -> Vec<MigrationAir> {
+    all_airs(s, public).into_iter().enumerate().filter(|(i, _)| present >> i & 1 == 1).map(|(_, a)| a).collect()
 }
 
 fn indices(present: u16) -> Vec<usize> {
@@ -158,16 +159,16 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
     }
 }
 
-/// Which tables one migration uses, their traces, and the public values.
-pub fn traces(input: &pq_relation::Input, s: &Settings) -> Result<(u16, Vec<RowMajorMatrix<F>>, Vec<F>), String> {
+/// Which tables a batch uses, their traces, and the public values.
+pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u16, Vec<RowMajorMatrix<F>>, BatchPublic), String> {
     let mut counts = ByteCounts::default();
     let mut xors = XorCounts::default();
-    let (_, mig_t, pvs, req) = migration::trace::<F>(input, s.polyseed_rounds, &mut counts)?;
+    let (_, mig_t, public, req) = migration::trace::<F>(batch, s.polyseed_rounds, &mut counts)?;
     for &(a, b) in &req.xors {
         xors.add(a, b);
     }
-    let (leaf_t, mut perms) = leaf::trace::<F>(&[req.leaf], MIN_ROWS, &mut counts, &mut xors);
-    let (merkle_t, mut blocks, _) = merkle::trace::<F>(&[req.path], MIN_ROWS);
+    let (leaf_t, mut perms) = leaf::trace::<F>(&req.leaves, MIN_ROWS, &mut counts, &mut xors);
+    let (merkle_t, mut blocks, _) = merkle::trace::<F>(&req.paths, MIN_ROWS);
     blocks.extend_from_slice(&req.blocks);
     let (hasher_t, inputs, _) = keccak::hasher_trace::<F>(&blocks, MIN_ROWS, &mut counts);
     perms.extend(inputs);
@@ -212,7 +213,7 @@ pub fn traces(input: &pq_relation::Input, s: &Settings) -> Result<(u16, Vec<RowM
         all.push(t);
     }
     all.push(mig_t);
-    Ok((present, all, pvs))
+    Ok((present, all, public))
 }
 
 /// Bus messages packed per lookup column: more lowers the proof size (each column is 8 base columns) and raises
@@ -227,11 +228,16 @@ fn prover_data(config: &Config, present: u16, airs: &[MigrationAir], degrees: &[
     Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, crate::config::LOG_BLOWUP).map_err(|e| format!("{e:?}"))?)
 }
 
-/// The migration table, always last, has the public values.
-fn public_values(n: usize, pvs: &[F]) -> Vec<Vec<F>> {
+/// The migration table, always last, has the public values, a byte each.
+fn public_values(n: usize, public: &[u8]) -> Vec<Vec<F>> {
     let mut v = vec![vec![]; n];
-    v[n - 1] = pvs.to_vec();
+    v[n - 1] = public.iter().map(|&b| F::from_u8(b)).collect();
     v
+}
+
+/// One migration as a batch of one, bound to no notes.
+fn single(input: &pq_relation::Input) -> MigrationBatch {
+    MigrationBatch { inputs: vec![input.clone()], notes_hash: [0; 32] }
 }
 
 /// Proves the migration `input` with `queries` FRI queries (QUERIES for a real proof).
@@ -240,36 +246,56 @@ pub fn prove_with(input: &pq_relation::Input, queries: usize) -> Result<Vec<u8>,
 }
 
 pub fn prove_settings(input: &pq_relation::Input, s: &Settings) -> Result<Vec<u8>, String> {
-    let queries = s.queries;
-    let (present, traces, pvs) = traces(input, s)?;
-    if traces.iter().any(|t| t.height() > 1 << MAX_LOG_ROWS) {
-        return Err("a table is past 2^19 rows, the most KoalaBear's FFTs take with hiding at blowup 16".into());
-    }
-    let airs = airs(s, present);
-    let fixed = config_seeded(queries, Some(SEED));
-    let degrees: Vec<usize> = traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) + 1).collect();
-    let data = prover_data(&fixed, present, &airs, &degrees)?;
-    let config = config_seeded(queries, None);
-    let pv_all = public_values(airs.len(), &pvs);
-    let instances: Vec<_> = airs.iter().zip(&traces).zip(&pv_all).map(|((air, trace), pv)| StarkInstance { air, trace, public_values: pv.clone() }).collect();
-    let proof = prove_batch(&config, &instances, &data).map_err(|e| format!("{e:?}"))?;
-    let mut out = MAGIC.to_vec();
-    out.extend(present.to_le_bytes());
-    out.extend(traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) as u8));
-    out.extend(pvs.iter().map(|v| v.as_canonical_u64() as u8));
-    out.extend(bincode::serde::encode_to_vec(&proof, bincode::config::standard()).map_err(|e| e.to_string())?);
-    Ok(out)
+    prove_migrations(&single(input), s)
 }
 
 pub fn prove(input: &pq_relation::Input) -> Result<Vec<u8>, String> {
     prove_with(input, QUERIES)
 }
 
+/// Proves every migration of `batch` in one proof.
+pub fn prove_migrations(batch: &MigrationBatch, s: &Settings) -> Result<Vec<u8>, String> {
+    let queries = s.queries;
+    let (present, traces, public) = traces(batch, s)?;
+    if traces.iter().any(|t| t.height() > 1 << MAX_LOG_ROWS) {
+        return Err("a table is past 2^19 rows, the most KoalaBear's FFTs take with hiding at blowup 16".into());
+    }
+    let airs = airs(s, present, &public);
+    let fixed = config_seeded(queries, Some(SEED));
+    let degrees: Vec<usize> = traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) + 1).collect();
+    let data = prover_data(&fixed, present, &airs, &degrees)?;
+    let config = config_seeded(queries, None);
+    let public_bytes = public.to_bytes();
+    let pv_all = public_values(airs.len(), &public_bytes);
+    let instances: Vec<_> = airs.iter().zip(&traces).zip(&pv_all).map(|((air, trace), pv)| StarkInstance { air, trace, public_values: pv.clone() }).collect();
+    let proof = prove_batch(&config, &instances, &data).map_err(|e| format!("{e:?}"))?;
+    let mut out = MAGIC.to_vec();
+    out.extend(present.to_le_bytes());
+    out.extend(traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) as u8));
+    out.extend(&public_bytes);
+    out.extend(bincode::serde::encode_to_vec(&proof, bincode::config::standard()).map_err(|e| e.to_string())?);
+    Ok(out)
+}
+
 pub fn verify_with(bytes: &[u8], queries: usize) -> Result<PublicValues, String> {
     verify_settings(bytes, &Settings { queries, ..Settings::default() })
 }
 
+/// Checks a proof of one migration.
 pub fn verify_settings(bytes: &[u8], s: &Settings) -> Result<PublicValues, String> {
+    let mut public = verify_migrations(bytes, s)?;
+    if public.items.len() != 1 || public.notes_hash != [0; 32] {
+        return Err("not a proof of one migration".into());
+    }
+    Ok(public.items.remove(0))
+}
+
+pub fn verify(bytes: &[u8]) -> Result<PublicValues, String> {
+    verify_with(bytes, QUERIES)
+}
+
+/// Checks a proof of a batch, and returns what it makes public.
+pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, String> {
     let queries = s.queries;
     if bytes.len() < MAGIC.len() + 2 || &bytes[..4] != MAGIC {
         return Err("not a migration proof".into());
@@ -279,30 +305,38 @@ pub fn verify_settings(bytes: &[u8], s: &Settings) -> Result<PublicValues, Strin
         return Err("bad table set".into());
     }
     let n = present.count_ones() as usize;
-    let head = 6 + n + PUBLIC_VALUES;
-    if bytes.len() < head {
+    let at = 6 + n;
+    if bytes.len() < at + pq_relation::BATCH_HEADER {
         return Err("not a migration proof".into());
     }
-    let logs = &bytes[6..6 + n];
+    let logs = &bytes[6..at];
     if logs.iter().any(|&l| !(8..=MAX_LOG_ROWS as u8).contains(&l)) {
         return Err("bad table height".into());
     }
-    let pv_bytes = &bytes[6 + n..head];
-    let public = PublicValues::from_bytes(pv_bytes).ok_or("bad public values")?;
+    let count = u32::from_le_bytes(bytes[at + pq_relation::BATCH_HEADER - 4..at + pq_relation::BATCH_HEADER].try_into().unwrap()) as usize;
+    if count == 0 || count > pq_relation::MAX_BATCH {
+        return Err("bad batch size".into());
+    }
+    let head = at + pq_relation::BATCH_HEADER + pq_relation::BATCH_ITEM * count;
+    if bytes.len() < head {
+        return Err("not a migration proof".into());
+    }
+    let public_bytes = &bytes[at..head];
+    let public = BatchPublic::from_bytes(public_bytes).ok_or("bad public values")?;
+    for (i, p) in public.items.iter().enumerate() {
+        if public.items[..i].iter().any(|q| q.statement_key_image == p.statement_key_image) {
+            return Err("a key image twice in one batch".into());
+        }
+    }
     let (proof, _): (BatchProof<Config>, usize) =
         bincode::serde::decode_from_slice(&bytes[head..], bincode::config::standard()).map_err(|e| e.to_string())?;
-    let airs = airs(s, present);
+    let airs = airs(s, present, &public);
     let fixed = config_seeded(queries, Some(SEED));
     let degrees: Vec<usize> = logs.iter().map(|&l| l as usize + 1).collect();
     let data = prover_data(&fixed, present, &airs, &degrees)?;
     let config = config_seeded(queries, None);
-    let pvs: Vec<F> = pv_bytes.iter().map(|&b| F::from_u8(b)).collect();
-    verify_batch(&config, &airs, &proof, &public_values(n, &pvs), &data.common).map_err(|e| format!("{e:?}"))?;
+    verify_batch(&config, &airs, &proof, &public_values(n, public_bytes), &data.common).map_err(|e| format!("{e:?}"))?;
     Ok(public)
-}
-
-pub fn verify(bytes: &[u8]) -> Result<PublicValues, String> {
-    verify_with(bytes, QUERIES)
 }
 
 #[allow(dead_code)]

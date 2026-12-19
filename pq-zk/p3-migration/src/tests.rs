@@ -592,7 +592,7 @@ fn a_spend_key_migration_proves_and_verifies() {
     // only the nine tables every proof has
     assert_eq!(u16::from_le_bytes([proof[4], proof[5]]).count_ones(), 9);
     let mut bad = proof.clone();
-    bad[6 + 9 + 32] ^= 1;
+    bad[6 + 9 + pq_relation::BATCH_HEADER] ^= 1;
     assert!(crate::prover::verify(&bad).is_err(), "a changed key image verified");
 
     // a table set without the migration table, or with the secp256k1 table added: refused
@@ -606,12 +606,18 @@ fn a_spend_key_migration_proves_and_verifies() {
 #[test]
 #[ignore]
 fn table_widths() {
-    let input = path0_input();
-    let (_, traces, _) = crate::prover::traces(&input, &Default::default()).unwrap();
-    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "migration"];
-    for (n, t) in names.iter().zip(&traces) {
-        println!("{n:10} {:6} rows x {:6} columns", p3_matrix::Matrix::height(t), t.width);
+    // PQM_BATCH spend key migrations (1 when unset)
+    let n = std::env::var("PQM_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let batch = batch_of((0..n).map(|_| path0_input()).collect());
+    let (present, traces, _) = crate::prover::traces(&batch, &Default::default()).unwrap();
+    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "sha256", "sha256", "sha256", "sha512", "secp", "pbkdf2", "migration"];
+    let mut cells = 0;
+    for (n, t) in (0..names.len()).filter(|i| present >> i & 1 == 1).map(|i| names[i]).zip(&traces) {
+        let h = p3_matrix::Matrix::height(t);
+        cells += h * t.width;
+        println!("{n:10} {h:7} rows x {:6} columns", t.width);
     }
+    println!("{cells} cells");
 }
 
 /// How a path 1 or 2 test output was made.
@@ -942,4 +948,93 @@ fn a_polyseed_migration_proves_and_verifies() {
     use pq_relation::kdf;
     let input = scan_input(Scan { path: 2, scheme: kdf::POLYSEED, aux: false, long: false, index: 9, sub: (0, 3), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
     prove_and_check("polyseed", &input);
+}
+
+/// Puts the inputs' outputs at leaves 0 to n - 1 of one tree.
+fn one_root(inputs: &mut [pq_relation::Input]) {
+    let mut rng = rand::rng();
+    let m = inputs.len().next_power_of_two();
+    let k = m.trailing_zeros() as usize;
+    let mut levels = vec![(0..m).map(|i| inputs.get(i).map(|x| pq_relation::leaf_hash(&x.witness.output)).unwrap_or([0; 32])).collect::<Vec<_>>()];
+    for l in 0..k {
+        let next = levels[l].chunks(2).map(|p| pq_relation::keccak(&[&p[0], &p[1]])).collect();
+        levels.push(next);
+    }
+    let top: Vec<[u8; 32]> = (k..merkle::DEPTH).map(|_| rng.random()).collect();
+    for (i, input) in inputs.iter_mut().enumerate() {
+        input.witness.leaf_index = i as u64;
+        input.witness.merkle_path = (0..k).map(|l| levels[l][(i >> l) ^ 1]).chain(top.iter().copied()).collect();
+    }
+}
+
+fn batch_of(mut inputs: Vec<pq_relation::Input>) -> pq_relation::MigrationBatch {
+    one_root(&mut inputs);
+    pq_relation::MigrationBatch { inputs, notes_hash: rand::rng().random() }
+}
+
+fn prove_batch_and_check(name: &str, batch: &pq_relation::MigrationBatch) -> Vec<u8> {
+    use crate::prover::{prove_migrations, verify_migrations};
+    let s = crate::prover::Settings::default();
+    let start = std::time::Instant::now();
+    let proof = prove_migrations(batch, &s).unwrap();
+    let took = start.elapsed();
+    let start = std::time::Instant::now();
+    let public = verify_migrations(&proof, &s).unwrap();
+    println!("{name}: {} migrations, {} bytes, proved in {took:?}, checked in {:?}", batch.inputs.len(), proof.len(), start.elapsed());
+    assert_eq!(public, pq_relation::batch_relation(batch).unwrap());
+    proof
+}
+
+#[test]
+fn a_batch_of_migrations_proves_and_verifies() {
+    let batch = batch_of((0..3).map(|_| path0_input()).collect());
+    let proof = prove_batch_and_check("batch", &batch);
+    let s = crate::prover::Settings::default();
+    let n = u16::from_le_bytes([proof[4], proof[5]]).count_ones() as usize;
+    let at = 6 + n + pq_relation::BATCH_HEADER;
+    let item = pq_relation::BATCH_ITEM;
+
+    // two statements swapped, a changed notes hash, one statement fewer: refused
+    let mut bad = proof.clone();
+    let (a, b) = (bad[at..at + item].to_vec(), bad[at + item..at + 2 * item].to_vec());
+    bad[at..at + item].copy_from_slice(&b);
+    bad[at + item..at + 2 * item].copy_from_slice(&a);
+    assert!(crate::prover::verify_migrations(&bad, &s).is_err(), "swapped statements verified");
+    let mut bad = proof.clone();
+    bad[6 + n + 40] ^= 1;
+    assert!(crate::prover::verify_migrations(&bad, &s).is_err(), "a changed notes hash verified");
+    let mut bad = proof.clone();
+    bad[at - 4] -= 1;
+    bad.drain(at + 2 * item..at + 3 * item);
+    assert!(crate::prover::verify_migrations(&bad, &s).is_err(), "a batch with a statement left out verified");
+
+    // a key image twice, or two roots: no proof
+    let mut twice = batch.clone();
+    twice.inputs[1] = twice.inputs[0].clone();
+    assert!(crate::prover::prove_migrations(&twice, &s).is_err());
+    let mut roots = batch.clone();
+    roots.inputs[2].witness.merkle_path[merkle::DEPTH - 1][0] ^= 1;
+    assert!(crate::prover::prove_migrations(&roots, &s).is_err());
+}
+
+/// Every path and the SHA-512 and secp256k1 tables in one batch: past the laptop's memory.
+#[test]
+#[ignore]
+fn a_mixed_batch_proves_and_verifies() {
+    use pq_relation::kdf;
+    let rounds = crate::pbkdf2::POLYSEED_ROUNDS;
+    let mut inputs: Vec<_> = (0..5).map(|_| path0_input()).collect();
+    inputs.push(scan_input(Scan { path: 1, scheme: kdf::LEDGER, aux: false, long: false, index: 3, sub: (0, 0), rounds }));
+    inputs.push(scan_input(Scan { path: 2, scheme: kdf::TREZOR, aux: true, long: false, index: 77, sub: (1, 0), rounds }));
+    inputs.push(scan_input(Scan { path: 2, scheme: kdf::CAKE, aux: false, long: true, index: 4, sub: (0, 0), rounds }));
+    prove_batch_and_check("mixed batch", &batch_of(inputs));
+}
+
+/// The largest batch, 64 spend key migrations (PQM_BATCH sets fewer): run on a big machine.
+#[test]
+#[ignore]
+fn a_full_batch_proves_and_verifies() {
+    let n = std::env::var("PQM_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(pq_relation::MAX_BATCH);
+    let batch = batch_of((0..n).map(|_| path0_input()).collect());
+    prove_batch_and_check("full batch", &batch);
 }

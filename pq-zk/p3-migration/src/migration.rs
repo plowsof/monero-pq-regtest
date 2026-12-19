@@ -10,7 +10,9 @@
 //! 5-10. paths 1 and 2: see `scan`.
 //! 11. the new output's amount commitment is H(AMOUNT; r, a), through the BLAKE2s table.
 //!
-//! Only the first row is active; the public values are the relation's, one byte each.
+//! Rows 0 to n - 1 are the batch's n migrations, the rest copies of the last with the flag off. The public values
+//! are the relation's `BatchPublic` bytes, one byte each. The verifier makes periodic columns from them, one a
+//! statement byte, so row i must carry statement i, and one that is 1 on the first n rows.
 
 use num_bigint::BigUint;
 use p3_air::{Air, AirBuilder, BaseAir, PermutationAirBuilder, WindowAccess};
@@ -56,8 +58,11 @@ const FLAG_BITS: usize = OUT_ZG + 4 * LIMBS;
 const PUB: usize = FLAG_BITS + 6;
 const OPS: usize = PUB + PUBLIC_VALUES;
 
-/// Public values: legacy root, key image, PQ owner commitment, PQ amount commitment (32 bytes each), path.
+/// A row's statement: legacy root, key image, PQ owner commitment, PQ amount commitment (32 bytes each), path.
 pub const PUBLIC_VALUES: usize = 4 * 32 + 1;
+/// Rows of the table: room for the largest batch.
+pub const ROWS: usize = 256;
+const _: () = assert!(pq_relation::MAX_BATCH <= ROWS);
 const PV_ROOT: usize = 0;
 const PV_KI: usize = 32;
 const PV_AMOUNT: usize = 96;
@@ -118,20 +123,43 @@ pub fn ops_width() -> usize {
 #[derive(Clone, Debug)]
 pub struct MigrationTable {
     width: usize,
+    /// the public values: `BatchPublic` bytes
+    public: Vec<u8>,
+    /// each row's statement bytes, then 1 for an active row
+    periodic: Vec<Vec<u8>>,
 }
 
-impl Default for MigrationTable {
-    fn default() -> Self {
-        Self { width: OPS + ops_width() }
+/// A row's statement bytes, as the `PUB` columns hold them.
+pub fn statement_bytes(p: &pq_relation::PublicValues) -> Vec<u8> {
+    [&p.legacy_root[..], &p.statement_key_image[..], &p.pq_owner_commitment[..], &p.pq_amount_commitment[..], &[p.path][..]].concat()
+}
+
+impl MigrationTable {
+    pub fn new(public: &pq_relation::BatchPublic) -> Self {
+        let n = public.items.len();
+        let rows: Vec<Vec<u8>> = (0..ROWS).map(|r| statement_bytes(&public.items[r.min(n - 1)])).collect();
+        let mut periodic: Vec<Vec<u8>> = (0..PUBLIC_VALUES).map(|i| rows.iter().map(|b| b[i]).collect()).collect();
+        periodic.push((0..ROWS).map(|r| (r < n) as u8).collect());
+        Self { width: OPS + ops_width(), public: public.to_bytes(), periodic }
     }
 }
 
-impl<F> BaseAir<F> for MigrationTable {
+impl<F: Field> BaseAir<F> for MigrationTable {
     fn width(&self) -> usize {
         self.width
     }
     fn num_public_values(&self) -> usize {
-        PUBLIC_VALUES
+        self.public.len()
+    }
+    /// no constraint reads the next row
+    fn main_next_row_columns(&self) -> Vec<usize> {
+        vec![]
+    }
+    fn num_periodic_columns(&self) -> usize {
+        self.periodic.len()
+    }
+    fn periodic_columns(&self) -> std::borrow::Cow<'_, [Vec<F>]> {
+        std::borrow::Cow::Owned(self.periodic.iter().map(|c| c.iter().map(|&v| F::from_u8(v)).collect()).collect())
     }
 }
 
@@ -147,23 +175,20 @@ fn h_base() -> [Vec<i64>; 3] {
     [b.x, b.y, b.kt]
 }
 
-impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for MigrationTable {
+impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for MigrationTable where AB::F: Field {
     fn eval(&self, builder: &mut AB) {
         let main = builder.main();
         let row: Vec<AB::Var> = main.current_slice().to_vec();
-        let next: Vec<AB::Var> = main.next_slice().to_vec();
-        let pv: Vec<AB::Expr> = builder.public_values().iter().map(|&v| v.into()).collect();
+        let per: Vec<AB::Expr> = builder.periodic_values().iter().map(|&v| v.into()).collect();
         let x = |i: usize| -> AB::Expr { row[i].into() };
         let e = |r: core::ops::Range<usize>| -> Vec<AB::Expr> { row[r].iter().map(|&v| v.into()).collect() };
         let k = |v: i64| AB::Expr::from_i64(v);
 
-        // one migration, on the first row, with the public statement; path 0
+        // the first n rows are the migrations, each with its public statement
         let active = x(ACTIVE);
-        builder.assert_bool(active.clone());
-        builder.when_first_row().assert_one(active.clone());
-        builder.when_transition().assert_zero(next[ACTIVE]);
+        builder.assert_eq(active.clone(), per[PUBLIC_VALUES].clone());
         for i in 0..PUBLIC_VALUES {
-            builder.when_first_row().assert_eq(row[PUB + i], pv[i].clone());
+            builder.assert_eq(row[PUB + i], per[i].clone());
         }
 
         // bytes
@@ -266,10 +291,10 @@ impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Mi
     }
 }
 
-/// Everything a proof of one migration needs from the other tables, made from the relation's input.
+/// Everything a proof of a batch needs from the other tables, made from the relation's inputs.
 pub struct Requests {
-    pub leaf: [u8; leaf::CONTENT],
-    pub path: merkle::Path,
+    pub leaves: Vec<[u8; leaf::CONTENT]>,
+    pub paths: Vec<merkle::Path>,
     pub blocks: Vec<[u8; keccak::RATE]>,
     pub smul: Vec<smul::Job>,
     pub blake: Vec<blake::Job>,
@@ -285,14 +310,29 @@ fn reduce(b: &[u8; 32]) -> [u8; 32] {
     crate::field25519::to_bytes(&(BigUint::from_bytes_le(b) % l))
 }
 
-/// The table's trace (256 rows, the first the migration), its public values, and what it asks of the others.
-pub fn trace<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize, counts: &mut ByteCounts) -> Result<(MigrationTable, RowMajorMatrix<F>, Vec<F>, Requests), String> {
+/// One migration's values, the same on its row and on the inactive copies of it.
+struct Prep {
+    hints: Hints,
+    content: [u8; leaf::CONTENT],
+    leaf_d: [u8; 32],
+    root: [u8; 32],
+    x: [u8; 32],
+    s8: [u8; 32],
+    owner: [u8; 32],
+    block: [u8; keccak::RATE],
+    ki_d: [u8; 32],
+    open: bool,
+    amount: [u8; 8],
+    jobs: Vec<smul::Job>,
+    outs: Vec<Point<i64>>,
+    bjob: blake::Job,
+    public: pq_relation::PublicValues,
+}
+
+fn prep<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize) -> Result<Prep, String> {
     let st = &input.statement;
     let w = &input.witness;
     let hints = hints::<F>(input, polyseed_rounds)?;
-    let table = MigrationTable::default();
-    let width = table.width;
-    let rows = 256;
     let lb = pq_relation::leaf_bytes(&w.output);
     let content: [u8; leaf::CONTENT] = lb[7..].try_into().map_err(|_| "leaf size")?;
     let leaf_d = pq_relation::leaf_hash(&w.output);
@@ -337,129 +377,149 @@ pub fn trace<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize, count
         })
         .collect();
     let words = |b: &[u8; 32]| -> [u32; 8] { core::array::from_fn(|i| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap())) };
-    let rpq: [u8; 32] = w.pq_amount_randomness;
-    let bjob = blake::Job { tag: TAG_AMOUNT, c: [w.amount as u32, (w.amount >> 32) as u32, 0], a: words(&rpq), b: [0; 8] };
+    let bjob = blake::Job { tag: TAG_AMOUNT, c: [w.amount as u32, (w.amount >> 32) as u32, 0], a: words(&w.pq_amount_randomness), b: [0; 8] };
+    let public = pq_relation::PublicValues {
+        legacy_root: root,
+        statement_key_image: st.legacy_key_image,
+        pq_owner_commitment: st.pq_owner_commitment,
+        pq_amount_commitment: st.pq_amount_commitment,
+        path: st.path,
+    };
+    Ok(Prep { hints, content, leaf_d, root, x, s8, owner, block, ki_d, open, amount, jobs, outs, bjob, public })
+}
 
-    let mut pvs = vec![F::ZERO; PUBLIC_VALUES];
-    let pub_bytes: Vec<u8> = [&root[..], &st.legacy_key_image[..], &st.pq_owner_commitment[..], &st.pq_amount_commitment[..], &[st.path][..]].concat();
-    for (p, b) in pvs.iter_mut().zip(&pub_bytes) {
-        *p = F::from_u8(*b);
+/// The table's trace (`ROWS` rows, the first n the batch's migrations), the batch's public values, and what it asks
+/// of the others.
+pub fn trace<F: Field>(batch: &pq_relation::MigrationBatch, polyseed_rounds: usize, counts: &mut ByteCounts) -> Result<(MigrationTable, RowMajorMatrix<F>, pq_relation::BatchPublic, Requests), String> {
+    let n = batch.inputs.len();
+    if n == 0 || n > pq_relation::MAX_BATCH {
+        return Err("a batch has 1 to 64 migrations".into());
     }
+    let preps = batch.inputs.iter().map(|i| prep::<F>(i, polyseed_rounds)).collect::<Result<Vec<_>, _>>()?;
+    for (i, p) in preps.iter().enumerate() {
+        if p.root != preps[0].root {
+            return Err("the migrations of a batch use one legacy root".into());
+        }
+        if preps[..i].iter().any(|q| q.public.statement_key_image == p.public.statement_key_image) {
+            return Err("a key image twice in one batch".into());
+        }
+    }
+    let public = pq_relation::BatchPublic { legacy_root: preps[0].root, notes_hash: batch.notes_hash, items: preps.iter().map(|p| p.public.clone()).collect() };
+    let table = MigrationTable::new(&public);
+    let width = table.width;
 
-    let mut blocks = vec![block];
-    let mut xors = vec![];
-    let mut scan_jobs = vec![];
-    let mut sha_jobs = vec![];
-    let mut sha512_jobs = vec![];
-    let mut secp_jobs: Vec<[u8; 32]> = vec![];
-    let mut pbkdf2_job = None;
-    let mut v = F::zero_vec(rows * width);
+    let mut req = Requests {
+        leaves: preps.iter().map(|p| p.content).collect(),
+        paths: batch.inputs.iter().zip(&preps).map(|(i, p)| merkle::Path { leaf: p.leaf_d, index: i.witness.leaf_index, siblings: i.witness.merkle_path.clone() }).collect(),
+        blocks: preps.iter().map(|p| p.block).collect(),
+        smul: preps.iter().flat_map(|p| p.jobs.clone()).collect(),
+        blake: preps.iter().map(|p| p.bjob).collect(),
+        xors: vec![],
+        sha: vec![],
+        sha512: vec![],
+        secp: vec![],
+        pbkdf2: None,
+    };
+    let mut v = F::zero_vec(ROWS * width);
     for (r, row) in v.chunks_mut(width).enumerate() {
-        let active = r == 0;
-        // inactive rows: a valid dummy row, the same values with the flag off
+        // inactive rows: a valid dummy row, the last migration's values with the flag off
+        let active = r < n;
+        let p = &preps[r.min(n - 1)];
+        let w = &batch.inputs[r.min(n - 1)].witness;
+        let st = &batch.inputs[r.min(n - 1)].statement;
         let set = |row: &mut [F], at: usize, b: &[u8]| b.iter().enumerate().for_each(|(i, &x)| row[at + i] = F::from_u8(x));
         let setl = |row: &mut [F], at: usize, l: &[i64]| l.iter().enumerate().for_each(|(i, &x)| row[at + i] = F::from_i64(x));
         row[ACTIVE] = F::from_bool(active);
-        set(row, CONTENT, &content);
-        set(row, LEAF_D, &leaf_d);
-        set(row, X, &x);
-        set(row, S8, &s8);
+        set(row, CONTENT, &p.content);
+        set(row, LEAF_D, &p.leaf_d);
+        set(row, X, &p.x);
+        set(row, S8, &p.s8);
         let mut carries = [0u8; 32];
         let mut carry = 0u32;
         for i in 0..32 {
-            let t = 8 * x[i] as u32 + carry;
+            let t = 8 * p.x[i] as u32 + carry;
             carry = t >> 8;
             carries[i] = carry as u8;
         }
         set(row, S8_CARRY, &carries);
-        set(row, AMOUNT, &amount);
+        set(row, AMOUNT, &p.amount);
         set(row, MASK, &w.amount_mask);
-        set(row, RPQ, &rpq);
-        set(row, KI_D, &ki_d);
-        for (at, p) in [(OUT_G, &outs[0]), (OUT_KI, &outs[1]), (OUT_AH, &outs[2]), (OUT_ZG, &outs[3])] {
-            setl(row, at, &[p.x.clone(), p.y.clone(), p.z.clone(), p.t.clone()].concat());
+        set(row, RPQ, &w.pq_amount_randomness);
+        set(row, KI_D, &p.ki_d);
+        for (at, q) in [(OUT_G, &p.outs[0]), (OUT_KI, &p.outs[1]), (OUT_AH, &p.outs[2]), (OUT_ZG, &p.outs[3])] {
+            setl(row, at, &[q.x.clone(), q.y.clone(), q.z.clone(), q.t.clone()].concat());
         }
         for i in 0..6 {
-            row[FLAG_BITS + i] = F::from_u8((content[FLAGS] >> i) & 1);
+            row[FLAG_BITS + i] = F::from_u8((p.content[FLAGS] >> i) & 1);
         }
-        set(row, PUB, &pub_bytes);
-        let mut sent: Vec<u8> = content.to_vec();
-        sent.extend_from_slice(&x);
-        sent.extend_from_slice(&s8);
+        set(row, PUB, &statement_bytes(&p.public));
+        let mut sent: Vec<u8> = p.content.to_vec();
+        sent.extend_from_slice(&p.x);
+        sent.extend_from_slice(&p.s8);
         sent.extend_from_slice(&carries);
-        sent.extend_from_slice(&amount);
+        sent.extend_from_slice(&p.amount);
         sent.extend_from_slice(&w.amount_mask);
-        sent.extend_from_slice(&rpq);
-        sent.push(8 * x[31]);
+        sent.extend_from_slice(&w.pq_amount_randomness);
+        sent.push(8 * p.x[31]);
         counts.add(&sent);
-        let ki_l = ki_d.map(|b| b as i64).to_vec();
+        let ki_l = p.ki_d.map(|b| b as i64).to_vec();
         let l = |b: &[u8]| b.iter().map(|&v| v as i64).collect::<Vec<i64>>();
         let rin = RowIn {
             active: active as i64,
             path: st.path as i64,
-            content: l(&content),
-            flags: (0..6).map(|i| ((content[FLAGS] >> i) & 1) as i64).collect(),
-            x: l(&x),
+            content: l(&p.content),
+            flags: (0..6).map(|i| ((p.content[FLAGS] >> i) & 1) as i64).collect(),
+            x: l(&p.x),
             mask: l(&w.amount_mask),
-            amount: l(&amount),
+            amount: l(&p.amount),
         };
         let mut o = Witness { row: &mut row[OPS..], pos: 0, counts };
-        let c = row_ops(&mut o, &ki_l, &outs[0], &outs[1], &outs[2], &outs[3], &rin, Some(&hints));
-        if active {
-            for m in c.msgs.iter().filter(|m| m.gate == 1) {
-                let f = &m.fields;
-                match m.bus {
-                    keccak::BUS => blocks.push(f[..keccak::RATE].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap()),
-                    crate::bytes::XOR_BUS => xors.push((f[0] as u8, f[1] as u8)),
-                    smul::BUS => {
-                        let big = |v: &[i64]| crate::field25519::value(v).to_biguint().unwrap() % crate::field25519::modulus();
-                        let scalar: [u8; 32] = f[..32].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap();
-                        scan_jobs.push(smul::Job { scalar, x: big(&f[32..64]), y: big(&f[64..96]), active: true });
-                    }
-                    sha256::BUS => {
-                        let w = |i: usize| (f[2 * i] + (f[2 * i + 1] << 16)) as u32;
-                        sha_jobs.push(sha256::Job { h: core::array::from_fn(w), m: core::array::from_fn(|i| w(8 + i)) });
-                    }
-                    crate::secp::BUS => {
-                        secp_jobs.push(f[..32].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap());
-                    }
-                    sha512::BUS => {
-                        let w = |i: usize| (0..4).fold(0u64, |acc, j| acc | ((f[4 * i + j] as u64) << (16 * j)));
-                        sha512_jobs.push(sha512::Job { h: core::array::from_fn(w), m: core::array::from_fn(|i| w(8 + i)) });
-                    }
-                    pbkdf2::BUS => {
-                        pbkdf2_job = Some(pbkdf2::Job { password: hints.seed[..32].try_into().unwrap(), salt: hints.seed[32..64].try_into().unwrap() })
-                    }
-                    b => return Err(format!("unexpected bus {b}")),
+        let c = row_ops(&mut o, &ki_l, &p.outs[0], &p.outs[1], &p.outs[2], &p.outs[3], &rin, Some(&p.hints));
+        if !active {
+            continue;
+        }
+        for m in c.msgs.iter().filter(|m| m.gate == 1) {
+            let f = &m.fields;
+            match m.bus {
+                keccak::BUS => req.blocks.push(f[..keccak::RATE].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap()),
+                crate::bytes::XOR_BUS => req.xors.push((f[0] as u8, f[1] as u8)),
+                smul::BUS => {
+                    let big = |v: &[i64]| crate::field25519::value(v).to_biguint().unwrap() % crate::field25519::modulus();
+                    let scalar: [u8; 32] = f[..32].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap();
+                    req.smul.push(smul::Job { scalar, x: big(&f[32..64]), y: big(&f[64..96]), active: true });
                 }
+                sha256::BUS => {
+                    let w = |i: usize| (f[2 * i] + (f[2 * i + 1] << 16)) as u32;
+                    req.sha.push(sha256::Job { h: core::array::from_fn(w), m: core::array::from_fn(|i| w(8 + i)) });
+                }
+                crate::secp::BUS => {
+                    req.secp.push(f[..32].iter().map(|&v| v as u8).collect::<Vec<u8>>().try_into().unwrap());
+                }
+                sha512::BUS => {
+                    let w = |i: usize| (0..4).fold(0u64, |acc, j| acc | ((f[4 * i + j] as u64) << (16 * j)));
+                    req.sha512.push(sha512::Job { h: core::array::from_fn(w), m: core::array::from_fn(|i| w(8 + i)) });
+                }
+                pbkdf2::BUS => {
+                    if req.pbkdf2.is_some() {
+                        return Err("one polyseed migration a batch: its PBKDF2 fills the tables".into());
+                    }
+                    req.pbkdf2 = Some(pbkdf2::Job { password: p.hints.seed[..32].try_into().unwrap(), salt: p.hints.seed[32..64].try_into().unwrap() })
+                }
+                b => return Err(format!("unexpected bus {b}")),
             }
         }
-        if active {
-            let bytes_of = |f: &Fe<i64>| f.iter().map(|&v| v as u8).collect::<Vec<u8>>();
-            if bytes_of(&c.enc_g) != owner {
-                return Err("x G is not the owner commitment".into());
-            }
-            if bytes_of(&c.enc_ki) != st.legacy_key_image {
-                return Err("the key image does not match".into());
-            }
-            if !open && bytes_of(&c.enc_c) != w.output.amount_commitment {
-                return Err("the amount commitment does not open".into());
-            }
+        let bytes_of = |f: &Fe<i64>| f.iter().map(|&v| v as u8).collect::<Vec<u8>>();
+        if bytes_of(&c.enc_g) != p.owner {
+            return Err("x G is not the owner commitment".into());
+        }
+        if bytes_of(&c.enc_ki) != st.legacy_key_image {
+            return Err("the key image does not match".into());
+        }
+        if !p.open && bytes_of(&c.enc_c) != w.output.amount_commitment {
+            return Err("the amount commitment does not open".into());
         }
     }
-    let requests = Requests {
-        leaf: content,
-        path: merkle::Path { leaf: leaf_d, index: w.leaf_index, siblings: w.merkle_path.clone() },
-        blocks,
-        smul: jobs.into_iter().chain(scan_jobs).collect(),
-        blake: vec![bjob],
-        xors,
-        sha: sha_jobs,
-        sha512: sha512_jobs,
-        secp: secp_jobs,
-        pbkdf2: pbkdf2_job,
-    };
-    Ok((table, RowMajorMatrix::new(v, width), pvs, requests))
+    Ok((table, RowMajorMatrix::new(v, width), public, req))
 }
 
 /// What paths 1 and 2 need beyond the row's columns.
