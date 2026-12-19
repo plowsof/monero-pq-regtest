@@ -9,8 +9,10 @@ pub mod keccak;
 pub mod leaf;
 pub mod merkle;
 pub mod migration;
+pub mod pbkdf2;
 pub mod prover;
 pub mod scan;
+pub mod sha256;
 pub mod smul;
 
 #[cfg(test)]

@@ -32,7 +32,11 @@ pq-relation = { path = "../relation" }
 serde = "1"
 rand = { version = "0.10.1", features = ["std_rng", "thread_rng"] }
 
+sha2 = { version = "0.10", features = ["compress"] }
+
 [dev-dependencies]
+pbkdf2 = "0.12"
+hmac = "0.12"
 curve25519-dalek = "4"
 tiny-keccak = { version = "2", features = ["keccak"] }
 

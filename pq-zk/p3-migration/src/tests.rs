@@ -73,6 +73,8 @@ enum Table {
     Merkle(Merkle<F>),
     H2p(H2pTest),
     Blake(blake::Blake2s),
+    Sha(crate::sha256::Sha256),
+    Pbkdf2(crate::pbkdf2::Pbkdf2),
 }
 
 impl BaseAir<F> for Table {
@@ -89,12 +91,15 @@ impl BaseAir<F> for Table {
             Table::Merkle(t) => <Merkle<F> as BaseAir<F>>::width(t),
             Table::H2p(t) => <H2pTest as BaseAir<F>>::width(t),
             Table::Blake(t) => <blake::Blake2s as BaseAir<F>>::width(t),
+            Table::Sha(t) => <crate::sha256::Sha256 as BaseAir<F>>::width(t),
+            Table::Pbkdf2(t) => <crate::pbkdf2::Pbkdf2 as BaseAir<F>>::width(t),
         }
     }
     fn num_periodic_columns(&self) -> usize {
         match self {
             Table::Smul(t) => <ScalarMul<F> as BaseAir<F>>::num_periodic_columns(t),
             Table::Merkle(t) => <Merkle<F> as BaseAir<F>>::num_periodic_columns(t),
+            Table::Sha(t) => <crate::sha256::Sha256 as BaseAir<F>>::num_periodic_columns(t),
             _ => 0,
         }
     }
@@ -102,6 +107,7 @@ impl BaseAir<F> for Table {
         match self {
             Table::Smul(t) => t.periodic_columns(),
             Table::Merkle(t) => t.periodic_columns(),
+            Table::Sha(t) => t.periodic_columns(),
             _ => std::borrow::Cow::Owned(vec![]),
         }
     }
@@ -149,6 +155,8 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
             Table::Merkle(t) => t.eval(builder),
             Table::H2p(t) => t.eval(builder),
             Table::Blake(t) => t.eval(builder),
+            Table::Sha(t) => t.eval(builder),
+            Table::Pbkdf2(t) => t.eval(builder),
         }
     }
 }
@@ -737,3 +745,60 @@ fn seed_migrations_prove_and_verify() {
     assert!(refused(&bad));
 }
 
+
+#[test]
+fn sha256_compressions_match_sha2() {
+    use crate::sha256;
+    use sha2::digest::generic_array::GenericArray;
+    let mut rng = rand::rng();
+    let jobs: Vec<sha256::Job> = (0..3).map(|_| sha256::Job { h: rng.random(), m: rng.random() }).collect();
+    let mut counts = ByteCounts::default();
+    let (t, digests) = sha256::trace::<F>(&jobs, 64, &mut counts);
+    for (job, d) in jobs.iter().zip(&digests) {
+        let mut st = job.h;
+        let block: Vec<u8> = job.m.iter().flat_map(|w| w.to_be_bytes()).collect();
+        sha2::compress256(&mut st, &[GenericArray::clone_from_slice(&block)]);
+        assert_eq!(&st, d);
+    }
+    let msgs: Vec<Vec<F>> = jobs.iter().zip(&digests).map(|(j, d)| sha256::message::<F>(j, d)).collect();
+    let (sink, sink_t) = sink_trace(&msgs);
+    let sink = Sink(sink.0, sha256::BUS);
+    let tables = vec![Table::Bytes(ByteTable), Table::Sha(sha256::Sha256::default()), Table::Sink(sink)];
+    let took = prove_tables(tables.clone(), vec![counts.trace::<F>(), t.clone(), sink_t.clone()], 4).unwrap();
+    println!("3 SHA-256 compressions: proved in {took:?}");
+    // a wrong digest is refused
+    let mut bad = msgs.clone();
+    bad[1][60] += F::ONE;
+    let (_, bad_t) = sink_trace(&bad);
+    assert!(prove_tables(tables, vec![counts.trace::<F>(), t, bad_t], 4).is_err());
+}
+
+#[test]
+fn pbkdf2_matches_the_pbkdf2_crate() {
+    use crate::{pbkdf2, sha256};
+    let mut rng = rand::rng();
+    let job = pbkdf2::Job { password: rng.random(), salt: rng.random() };
+    let table = pbkdf2::Pbkdf2 { rounds: 3 };
+    let mut counts = ByteCounts::default();
+    let mut xors = XorCounts::default();
+    let (pt, sha_jobs, out) = pbkdf2::trace::<F>(&table, Some(&job), 64, &mut counts, &mut xors);
+    let mut want = [0u8; 32];
+    ::pbkdf2::pbkdf2::<hmac::Hmac<sha2::Sha256>>(&job.password, &job.salt, 3, &mut want).unwrap();
+    assert_eq!(out, want);
+    let (st, _) = sha256::trace::<F>(&sha_jobs, 64, &mut counts);
+    let msgs = vec![pbkdf2::message::<F>(&job, &out)];
+    let (sink, sink_t) = sink_trace(&msgs);
+    let tables = vec![
+        Table::Bytes(ByteTable),
+        Table::Xor(XorTable),
+        Table::Sha(sha256::Sha256::default()),
+        Table::Pbkdf2(table),
+        Table::Sink(Sink(sink.0, pbkdf2::BUS)),
+    ];
+    let took = prove_tables(tables.clone(), vec![counts.trace::<F>(), xors.trace::<F>(), st.clone(), pt.clone(), sink_t], 4).unwrap();
+    println!("PBKDF2, 3 rounds: proved in {took:?}");
+    let mut bad = msgs.clone();
+    bad[0][50] += F::ONE;
+    let (_, bad_t) = sink_trace(&bad);
+    assert!(prove_tables(tables, vec![counts.trace::<F>(), xors.trace::<F>(), st, pt, bad_t], 4).is_err());
+}

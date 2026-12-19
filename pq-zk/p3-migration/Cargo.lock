@@ -793,6 +793,7 @@ dependencies = [
  "bincode",
  "blake2",
  "curve25519-dalek",
+ "hmac",
  "keccak",
  "num-bigint 0.4.8",
  "num-traits",
@@ -811,10 +812,12 @@ dependencies = [
  "p3-symmetric",
  "p3-uni-stark",
  "p3-util",
+ "pbkdf2",
  "pq-blake2s-air",
  "pq-relation",
  "rand",
  "serde",
+ "sha2",
  "tiny-keccak",
 ]
 
