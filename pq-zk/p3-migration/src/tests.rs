@@ -109,6 +109,7 @@ impl BaseAir<F> for Table {
         match self {
             Table::Bytes(t) => t.preprocessed_trace(),
             Table::Xor(t) => t.preprocessed_trace(),
+            Table::Blake(t) => t.preprocessed_trace(),
             _ => None,
         }
     }
@@ -116,11 +117,21 @@ impl BaseAir<F> for Table {
         match self {
             Table::Bytes(t) => <ByteTable as BaseAir<F>>::preprocessed_width(t),
             Table::Xor(t) => <XorTable as BaseAir<F>>::preprocessed_width(t),
+            Table::Blake(t) => <blake::Blake2s as BaseAir<F>>::preprocessed_width(t),
             _ => 0,
         }
     }
     fn preprocessed_next_row_columns(&self) -> Vec<usize> {
         vec![]
+    }
+    fn main_next_row_columns(&self) -> Vec<usize> {
+        match self {
+            Table::Blake(t) => <blake::Blake2s as BaseAir<F>>::main_next_row_columns(t),
+            Table::Smul(t) => <ScalarMul<F> as BaseAir<F>>::main_next_row_columns(t),
+            Table::Merkle(t) => <Merkle<F> as BaseAir<F>>::main_next_row_columns(t),
+            Table::Perm(t) => <KeccakPerm as BaseAir<F>>::main_next_row_columns(t),
+            _ => (0..<Self as BaseAir<F>>::width(self)).collect(),
+        }
     }
 }
 
@@ -482,11 +493,12 @@ fn blake2s_amount_commitment_matches_the_relation() {
     let amount: u64 = rng.random();
     let words = |b: &[u8; 32]| -> [u32; 8] { core::array::from_fn(|i| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap())) };
     let job = blake::Job { tag: 3, c: [amount as u32, (amount >> 32) as u32, 0], a: words(&r), b: [0; 8] };
-    let (t, digests) = blake::trace::<F>(&[job], 64);
+    let table = blake::Blake2s::new(1, 64);
+    let (t, digests) = blake::trace::<F>(&table, &[job]);
     let got: Vec<u8> = digests[0].iter().flat_map(|w| w.to_le_bytes()).collect();
     assert_eq!(got, pq_relation::transfer::amount_commitment(amount, &r).to_vec());
     let (sink, sink_t) = sink_trace(&[blake::message::<F>(&job, &digests[0])]);
-    let tables = vec![Table::Blake(blake::Blake2s), Table::Sink(Sink(sink.0, blake::BUS))];
+    let tables = vec![Table::Blake(table), Table::Sink(Sink(sink.0, blake::BUS))];
     let took = prove_tables(tables, vec![t, sink_t], 4).unwrap();
     println!("a BLAKE2s amount commitment: proved in {took:?}");
 }
@@ -562,4 +574,15 @@ fn a_spend_key_migration_proves_and_verifies() {
     let mut bad = proof.clone();
     bad[4 + 9 + 32] ^= 1;
     assert!(crate::prover::verify(&bad).is_err(), "a changed key image verified");
+}
+
+#[test]
+#[ignore]
+fn table_widths() {
+    let input = path0_input();
+    let (traces, _) = crate::prover::traces(&input).unwrap();
+    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "migration"];
+    for (n, t) in names.iter().zip(&traces) {
+        println!("{n:10} {:6} rows x {:6} columns", p3_matrix::Matrix::height(t), t.width);
+    }
 }

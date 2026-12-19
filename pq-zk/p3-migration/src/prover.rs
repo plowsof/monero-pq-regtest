@@ -39,6 +39,7 @@ pub enum MigrationAir {
     Migration(MigrationTable),
 }
 
+/// The tables for one migration.
 pub fn airs() -> Vec<MigrationAir> {
     vec![
         MigrationAir::Bytes(ByteTable),
@@ -48,7 +49,7 @@ pub fn airs() -> Vec<MigrationAir> {
         MigrationAir::Leaf(LeafHash),
         MigrationAir::Merkle(Merkle::default()),
         MigrationAir::Smul(ScalarMul::default()),
-        MigrationAir::Blake(Blake2s),
+        MigrationAir::Blake(Blake2s::new(1, MIN_ROWS)),
         MigrationAir::Migration(MigrationTable::default()),
     ]
 }
@@ -85,6 +86,9 @@ impl BaseAir<F> for MigrationAir {
     fn preprocessed_next_row_columns(&self) -> Vec<usize> {
         vec![]
     }
+    fn main_next_row_columns(&self) -> Vec<usize> {
+        each!(self, t => BaseAir::<F>::main_next_row_columns(t))
+    }
     fn num_periodic_columns(&self) -> usize {
         each!(self, t => BaseAir::<F>::num_periodic_columns(t))
     }
@@ -116,8 +120,20 @@ pub fn traces(input: &pq_relation::Input) -> Result<(Vec<RowMajorMatrix<F>>, Vec
         jobs.push(smul::Job { scalar: [0; 32], x: gx, y: gy, active: false });
     }
     let (smul_t, _) = smul::trace::<F>(&jobs, &mut counts);
-    let (blake_t, _) = blake::trace::<F>(&req.blake, MIN_ROWS);
+    let (blake_t, _) = blake::trace::<F>(&Blake2s::new(req.blake.len(), MIN_ROWS), &req.blake);
     Ok((vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t, mig_t], pvs))
+}
+
+/// Bus messages packed per lookup column: more lowers the proof size (each column is 8 base columns) and raises
+/// the quotient's degree, up to the blowup.
+fn lookup_budget() -> usize {
+    std::env::var("PQM_LOOKUP_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(7)
+}
+
+fn prover_data(config: &Config, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
+    // the tables that range-check many bytes: leaf (4), scalar multiplication (6), migration (8)
+    let budgets: Vec<usize> = (0..airs.len()).map(|i| match i { 4 => 5, 6 | 8 => lookup_budget(), _ => 0 }).collect();
+    Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, crate::config::LOG_BLOWUP).map_err(|e| format!("{e:?}"))?)
 }
 
 fn public_values(pvs: &[F]) -> Vec<Vec<F>> {
@@ -132,7 +148,7 @@ pub fn prove_with(input: &pq_relation::Input, queries: usize) -> Result<Vec<u8>,
     let airs = airs();
     let fixed = config_seeded(queries, Some(SEED));
     let degrees: Vec<usize> = traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) + 1).collect();
-    let data = ProverData::from_airs_and_degrees(&fixed, &airs, &degrees).map_err(|e| format!("{e:?}"))?;
+    let data = prover_data(&fixed, &airs, &degrees)?;
     let config = config_seeded(queries, None);
     let pv_all = public_values(&pvs);
     let instances: Vec<_> = airs.iter().zip(&traces).zip(&pv_all).map(|((air, trace), pv)| StarkInstance { air, trace, public_values: pv.clone() }).collect();
@@ -164,7 +180,7 @@ pub fn verify_with(bytes: &[u8], queries: usize) -> Result<PublicValues, String>
     let airs = airs();
     let fixed = config_seeded(queries, Some(SEED));
     let degrees: Vec<usize> = logs.iter().map(|&l| l as usize + 1).collect();
-    let data = ProverData::from_airs_and_degrees(&fixed, &airs, &degrees).map_err(|e| format!("{e:?}"))?;
+    let data = prover_data(&fixed, &airs, &degrees)?;
     let config = config_seeded(queries, None);
     let pvs: Vec<F> = pv_bytes.iter().map(|&b| F::from_u8(b)).collect();
     verify_batch(&config, &airs, &proof, &public_values(&pvs), &data.common).map_err(|e| format!("{e:?}"))?;

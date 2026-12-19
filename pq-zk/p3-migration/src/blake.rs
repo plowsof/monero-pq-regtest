@@ -1,74 +1,83 @@
-//! BLAKE2s H(tag; a, b, c), the transfer proof's hash, one compression a row: Plonky3-style BLAKE2s compression
-//! (pq-blake2s-air) with its chaining value fixed to IV xor the parameter block (salt (tag, c0), personalization
-//! (c1, c2)) and its counter to one final 64-byte block. Takes (tag, c0, c1, c2, a, b, digest) on the "blake2s"
+//! BLAKE2s H(tag; a, b, c), the transfer proof's hash, half a round a row (pq-blake2s-air's row layout): salt
+//! (tag, c0), personalization (c1, c2), one final 64-byte block. Takes (tag, c0, c1, c2, a, b, digest) on the "blake2s"
 //! bus, every 32-bit word as two 16-bit halves, low first.
 
-use core::borrow::Borrow;
+use core::borrow::{Borrow, BorrowMut};
 
 use p3_air::{Air, AirBuilder, BaseAir, PermutationAirBuilder, WindowAccess};
-use p3_field::{Field, PrimeCharacteristicRing, PrimeField64};
+use p3_field::{Field, PrimeField64};
 use p3_lookup::{Count, InteractionBuilder};
 use p3_matrix::dense::RowMajorMatrix;
-use pq_blake2s_air::rows::{PARAM0, TF};
-use pq_blake2s_air::{generate_trace_rows_for_perm, iv, Blake2sAir, Blake2sCols, NUM_BLAKE2S_COLS};
+use pq_blake2s_air::rows::{
+    digest_limb, eval_row, fill_hash, fill_padding, next_row_columns, selectors_vec, RowCols, RowSelectors, NUM_ROW_COLS, NUM_SELECTORS,
+    ROWS_PER_HASH, SEL_LAST,
+};
 
 pub const BUS: &str = "blake2s";
-const ACTIVE: usize = NUM_BLAKE2S_COLS;
+const ACTIVE: usize = NUM_ROW_COLS;
 pub const WIDTH: usize = ACTIVE + 1;
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Blake2s;
+/// `hashes` compressions, `ROWS_PER_HASH` rows each (half a round a row), in a table of `rows` rows.
+#[derive(Clone, Copy, Debug)]
+pub struct Blake2s {
+    pub hashes: usize,
+    pub rows: usize,
+}
 
-impl<F> BaseAir<F> for Blake2s {
-    fn width(&self) -> usize {
-        WIDTH
+impl Blake2s {
+    pub fn new(hashes: usize, min_rows: usize) -> Self {
+        Self { hashes, rows: (hashes * ROWS_PER_HASH).max(min_rows).next_power_of_two() }
     }
 }
 
-fn halves<AB: AirBuilder>(bits: &[AB::Var], flip: u32) -> [AB::Expr; 2] {
-    // the word's bits, each flipped where `flip` has a 1, as two 16-bit numbers
-    core::array::from_fn(|h| {
-        (0..16).fold(AB::Expr::ZERO, |acc, i| {
-            let k = 16 * h + i;
-            let b: AB::Expr = bits[k].into();
-            let b = if (flip >> k) & 1 == 1 { AB::Expr::ONE - b } else { b };
-            acc + b * AB::Expr::from_u32(1 << i)
-        })
-    })
+impl<F: Field> BaseAir<F> for Blake2s {
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn preprocessed_trace(&self) -> Option<RowMajorMatrix<F>> {
+        let mut v = F::zero_vec(self.rows * NUM_SELECTORS);
+        for row in 0..self.rows {
+            let r = (row < self.hashes * ROWS_PER_HASH).then_some(row % ROWS_PER_HASH);
+            for (c, x) in selectors_vec(r).iter().enumerate() {
+                v[row * NUM_SELECTORS + c] = F::from_u32(*x);
+            }
+        }
+        Some(RowMajorMatrix::new(v, NUM_SELECTORS))
+    }
+    fn preprocessed_width(&self) -> usize {
+        NUM_SELECTORS
+    }
+    fn preprocessed_next_row_columns(&self) -> Vec<usize> {
+        vec![]
+    }
+    fn main_next_row_columns(&self) -> Vec<usize> {
+        next_row_columns()
+    }
 }
 
 impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Blake2s {
     fn eval(&self, builder: &mut AB) {
-        let row: Vec<AB::Var> = builder.main().current_slice().to_vec();
-        let cols: &Blake2sCols<AB::Var> = row[..NUM_BLAKE2S_COLS].borrow();
-        Blake2sAir {}.eval_compression(builder, cols);
-        let active: AB::Expr = row[ACTIVE].into();
+        let main = builder.main();
+        let l: Vec<AB::Var> = main.current_slice().to_vec();
+        let n: Vec<AB::Var> = main.next_slice().to_vec();
+        let s: Vec<AB::Expr> = builder.preprocessed().current_slice().iter().map(|&x| x.into()).collect();
+        let local: &RowCols<AB::Var> = l[..NUM_ROW_COLS].borrow();
+        let next: &RowCols<AB::Var> = n[..NUM_ROW_COLS].borrow();
+        eval_row(builder, local, next, &RowSelectors::from_slice(&s));
+        let active: AB::Expr = l[ACTIVE].into();
         builder.assert_bool(active.clone());
-        let word = |w: usize| -> &[AB::Var; 32] { &cols.chaining_values[w / 4][w % 4] };
-        // h[0..4] = IV[0..4] xor (PARAM0, 0, 0, 0); counter and flags fixed
-        for w in 0..4 {
-            let want = iv(w) ^ if w == 0 { PARAM0 } else { 0 };
-            for k in 0..32 {
-                builder.assert_eq(word(w)[k], AB::Expr::from_u32((want >> k) & 1));
-            }
-        }
-        for (i, &t) in TF.iter().enumerate() {
-            for k in 0..32 {
-                builder.assert_eq(cols.counter_flags[i][k], AB::Expr::from_u32((t >> k) & 1));
-            }
-        }
+        // on a hash's last row: (tag, c0, c1, c2, a, b, digest)
         let mut msg: Vec<AB::Expr> = vec![];
-        // tag, c0, c1, c2 = h[4..8] xor IV[4..8]
-        for w in 4..8 {
-            msg.extend(halves::<AB>(word(w), iv(w)));
+        for w in 0..4 {
+            msg.extend(local.p[w].iter().map(|&v| v.into()));
+        }
+        for w in 0..16 {
+            msg.extend(local.m[w].iter().map(|&v| v.into()));
         }
         for i in 0..16 {
-            msg.extend(halves::<AB>(&cols.inputs[i], 0));
+            msg.push(digest_limb::<AB>(local, i));
         }
-        for i in 0..8 {
-            msg.extend(halves::<AB>(&cols.outputs[2 + i / 4][i % 4], 0));
-        }
-        builder.push_interaction(BUS, msg, Count::bounded(active, 1));
+        builder.push_interaction(BUS, msg, Count::bounded(s[SEL_LAST].clone() * active, 1));
     }
 }
 
@@ -81,29 +90,24 @@ pub struct Job {
     pub b: [u32; 8],
 }
 
-/// The trace (at least `min_rows` rows) and each job's digest.
-pub fn trace<F: PrimeField64>(jobs: &[Job], min_rows: usize) -> (RowMajorMatrix<F>, Vec<[u32; 8]>) {
-    let rows = jobs.len().max(min_rows).next_power_of_two();
-    let mut v = F::zero_vec(rows * WIDTH);
+/// The trace of `table` for `jobs` and each job's digest.
+pub fn trace<F: PrimeField64>(table: &Blake2s, jobs: &[Job]) -> (RowMajorMatrix<F>, Vec<[u32; 8]>) {
+    assert_eq!(jobs.len(), table.hashes);
+    let mut v = F::zero_vec(table.rows * WIDTH);
+    let mut chunks: Vec<&mut [F]> = v.chunks_mut(WIDTH).collect();
     let mut digests = vec![];
-    for (r, row) in v.chunks_mut(WIDTH).enumerate() {
-        let (job, active) = match jobs.get(r) {
-            Some(j) => (*j, true),
-            None => (Job { tag: 0, c: [0; 3], a: [0; 8], b: [0; 8] }, false),
-        };
-        let mut h: [u32; 8] = core::array::from_fn(iv);
-        h[0] ^= PARAM0;
-        h[4] ^= job.tag;
-        h[5] ^= job.c[0];
-        h[6] ^= job.c[1];
-        h[7] ^= job.c[2];
+    for (h, job) in jobs.iter().enumerate() {
         let m: [u32; 16] = core::array::from_fn(|i| if i < 8 { job.a[i] } else { job.b[i - 8] });
-        let cols: &mut Blake2sCols<F> = core::borrow::BorrowMut::borrow_mut(&mut row[..NUM_BLAKE2S_COLS]);
-        generate_trace_rows_for_perm(cols, (m, h, TF));
-        row[ACTIVE] = F::from_bool(active);
-        if active {
-            digests.push(pq_blake2s_air::compress(&m, &h, TF));
+        let p = [job.tag, job.c[0], job.c[1], job.c[2]];
+        let rows = &mut chunks[h * ROWS_PER_HASH..(h + 1) * ROWS_PER_HASH];
+        for r in rows.iter_mut() {
+            r[ACTIVE] = F::ONE;
         }
+        let mut cols: Vec<&mut RowCols<F>> = rows.iter_mut().map(|c| (&mut c[..NUM_ROW_COLS]).borrow_mut()).collect();
+        digests.push(fill_hash(&mut cols, &m, p));
+    }
+    for c in chunks[table.hashes * ROWS_PER_HASH..].iter_mut() {
+        fill_padding((&mut c[..NUM_ROW_COLS]).borrow_mut());
     }
     (RowMajorMatrix::new(v, WIDTH), digests)
 }
