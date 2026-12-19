@@ -589,16 +589,25 @@ fn a_spend_key_migration_proves_and_verifies() {
     assert_eq!(public, pq_relation::relation(&input).unwrap());
 
     // another key image in the public values: refused
+    // only the nine tables every proof has
+    assert_eq!(u16::from_le_bytes([proof[4], proof[5]]).count_ones(), 9);
     let mut bad = proof.clone();
-    bad[4 + 9 + 32] ^= 1;
+    bad[6 + 9 + 32] ^= 1;
     assert!(crate::prover::verify(&bad).is_err(), "a changed key image verified");
+
+    // a table set without the migration table, or with the secp256k1 table added: refused
+    for (byte, bit) in [(5, 6), (5, 4)] {
+        let mut bad = proof.clone();
+        bad[byte] ^= 1 << bit;
+        assert!(crate::prover::verify(&bad).is_err(), "a changed table set verified");
+    }
 }
 
 #[test]
 #[ignore]
 fn table_widths() {
     let input = path0_input();
-    let (traces, _) = crate::prover::traces(&input, &Default::default()).unwrap();
+    let (_, traces, _) = crate::prover::traces(&input, &Default::default()).unwrap();
     let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "migration"];
     for (n, t) in names.iter().zip(&traces) {
         println!("{n:10} {:6} rows x {:6} columns", p3_matrix::Matrix::height(t), t.width);

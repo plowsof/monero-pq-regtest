@@ -1,7 +1,11 @@
 //! Proving and checking a migration with the multi-table STARK.
 //!
-//! A proof on the wire: "PQM8", log2 of each table's height (one byte a table, in `airs()` order), the public values
-//! (the relation's `PublicValues::to_bytes`, 129 bytes), then the batch STARK (bincode).
+//! A proof on the wire: "PQM9", which tables it has (2 bytes, little-endian, bit i for table i of `airs()`), log2 of
+//! each present table's height (one byte a table), the public values (the relation's `PublicValues::to_bytes`,
+//! 129 bytes), then the batch STARK (bincode).
+//!
+//! A table nobody asks anything of is left out. The verifier sums every bus in one LogUp total, so a request to a
+//! table that is not there leaves the total nonzero and the proof fails.
 
 use p3_air::{Air, AirBuilder, BaseAir, PermutationAirBuilder};
 use p3_batch_stark::{prove_batch, verify_batch, BatchProof, ProverData, StarkInstance};
@@ -24,7 +28,7 @@ use crate::sha512::{self, Sha512};
 use crate::secp::{self, SecpMul};
 use crate::smul::{self, ScalarMul};
 
-pub const MAGIC: &[u8; 4] = b"PQM8";
+pub const MAGIC: &[u8; 4] = b"PQM9";
 /// Rows every table has at least: hiding needs more than 2 (8 x 2 opening points + 58 queries) = 148.
 pub const MIN_ROWS: usize = 256;
 const SEED: u64 = 0x5051_4d33;
@@ -32,7 +36,10 @@ const TABLES: usize = 15;
 /// SHA-256 tables, and the most rows a table may have: KoalaBear's FFTs stop at 2^24 points, and a hiding trace
 /// doubles before the blowup of 16. Polyseed needs about 20000 compressions, 8192 a table.
 const SHA_TABLES: usize = 3;
+const FIRST_SHA: usize = 8;
 const MAX_LOG_ROWS: usize = 19;
+/// Tables every proof has: bytes, xor, keccak-f, hasher, leaf, merkle, smul, blake2s, migration.
+const ALWAYS: u16 = 0xff | 1 << MIGRATION;
 const MIGRATION: usize = TABLES - 1;
 const PBKDF2: usize = TABLES - 2;
 const SECP: usize = TABLES - 3;
@@ -68,8 +75,8 @@ impl Default for Settings {
     }
 }
 
-/// The tables for one migration.
-pub fn airs(s: &Settings) -> Vec<MigrationAir> {
+/// Every table a migration can use, in wire order.
+fn all_airs(s: &Settings) -> Vec<MigrationAir> {
     vec![
         MigrationAir::Bytes(ByteTable),
         MigrationAir::Xor(XorTable),
@@ -87,6 +94,15 @@ pub fn airs(s: &Settings) -> Vec<MigrationAir> {
         MigrationAir::Pbkdf2(Pbkdf2 { rounds: s.polyseed_rounds }),
         MigrationAir::Migration(MigrationTable::default()),
     ]
+}
+
+/// The tables in a proof with these tables present.
+pub fn airs(s: &Settings, present: u16) -> Vec<MigrationAir> {
+    all_airs(s).into_iter().enumerate().filter(|(i, _)| present >> i & 1 == 1).map(|(_, a)| a).collect()
+}
+
+fn indices(present: u16) -> Vec<usize> {
+    (0..TABLES).filter(|i| present >> i & 1 == 1).collect()
 }
 
 macro_rules! each {
@@ -142,8 +158,8 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
     }
 }
 
-/// The traces of every table for one migration, and the public values.
-pub fn traces(input: &pq_relation::Input, s: &Settings) -> Result<(Vec<RowMajorMatrix<F>>, Vec<F>), String> {
+/// Which tables one migration uses, their traces, and the public values.
+pub fn traces(input: &pq_relation::Input, s: &Settings) -> Result<(u16, Vec<RowMajorMatrix<F>>, Vec<F>), String> {
     let mut counts = ByteCounts::default();
     let mut xors = XorCounts::default();
     let (_, mig_t, pvs, req) = migration::trace::<F>(input, s.polyseed_rounds, &mut counts)?;
@@ -163,18 +179,40 @@ pub fn traces(input: &pq_relation::Input, s: &Settings) -> Result<(Vec<RowMajorM
     }
     let (smul_t, _) = smul::trace::<F>(&jobs, &mut counts);
     let (blake_t, _) = blake::trace::<F>(&Blake2s::new(req.blake.len(), MIN_ROWS), &req.blake);
-    let (pbkdf2_t, more_sha, _) = pbkdf2::trace::<F>(&Pbkdf2 { rounds: s.polyseed_rounds }, req.pbkdf2.as_ref(), MIN_ROWS, &mut counts, &mut xors);
+    // an unused table's padding rows would still count bytes, so it is not made at all
+    let (pbkdf2_t, more_sha) = match &req.pbkdf2 {
+        Some(job) => {
+            let (t, sha, _) = pbkdf2::trace::<F>(&Pbkdf2 { rounds: s.polyseed_rounds }, Some(job), MIN_ROWS, &mut counts, &mut xors);
+            (Some(t), sha)
+        }
+        None => (None, vec![]),
+    };
     let sha_jobs: Vec<sha256::Job> = req.sha.iter().copied().chain(more_sha).collect();
-    let per = sha_jobs.len().div_ceil(SHA_TABLES).max(1);
-    let sha_t: Vec<_> = (0..SHA_TABLES)
-        .map(|i| sha256::trace::<F>(sha_jobs.get(i * per..((i + 1) * per).min(sha_jobs.len())).unwrap_or(&[]), MIN_ROWS, &mut counts).0)
-        .collect();
-    let (sha512_t, _) = sha512::trace::<F>(&req.sha512, MIN_ROWS, &mut counts);
-    let (secp_t, _) = secp::trace::<F>(&req.secp, &mut counts);
+    // as few SHA-256 tables as hold the compressions, shared evenly
+    let per_table = (1 << MAX_LOG_ROWS) / sha256::ROUNDS;
+    let used = sha_jobs.len().div_ceil(per_table).min(SHA_TABLES);
+    let per = sha_jobs.len().div_ceil(used.max(1));
+    let mut present = ALWAYS;
+    let mut optional = vec![];
+    for i in 0..used {
+        optional.push((FIRST_SHA + i, sha256::trace::<F>(&sha_jobs[i * per..((i + 1) * per).min(sha_jobs.len())], MIN_ROWS, &mut counts).0));
+    }
+    if !req.sha512.is_empty() {
+        optional.push((SECP - 1, sha512::trace::<F>(&req.sha512, MIN_ROWS, &mut counts).0));
+    }
+    if !req.secp.is_empty() {
+        optional.push((SECP, secp::trace::<F>(&req.secp, &mut counts).0));
+    }
+    if let Some(t) = pbkdf2_t {
+        optional.push((PBKDF2, t));
+    }
     let mut all = vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t];
-    all.extend(sha_t);
-    all.extend([sha512_t, secp_t, pbkdf2_t, mig_t]);
-    Ok((all, pvs))
+    for (i, t) in optional {
+        present |= 1 << i;
+        all.push(t);
+    }
+    all.push(mig_t);
+    Ok((present, all, pvs))
 }
 
 /// Bus messages packed per lookup column: more lowers the proof size (each column is 8 base columns) and raises
@@ -183,15 +221,16 @@ fn lookup_budget() -> usize {
     std::env::var("PQM_LOOKUP_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(7)
 }
 
-fn prover_data(config: &Config, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
+fn prover_data(config: &Config, present: u16, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
     // the tables that range-check many bytes: leaf, both scalar multiplications, PBKDF2, migration
-    let budgets: Vec<usize> = (0..airs.len()).map(|i| match i { 4 => 5, 6 | SECP | PBKDF2 | MIGRATION => lookup_budget(), _ => 0 }).collect();
+    let budgets: Vec<usize> = indices(present).into_iter().map(|i| match i { 4 => 5, 6 | SECP | PBKDF2 | MIGRATION => lookup_budget(), _ => 0 }).collect();
     Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, crate::config::LOG_BLOWUP).map_err(|e| format!("{e:?}"))?)
 }
 
-fn public_values(pvs: &[F]) -> Vec<Vec<F>> {
-    let mut v = vec![vec![]; TABLES];
-    v[MIGRATION] = pvs.to_vec();
+/// The migration table, always last, has the public values.
+fn public_values(n: usize, pvs: &[F]) -> Vec<Vec<F>> {
+    let mut v = vec![vec![]; n];
+    v[n - 1] = pvs.to_vec();
     v
 }
 
@@ -202,19 +241,20 @@ pub fn prove_with(input: &pq_relation::Input, queries: usize) -> Result<Vec<u8>,
 
 pub fn prove_settings(input: &pq_relation::Input, s: &Settings) -> Result<Vec<u8>, String> {
     let queries = s.queries;
-    let (traces, pvs) = traces(input, s)?;
+    let (present, traces, pvs) = traces(input, s)?;
     if traces.iter().any(|t| t.height() > 1 << MAX_LOG_ROWS) {
         return Err("a table is past 2^19 rows, the most KoalaBear's FFTs take with hiding at blowup 16".into());
     }
-    let airs = airs(s);
+    let airs = airs(s, present);
     let fixed = config_seeded(queries, Some(SEED));
     let degrees: Vec<usize> = traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) + 1).collect();
-    let data = prover_data(&fixed, &airs, &degrees)?;
+    let data = prover_data(&fixed, present, &airs, &degrees)?;
     let config = config_seeded(queries, None);
-    let pv_all = public_values(&pvs);
+    let pv_all = public_values(airs.len(), &pvs);
     let instances: Vec<_> = airs.iter().zip(&traces).zip(&pv_all).map(|((air, trace), pv)| StarkInstance { air, trace, public_values: pv.clone() }).collect();
     let proof = prove_batch(&config, &instances, &data).map_err(|e| format!("{e:?}"))?;
     let mut out = MAGIC.to_vec();
+    out.extend(present.to_le_bytes());
     out.extend(traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) as u8));
     out.extend(pvs.iter().map(|v| v.as_canonical_u64() as u8));
     out.extend(bincode::serde::encode_to_vec(&proof, bincode::config::standard()).map_err(|e| e.to_string())?);
@@ -231,25 +271,33 @@ pub fn verify_with(bytes: &[u8], queries: usize) -> Result<PublicValues, String>
 
 pub fn verify_settings(bytes: &[u8], s: &Settings) -> Result<PublicValues, String> {
     let queries = s.queries;
-    let head = MAGIC.len() + TABLES + PUBLIC_VALUES;
-    if bytes.len() < head || &bytes[..4] != MAGIC {
+    if bytes.len() < MAGIC.len() + 2 || &bytes[..4] != MAGIC {
         return Err("not a migration proof".into());
     }
-    let logs = &bytes[4..4 + TABLES];
+    let present = u16::from_le_bytes([bytes[4], bytes[5]]);
+    if present & ALWAYS != ALWAYS || present >> TABLES != 0 {
+        return Err("bad table set".into());
+    }
+    let n = present.count_ones() as usize;
+    let head = 6 + n + PUBLIC_VALUES;
+    if bytes.len() < head {
+        return Err("not a migration proof".into());
+    }
+    let logs = &bytes[6..6 + n];
     if logs.iter().any(|&l| !(8..=MAX_LOG_ROWS as u8).contains(&l)) {
         return Err("bad table height".into());
     }
-    let pv_bytes = &bytes[4 + TABLES..head];
+    let pv_bytes = &bytes[6 + n..head];
     let public = PublicValues::from_bytes(pv_bytes).ok_or("bad public values")?;
     let (proof, _): (BatchProof<Config>, usize) =
         bincode::serde::decode_from_slice(&bytes[head..], bincode::config::standard()).map_err(|e| e.to_string())?;
-    let airs = airs(s);
+    let airs = airs(s, present);
     let fixed = config_seeded(queries, Some(SEED));
     let degrees: Vec<usize> = logs.iter().map(|&l| l as usize + 1).collect();
-    let data = prover_data(&fixed, &airs, &degrees)?;
+    let data = prover_data(&fixed, present, &airs, &degrees)?;
     let config = config_seeded(queries, None);
     let pvs: Vec<F> = pv_bytes.iter().map(|&b| F::from_u8(b)).collect();
-    verify_batch(&config, &airs, &proof, &public_values(&pvs), &data.common).map_err(|e| format!("{e:?}"))?;
+    verify_batch(&config, &airs, &proof, &public_values(n, &pvs), &data.common).map_err(|e| format!("{e:?}"))?;
     Ok(public)
 }
 
