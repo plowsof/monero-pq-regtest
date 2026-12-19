@@ -212,6 +212,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keccak"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb26cec98cce3a3d96cbb7bced3c4b16e3d13f27ec56dbd62cbc8f39cfb9d653"
+dependencies = [
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -398,6 +407,21 @@ dependencies = [
  "p3-symmetric",
  "p3-util",
  "tiny-keccak",
+]
+
+[[package]]
+name = "p3-keccak-air"
+version = "0.9.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94a7df88a38fce5ab2d1cf59a7c2056b1de1694441361393f44257b116f46a5b"
+dependencies = [
+ "p3-air",
+ "p3-field",
+ "p3-matrix",
+ "p3-maybe-rayon",
+ "p3-util",
+ "rand",
+ "tracing",
 ]
 
 [[package]]
@@ -614,6 +638,7 @@ version = "0.1.0"
 dependencies = [
  "blake2",
  "curve25519-dalek",
+ "keccak",
  "num-bigint 0.4.8",
  "num-traits",
  "p3-air",
@@ -623,6 +648,7 @@ dependencies = [
  "p3-dft",
  "p3-field",
  "p3-fri",
+ "p3-keccak-air",
  "p3-koala-bear",
  "p3-lookup",
  "p3-matrix",
@@ -630,6 +656,7 @@ dependencies = [
  "p3-symmetric",
  "p3-uni-stark",
  "rand",
+ "tiny-keccak",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-//! Multiplication modulo p = 2^255 - 19 inside a row, on 32 limbs of 8 bits (little-endian).
+//! Multiplication modulo p = 2^255 - 19, or the group order l, inside a row, on 32 limbs of 8 bits (little-endian).
 //!
 //! The inputs a and b are limb vectors whose limbs may be any integers of size below 2^11 (sums and differences of
 //! results, plus multiples of p to keep the value positive); their values must be non-negative. The prover gives
@@ -30,15 +30,47 @@ pub const MUL_COLS: usize = LIMBS + Q_LIMBS + 3 * CARRIES;
 pub const INPUT_LIMB_BOUND: i64 = 1 << 11;
 const OFFSET: i64 = 1 << 20;
 
+/// A modulus below 2^256, as limbs.
+#[derive(Clone, Copy, Debug)]
+pub struct Modulus(pub [i64; LIMBS]);
+
+impl Modulus {
+    pub fn big(&self) -> BigUint {
+        BigUint::from_bytes_le(&self.0.map(|v| v as u8))
+    }
+}
+
+const fn hex_digit(c: u8) -> u8 {
+    if c <= b'9' {
+        c - b'0'
+    } else {
+        c - b'a' + 10
+    }
+}
+
+const fn le(hex_be: &[u8; 64]) -> [i64; LIMBS] {
+    let mut out = [0i64; LIMBS];
+    let mut i = 0;
+    while i < LIMBS {
+        let hi = hex_be[2 * (31 - i)];
+        let lo = hex_be[2 * (31 - i) + 1];
+        out[i] = (hex_digit(hi) * 16 + hex_digit(lo)) as i64;
+        i += 1;
+    }
+    out
+}
+
+/// p = 2^255 - 19.
+pub const P: Modulus = Modulus(le(b"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed"));
+/// l = 2^252 + 27742317777372353535851937790883648493, the order of the base point.
+pub const L: Modulus = Modulus(le(b"1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed"));
+
 pub fn modulus() -> BigUint {
-    (BigUint::from(1u8) << 255u32) - BigUint::from(19u8)
+    P.big()
 }
 
 pub fn p_limbs() -> [i64; LIMBS] {
-    let mut p = [0xffi64; LIMBS];
-    p[0] = 0xed;
-    p[31] = 0x7f;
-    p
+    P.0
 }
 
 pub fn to_bytes<const N: usize>(v: &BigUint) -> [u8; N] {
@@ -59,13 +91,18 @@ pub fn value(limbs: &[i64]) -> BigInt {
 
 /// The prover's columns for r = a b mod p, written into `out` (MUL_COLS long); records the bytes sent. Returns r.
 pub fn mul_witness<F: Field>(a: &[i64], b: &[i64], out: &mut [F], counts: &mut ByteCounts) -> [i64; LIMBS] {
+    mul_witness_mod(&P, a, b, out, counts)
+}
+
+/// `mul_witness` modulo m.
+pub fn mul_witness_mod<F: Field>(m: &Modulus, a: &[i64], b: &[i64], out: &mut [F], counts: &mut ByteCounts) -> [i64; LIMBS] {
     assert!(a.iter().chain(b).all(|l| l.abs() < INPUT_LIMB_BOUND), "an input limb is too big");
     let (sign, prod) = (value(a) * value(b)).into_parts();
     assert!(sign != Sign::Minus, "a negative input");
-    let p = modulus();
+    let p = m.big();
     let r: [u8; LIMBS] = to_bytes(&(&prod % &p));
     let q: [u8; Q_LIMBS] = to_bytes(&(&prod / &p));
-    let pl = p_limbs();
+    let pl = m.0;
     let mut carries = [0i64; CARRIES];
     let mut carry = 0i64;
     for i in 0..=CARRIES {
@@ -106,11 +143,16 @@ pub fn mul_witness<F: Field>(a: &[i64], b: &[i64], out: &mut [F], counts: &mut B
 
 /// The constraints for r = a b mod p, with `cols` (MUL_COLS long) the multiplication's own columns. Returns r.
 pub fn eval_mul<AB: AirBuilder + InteractionBuilder>(builder: &mut AB, a: &[AB::Expr], b: &[AB::Expr], cols: &[AB::Var]) -> Vec<AB::Expr> {
+    eval_mul_mod(builder, &P, a, b, cols)
+}
+
+/// `eval_mul` modulo m.
+pub fn eval_mul_mod<AB: AirBuilder + InteractionBuilder>(builder: &mut AB, m: &Modulus, a: &[AB::Expr], b: &[AB::Expr], cols: &[AB::Var]) -> Vec<AB::Expr> {
     assert_eq!(cols.len(), MUL_COLS);
     let r: Vec<AB::Expr> = cols[..LIMBS].iter().map(|&v| v.into()).collect();
     let q = &cols[LIMBS..LIMBS + Q_LIMBS];
     let c = &cols[LIMBS + Q_LIMBS..];
-    let pl = p_limbs();
+    let pl = m.0;
     let carry = |i: usize| -> AB::Expr {
         c[i].into() + c[CARRIES + i].into() * AB::Expr::from_u32(256) + c[2 * CARRIES + i].into() * AB::Expr::from_u32(65536)
             - AB::Expr::from_u32(OFFSET as u32)
@@ -138,4 +180,15 @@ pub fn eval_mul<AB: AirBuilder + InteractionBuilder>(builder: &mut AB, a: &[AB::
     sent.extend(cols[LIMBS + Q_LIMBS + 2 * CARRIES..].iter().map(|&v| v.into() * AB::Expr::from_u32(8)));
     bytes::send(builder, &sent);
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn moduli() {
+        assert_eq!(P.big(), (BigUint::from(1u8) << 255u32) - BigUint::from(19u8));
+        let l = (BigUint::from(1u8) << 252u32) + BigUint::parse_bytes(b"27742317777372353535851937790883648493", 10).unwrap();
+        assert_eq!(L.big(), l);
+    }
 }

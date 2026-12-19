@@ -10,6 +10,7 @@ use crate::config::{config_with, F};
 use crate::field25519::{self, LIMBS, MUL_COLS};
 use crate::smul::{self, Job, ScalarMul};
 use crate::ed;
+use crate::keccak::{self, Hasher, KeccakPerm};
 use num_bigint::BigUint;
 
 /// A test table: one multiplication a b mod p a row, a and b sent to the byte table too.
@@ -38,7 +39,7 @@ impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Mu
 
 /// A test table that takes each scalar multiplication's message off the bus.
 #[derive(Clone, Copy)]
-struct Sink(usize);
+struct Sink(usize, &'static str);
 
 impl<F: Field> BaseAir<F> for Sink {
     fn width(&self) -> usize {
@@ -52,7 +53,7 @@ impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Si
         let (active, msg) = row.split_last().unwrap();
         builder.assert_bool(*active);
         let active: AB::Expr = (*active).into();
-        builder.push_interaction(smul::BUS, msg.iter().map(|&v| v.into()), p3_lookup::Count::bounded(-active, 1));
+        builder.push_interaction(self.1, msg.iter().map(|&v| v.into()), p3_lookup::Count::bounded(-active, 1));
     }
 }
 
@@ -62,6 +63,8 @@ enum Table {
     Mul(MulTest),
     Smul(ScalarMul<F>),
     Sink(Sink),
+    Perm(KeccakPerm),
+    Hasher(Hasher),
 }
 
 impl BaseAir<F> for Table {
@@ -71,6 +74,8 @@ impl BaseAir<F> for Table {
             Table::Mul(t) => <MulTest as BaseAir<F>>::width(t),
             Table::Smul(t) => <ScalarMul<F> as BaseAir<F>>::width(t),
             Table::Sink(t) => <Sink as BaseAir<F>>::width(t),
+            Table::Perm(t) => <KeccakPerm as BaseAir<F>>::width(t),
+            Table::Hasher(t) => <Hasher as BaseAir<F>>::width(t),
         }
     }
     fn num_periodic_columns(&self) -> usize {
@@ -109,6 +114,8 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
             Table::Mul(t) => t.eval(builder),
             Table::Smul(t) => t.eval(builder),
             Table::Sink(t) => t.eval(builder),
+            Table::Perm(t) => t.eval(builder),
+            Table::Hasher(t) => t.eval(builder),
         }
     }
 }
@@ -267,5 +274,42 @@ fn sink_trace(msgs: &[Vec<F>]) -> (Sink, RowMajorMatrix<F>) {
     }
     let rows = msgs.len().next_power_of_two().max(64);
     v.resize(rows * width, F::ZERO);
-    (Sink(width), RowMajorMatrix::new(v, width))
+    (Sink(width, smul::BUS), RowMajorMatrix::new(v, width))
+}
+
+fn tiny_keccak(msg: &[u8]) -> [u8; 32] {
+    use tiny_keccak::Hasher as _;
+    let mut k = tiny_keccak::Keccak::v256();
+    k.update(msg);
+    let mut out = [0u8; 32];
+    k.finalize(&mut out);
+    out
+}
+
+#[test]
+fn keccak_blocks_match_monero_keccak() {
+    let msgs: Vec<Vec<u8>> = vec![vec![], b"pq_notes".to_vec(), vec![7u8; 64], vec![0xab; 135]];
+    let blocks: Vec<[u8; keccak::RATE]> = msgs.iter().map(|m| keccak::pad(m)).collect();
+    let mut counts = ByteCounts::default();
+    let (hasher_t, inputs, digests) = keccak::hasher_trace::<F>(&blocks, 64, &mut counts);
+    for (m, d) in msgs.iter().zip(&digests) {
+        assert_eq!(*d, tiny_keccak(m));
+    }
+    let perm_t = keccak::perm_trace::<F>(&inputs, 64);
+    let sink_msgs: Vec<Vec<F>> = blocks.iter().zip(&digests).map(|(b, d)| b.iter().chain(d.iter()).map(|&v| F::from_u8(v)).collect()).collect();
+    let (sink, sink_t) = sink_trace(&sink_msgs);
+    let sink = Sink(sink.0, keccak::BUS);
+    let tables = vec![Table::Bytes(ByteTable), Table::Perm(KeccakPerm), Table::Hasher(Hasher), Table::Sink(sink)];
+    let traces = vec![counts.trace::<F>(), perm_t.clone(), hasher_t.clone(), sink_t];
+    let took = prove_tables(tables, traces, 4).unwrap();
+    println!("4 Keccak blocks: proved in {took:?}");
+
+    // a wrong digest is refused
+    let mut bad = sink_msgs.clone();
+    bad[1][keccak::RATE] += F::ONE;
+    let (sink, sink_t) = sink_trace(&bad);
+    let tables = vec![Table::Bytes(ByteTable), Table::Perm(KeccakPerm), Table::Hasher(Hasher), Table::Sink(Sink(sink.0, keccak::BUS))];
+    let traces = vec![counts.trace::<F>(), perm_t, hasher_t, sink_t];
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prove_tables(tables, traces, 4)));
+    assert!(!matches!(r, Ok(Ok(_))), "a wrong digest verified");
 }
