@@ -9,7 +9,7 @@ use curve25519_dalek::scalar::Scalar;
 use serde::{Deserialize, Serialize};
 use tiny_keccak::{Hasher, Keccak};
 
-mod hash_to_point;
+pub mod hash_to_point;
 pub mod kdf;
 pub mod address;
 pub mod transfer;

@@ -70,6 +70,7 @@ enum Table {
     Xor(XorTable),
     Leaf(LeafHash),
     Merkle(Merkle<F>),
+    H2p(H2pTest),
 }
 
 impl BaseAir<F> for Table {
@@ -84,6 +85,7 @@ impl BaseAir<F> for Table {
             Table::Xor(t) => <XorTable as BaseAir<F>>::width(t),
             Table::Leaf(t) => <LeafHash as BaseAir<F>>::width(t),
             Table::Merkle(t) => <Merkle<F> as BaseAir<F>>::width(t),
+            Table::H2p(t) => <H2pTest as BaseAir<F>>::width(t),
         }
     }
     fn num_periodic_columns(&self) -> usize {
@@ -131,6 +133,7 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
             Table::Xor(t) => t.eval(builder),
             Table::Leaf(t) => t.eval(builder),
             Table::Merkle(t) => t.eval(builder),
+            Table::H2p(t) => t.eval(builder),
         }
     }
 }
@@ -385,4 +388,85 @@ fn leaf_and_merkle_path_match_the_relation() {
     let traces = vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, leaf_sink_t, root_sink_t];
     let took = prove_tables(tables, traces, 4).unwrap();
     println!("a leaf and a 32-level path ({} permutations): proved in {took:?}", perms.len());
+}
+
+/// A test table: hash-to-point of the row's 32 bytes, compressed, sent with the bytes on the "h2p" bus.
+#[derive(Clone, Copy)]
+struct H2pTest(usize);
+
+fn h2p_ops<O: ed::Ops>(o: &mut O, s: &ed::Fe<O::T>) -> ed::Fe<O::T> {
+    let (x, y) = ed::hash_to_point(o, s);
+    let one = o.konst(&ed::fe(&BigUint::from(1u8)));
+    let zero = o.konst(&vec![0; LIMBS]);
+    ed::compress(o, &ed::Point { x, y, z: one, t: zero })
+}
+
+impl<F: Field> BaseAir<F> for H2pTest {
+    fn width(&self) -> usize {
+        self.0
+    }
+}
+
+impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for H2pTest {
+    fn eval(&self, builder: &mut AB) {
+        let row: Vec<AB::Var> = builder.main().current_slice().to_vec();
+        let s: Vec<AB::Expr> = row[1..33].iter().map(|&v| v.into()).collect();
+        bytes::send(builder, &s);
+        let active: AB::Expr = row[0].into();
+        builder.assert_bool(active.clone());
+        let enc = {
+            let mut o = ed::Eval { builder: &mut *builder, cols: &row[33..], pos: 0 };
+            h2p_ops(&mut o, &s)
+        };
+        let msg: Vec<AB::Expr> = s.iter().cloned().chain(enc).collect();
+        builder.push_interaction("h2p", msg, p3_lookup::Count::bounded(active, 1));
+    }
+}
+
+fn h2p_trace(inputs: &[[u8; 32]], rows: usize, counts: &mut ByteCounts) -> (H2pTest, RowMajorMatrix<F>, Vec<[u8; 32]>) {
+    let width = {
+        let mut scratch = ByteCounts::default();
+        let mut buf = vec![F::ZERO; 200_000];
+        let mut o = ed::Witness { row: &mut buf, pos: 0, counts: &mut scratch };
+        h2p_ops(&mut o, &vec![1; 32]);
+        33 + o.pos
+    };
+    let mut v = F::zero_vec(rows * width);
+    let mut encs = vec![];
+    for (r, row) in v.chunks_mut(width).enumerate() {
+        let (s, active) = match inputs.get(r) {
+            Some(s) => (*s, true),
+            None => ([0u8; 32], false),
+        };
+        row[0] = F::from_bool(active);
+        for i in 0..32 {
+            row[1 + i] = F::from_u8(s[i]);
+        }
+        counts.add(&s);
+        let mut o = ed::Witness { row: &mut row[33..], pos: 0, counts };
+        let enc = h2p_ops(&mut o, &s.map(|b| b as i64).to_vec());
+        if active {
+            encs.push(enc.iter().map(|&b| b as u8).collect::<Vec<_>>().try_into().unwrap());
+        }
+    }
+    (H2pTest(width), RowMajorMatrix::new(v, width), encs)
+}
+
+#[test]
+fn hash_to_point_matches_crypto_ops() {
+    let mut rng = rand::rng();
+    let mut inputs: Vec<[u8; 32]> = (0..14).map(|_| rng.random()).collect();
+    inputs.push([0xff; 32]); // above p: reduced first
+    inputs.push([0; 32]);
+    let mut counts = ByteCounts::default();
+    let (table, t, encs) = h2p_trace(&inputs, 64, &mut counts);
+    for (s, enc) in inputs.iter().zip(&encs) {
+        let want = pq_relation::hash_to_point::ge_fromfe_frombytes_vartime(s).compress().to_bytes();
+        assert_eq!(*enc, want, "hash to point differs for {s:02x?}");
+    }
+    let msgs: Vec<Vec<F>> = inputs.iter().zip(&encs).map(|(s, e)| to_f(&[&s[..], &e[..]].concat())).collect();
+    let (sink, sink_t) = sink_trace(&msgs);
+    let tables = vec![Table::Bytes(ByteTable), Table::H2p(table), Table::Sink(Sink(sink.0, "h2p"))];
+    let took = prove_tables(tables, vec![counts.trace::<F>(), t, sink_t], 4).unwrap();
+    println!("{} hashes to point ({} columns): proved in {took:?}", inputs.len(), table.0);
 }

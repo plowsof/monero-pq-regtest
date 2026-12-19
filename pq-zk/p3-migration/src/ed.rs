@@ -32,7 +32,29 @@ pub struct Base<T> {
 }
 
 pub trait Ops {
-    type T: Clone;
+    type T: Clone + core::ops::Add<Output = Self::T> + core::ops::Sub<Output = Self::T> + core::ops::Mul<Output = Self::T>;
+    /// The value of `a` mod p when generating the trace; None in the AIR.
+    fn value(&self, a: &Fe<Self::T>) -> Option<BigUint>;
+    fn tconst(&self, v: i64) -> Self::T;
+    /// A bit's value when generating the trace; None in the AIR.
+    fn bit_value(&self, b: &Self::T) -> Option<bool>;
+    fn konst(&self, c: &Fe<i64>) -> Fe<Self::T> {
+        c.iter().map(|&v| self.tconst(v)).collect()
+    }
+    /// A value the prover supplies (canonical bytes when generating), in 32 new columns sent to the byte table.
+    fn alloc_fe(&mut self, v: Option<BigUint>) -> Fe<Self::T>;
+    /// A bit the prover supplies, in a new column constrained to 0 or 1.
+    fn alloc_bit(&mut self, v: Option<bool>) -> Self::T;
+    fn assert_t_eq(&mut self, a: &Self::T, b: &Self::T);
+    fn assert_fe_eq(&mut self, a: &Fe<Self::T>, b: &Fe<Self::T>) {
+        for i in 0..LIMBS {
+            self.assert_t_eq(&a[i], &b[i]);
+        }
+    }
+    /// For `a` with byte limbs: a < p, by a + u = p - 1 with u bytes (32 new columns and 31 carry bits).
+    fn canonical(&mut self, a: &Fe<Self::T>);
+    /// The low bit of a's first limb, for a with byte limbs: a_0 = bit + 2 h with h a byte (2 new columns).
+    fn parity(&mut self, a: &Fe<Self::T>) -> Self::T;
     /// sum of coeff * value, plus kp * p limb by limb.
     fn lin(&self, terms: &[(i64, &Fe<Self::T>)], kp: i64) -> Fe<Self::T>;
     fn mul(&mut self, a: &Fe<Self::T>, b: &Fe<Self::T>) -> Fe<Self::T>;
@@ -86,8 +108,64 @@ pub struct Witness<'a, F> {
     pub counts: &'a mut ByteCounts,
 }
 
+impl<F: Field> Witness<'_, F> {
+    fn put(&mut self, v: i64) {
+        self.row[self.pos] = F::from_i64(v);
+        self.pos += 1;
+    }
+}
+
 impl<F: Field> Ops for Witness<'_, F> {
     type T = i64;
+    fn value(&self, a: &Fe<i64>) -> Option<BigUint> {
+        let p = num_bigint::BigInt::from(modulus());
+        let v = ((field25519::value(a) % &p) + &p) % &p;
+        Some(v.to_biguint().unwrap())
+    }
+    fn tconst(&self, v: i64) -> i64 {
+        v
+    }
+    fn bit_value(&self, b: &i64) -> Option<bool> {
+        Some(*b == 1)
+    }
+    fn alloc_fe(&mut self, v: Option<BigUint>) -> Fe<i64> {
+        let l = limbs_of(&(v.unwrap() % modulus()));
+        for &b in &l {
+            self.put(b);
+        }
+        self.counts.add(&l.map(|b| b as u8));
+        l.to_vec()
+    }
+    fn alloc_bit(&mut self, v: Option<bool>) -> i64 {
+        let b = v.unwrap() as i64;
+        self.put(b);
+        b
+    }
+    fn assert_t_eq(&mut self, a: &i64, b: &i64) {
+        assert_eq!(a, b, "a constraint fails in the trace");
+    }
+    fn canonical(&mut self, a: &Fe<i64>) {
+        let pm1 = { let mut v = p_limbs(); v[0] -= 1; v };
+        let av = field25519::value(a).to_biguint().unwrap();
+        let u = limbs_of(&(field25519::value(&pm1).to_biguint().unwrap() - av));
+        for &b in &u {
+            self.put(b);
+        }
+        self.counts.add(&u.map(|b| b as u8));
+        let mut c = 0;
+        for i in 0..LIMBS - 1 {
+            let s = a[i] + u[i] + c;
+            c = (s - pm1[i]) / 256;
+            self.put(c);
+        }
+    }
+    fn parity(&mut self, a: &Fe<i64>) -> i64 {
+        let (b, h) = (a[0] & 1, a[0] >> 1);
+        self.put(b);
+        self.put(h);
+        self.counts.add(&[h as u8]);
+        b
+    }
     fn lin(&self, terms: &[(i64, &Fe<i64>)], kp: i64) -> Fe<i64> {
         let pl = p_limbs();
         (0..LIMBS).map(|i| terms.iter().map(|(c, v)| c * v[i]).sum::<i64>() + kp * pl[i]).collect()
@@ -114,8 +192,64 @@ pub struct Eval<'a, AB: AirBuilder> {
     pub pos: usize,
 }
 
+impl<AB: AirBuilder + InteractionBuilder> Eval<'_, AB> {
+    fn take(&mut self, n: usize) -> Vec<AB::Expr> {
+        let v = self.cols[self.pos..self.pos + n].iter().map(|&c| c.into()).collect();
+        self.pos += n;
+        v
+    }
+}
+
 impl<AB: AirBuilder + InteractionBuilder> Ops for Eval<'_, AB> {
     type T = AB::Expr;
+    fn value(&self, _: &Fe<AB::Expr>) -> Option<BigUint> {
+        None
+    }
+    fn tconst(&self, v: i64) -> AB::Expr {
+        AB::Expr::from_i64(v)
+    }
+    fn bit_value(&self, _: &AB::Expr) -> Option<bool> {
+        None
+    }
+    fn alloc_fe(&mut self, _: Option<BigUint>) -> Fe<AB::Expr> {
+        let v = self.take(LIMBS);
+        crate::bytes::send(self.builder, &v);
+        v
+    }
+    fn alloc_bit(&mut self, _: Option<bool>) -> AB::Expr {
+        let b = self.take(1).pop().unwrap();
+        self.builder.assert_bool(b.clone());
+        b
+    }
+    fn assert_t_eq(&mut self, a: &AB::Expr, b: &AB::Expr) {
+        self.builder.assert_eq(a.clone(), b.clone());
+    }
+    fn canonical(&mut self, a: &Fe<AB::Expr>) {
+        let pm1 = { let mut v = p_limbs(); v[0] -= 1; v };
+        let u = self.take(LIMBS);
+        crate::bytes::send(self.builder, &u);
+        let c = self.take(LIMBS - 1);
+        let k256 = AB::Expr::from_u32(256);
+        for i in 0..LIMBS {
+            self.builder.assert_bool(if i < LIMBS - 1 { c[i].clone() } else { AB::Expr::ZERO });
+            let mut lhs = a[i].clone() + u[i].clone();
+            if i > 0 {
+                lhs += c[i - 1].clone();
+            }
+            let mut rhs = AB::Expr::from_i64(pm1[i]);
+            if i < LIMBS - 1 {
+                rhs += c[i].clone() * k256.clone();
+            }
+            self.builder.assert_eq(lhs, rhs);
+        }
+    }
+    fn parity(&mut self, a: &Fe<AB::Expr>) -> AB::Expr {
+        let v = self.take(2);
+        self.builder.assert_bool(v[0].clone());
+        crate::bytes::send(self.builder, &v[1..]);
+        self.builder.assert_eq(a[0].clone(), v[0].clone() + v[1].clone() * AB::Expr::TWO);
+        v[0].clone()
+    }
     fn lin(&self, terms: &[(i64, &Fe<AB::Expr>)], kp: i64) -> Fe<AB::Expr> {
         let pl = p_limbs();
         (0..LIMBS)
@@ -186,4 +320,148 @@ pub fn generator() -> (BigUint, BigUint) {
         (&y2 + &p - BigUint::from(1u8)) * inv(&((d() * &y2 + BigUint::from(1u8)) % &p)) % &p
     });
     (x, y)
+}
+
+/// `a` == 0 mod p, for a non-negative `a`: a * 1 reduces to the limbs of 0.
+pub fn assert_zero<O: Ops>(o: &mut O, a: &Fe<O::T>) {
+    let one = o.konst(&fe(&BigUint::from(1u8)));
+    let z = o.mul(a, &one);
+    let zero = o.konst(&vec![0; LIMBS]);
+    o.assert_fe_eq(&z, &zero);
+}
+
+/// A bit that is 1 exactly when `a` == 0 mod p: a * inv reduces to 1 - bit, and a * bit reduces to 0, with inv
+/// the prover's (the inverse of a, or 0).
+pub fn zero_flag<O: Ops>(o: &mut O, a: &Fe<O::T>) -> O::T {
+    let av = o.value(a);
+    let bit = o.alloc_bit(av.as_ref().map(|v| *v == BigUint::from(0u8)));
+    let inv_v = av.map(|v| if v == BigUint::from(0u8) { v } else { inv(&v) });
+    let i = o.alloc_fe(inv_v);
+    let t = o.mul(a, &i);
+    let mut want = vec![o.tconst(1) - bit.clone()];
+    want.extend((1..LIMBS).map(|_| o.tconst(0)));
+    o.assert_fe_eq(&t, &want);
+    let mut bv = vec![bit.clone()];
+    bv.extend((1..LIMBS).map(|_| o.tconst(0)));
+    let z = o.mul(a, &bv);
+    let zero = o.konst(&vec![0; LIMBS]);
+    o.assert_fe_eq(&z, &zero);
+    bit
+}
+
+/// The prover's inverse of `a` (which must not be 0 mod p), checked: a * inv reduces to 1.
+pub fn inverse<O: Ops>(o: &mut O, a: &Fe<O::T>) -> Fe<O::T> {
+    let iv = o.value(a).map(|v| inv(&v));
+    let i = o.alloc_fe(iv);
+    let t = o.mul(a, &i);
+    let one = o.konst(&fe(&BigUint::from(1u8)));
+    o.assert_fe_eq(&t, &one);
+    i
+}
+
+/// The 32-byte encoding of a point: y with the low bit of x in the top bit, both affine and canonical.
+pub fn compress<O: Ops>(o: &mut O, pt: &Point<O::T>) -> Fe<O::T> {
+    let zi = inverse(o, &pt.z);
+    let x = o.mul(&pt.x, &zi);
+    let y = o.mul(&pt.y, &zi);
+    o.canonical(&x);
+    o.canonical(&y);
+    let sign = o.parity(&x);
+    let mut enc = y;
+    enc[LIMBS - 1] = enc[LIMBS - 1].clone() + sign * o.tconst(128);
+    enc
+}
+
+fn hex(h: &str) -> BigUint {
+    BigUint::parse_bytes(h.as_bytes(), 16).unwrap()
+}
+
+/// (w / x)^((p + 3) / 8), as crypto-ops' divpowm1 computes it.
+fn divpowm1(w: &BigUint, x: &BigUint) -> BigUint {
+    let p = modulus();
+    let x3 = x * x * x % &p;
+    let wx7 = w * &x3 * &x3 * x % &p;
+    let e = (BigUint::from(1u8) << 252u32) - BigUint::from(3u8);
+    w * x3 * wx7.modpow(&e, &p) % p
+}
+
+/// crypto-ops' ge_fromfe_frombytes_vartime of the 32 bytes `s`, as an affine point (x, y), limbs not reduced.
+///
+/// The square root rx = (w / x)^((p + 3) / 8) is the prover's, checked only by rx^8 x^4 = w^4. That leaves rx
+/// times any fourth root of unity (1, -1, i, -i), and they all give the same point: -rx is undone by the sign
+/// fix at the end, and i rx flips x' = rx^2 x to -x', which swaps the branch taken (w = x' against w = -x', and
+/// w = x' i against not) for one whose constant differs by a factor of +-i (fffb1^2 = -fffb2^2,
+/// fffb3^2 = -fffb4^2), so the product is the same up to sign. If x = 0 with w != 0 there is no rx, and no proof.
+pub fn hash_to_point<O: Ops>(o: &mut O, s: &Fe<O::T>) -> (Fe<O::T>, Fe<O::T>) {
+    let ma2 = fe(&hex("7fffffffffffffffffffffffffffffffffffffffffffffffffffffc8db3de3c9"));
+    let ma = fe(&hex("7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff892e7"));
+    let fffb1 = fe(&hex("7e71fbefdad61b1720a9c53741fb19e3d19404a8b92a738d22a76975321c41ee"));
+    let fffb2 = fe(&hex("4d061e0a045a2cf691d451b7c0165fbe51de03460456f7dfd2de6483607c9ae0"));
+    let fffb3 = fe(&hex("674a110d14c208efb89546403f0da2ed4024ff4ea5964229581b7d8717302c66"));
+    let fffb4 = fe(&hex("1a43f3031067dbf926c0f4887ef7432eee46fc08a13f4a49853d1903b6b39186"));
+    let sqrtm1 = fe(&hex("2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0"));
+    let one = o.konst(&fe(&BigUint::from(1u8)));
+    let (ma2, ma, sqrtm1) = (o.konst(&ma2), o.konst(&ma), o.konst(&sqrtm1));
+
+    let uu = o.mul(s, s);
+    let v = o.lin(&[(2, &uu)], 0); // < 510
+    let w = o.lin(&[(1, &v), (1, &one)], 0); // < 511
+    let ww = o.mul(&w, &w);
+    let mv = o.mul(&ma2, &v);
+    let x = o.lin(&[(1, &ww), (1, &mv)], 0); // < 510
+
+    let rx_v = match (o.value(&w), o.value(&x)) {
+        (Some(wv), Some(xv)) => Some(divpowm1(&wv, &xv)),
+        _ => None,
+    };
+    let rx = o.alloc_fe(rx_v);
+    let r2 = o.mul(&rx, &rx);
+    let r4 = o.mul(&r2, &r2);
+    let r8 = o.mul(&r4, &r4);
+    let x2 = o.mul(&x, &x);
+    let x4 = o.mul(&x2, &x2);
+    let w4 = o.mul(&ww, &ww);
+    let lhs = o.mul(&r8, &x4);
+    let d = o.lin(&[(1, &lhs), (-1, &w4)], 2); // < 765
+    assert_zero(o, &d);
+
+    let xp = o.mul(&r2, &x);
+    let e1 = o.lin(&[(1, &w), (-1, &xp)], 2); // < 1021
+    let f1 = zero_flag(o, &e1);
+    let e2 = o.lin(&[(1, &w), (1, &xp)], 0); // < 766
+    let f2 = zero_flag(o, &e2);
+    let pos_v = o.value(&e1).zip(o.value(&e2)).map(|(a, b)| a == BigUint::from(0u8) || b == BigUint::from(0u8));
+    let pos = o.alloc_bit(pos_v);
+    let want = f1.clone() + f2.clone() - f1.clone() * f2;
+    o.assert_t_eq(&pos, &want);
+    let xpp = o.mul(&xp, &sqrtm1);
+    let e3 = o.lin(&[(1, &w), (-1, &xpp)], 2); // < 1021
+    let f3 = zero_flag(o, &e3);
+
+    let (c1, c2, c3, c4) = (o.konst(&fffb1), o.konst(&fffb2), o.konst(&fffb3), o.konst(&fffb4));
+    let k_pos = o.select(&f1, &c2, &c1);
+    let k_neg = o.select(&f3, &c4, &c3);
+    let k = o.select(&pos, &k_pos, &k_neg);
+    let rx2 = o.mul(&rx, &k);
+    let uo = o.select(&pos, s, &one);
+    let rx3 = o.mul(&rx2, &uo);
+    let vo = o.select(&pos, &v, &one);
+    let z = o.mul(&ma, &vo);
+
+    // the sign: rx3 is negated when its parity differs from 1 - pos
+    o.canonical(&rx3);
+    let par = o.parity(&rx3);
+    let sign = o.tconst(1) - pos;
+    let negb_v = o.bit_value(&par).zip(o.bit_value(&sign)).map(|(a, b)| a != b);
+    let negb = o.alloc_bit(negb_v);
+    let want = par.clone() + sign.clone() - par * sign * o.tconst(2);
+    o.assert_t_eq(&negb, &want);
+    let minus = o.lin(&[(-1, &rx3)], 1); // p - rx3, in (-255, 255)
+    let rx4 = o.select(&negb, &minus, &rx3);
+
+    let rz = o.lin(&[(1, &z), (1, &w)], 0); // < 766
+    let ry = o.lin(&[(1, &z), (-1, &w)], 2); // < 765
+    let rx5 = o.mul(&rx4, &rz);
+    let zi = inverse(o, &rz);
+    (o.mul(&rx5, &zi), o.mul(&ry, &zi))
 }
