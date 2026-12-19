@@ -1,0 +1,31 @@
+# Batched migration STARK proofs, 64-CPU Xeon E5-2683 v4 box (cgroup quota ~31 CPUs), 19 Dec 2026
+Model name:                              Intel(R) Xeon(R) CPU E5-2683 v4 @ 2.10GHz
+threads 64
+## 3 spend key
+test tests::a_batch_of_migrations_proves_and_verifies ... batch: 3 migrations, 16008681 bytes, proved in 37.245984971s, checked in 16.607983458s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 102.24s
+
+peak memory 10832480 KB, wall 102.32 s
+## mixed 8
+test tests::a_mixed_batch_proves_and_verifies ... mixed batch: 8 migrations, 18234678 bytes, proved in 57.348531715s, checked in 16.616812995s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 73.97s
+
+peak memory 24267760 KB, wall 74.13 s
+## 16 spend key
+test tests::a_full_batch_proves_and_verifies ... full batch: 16 migrations, 16022060 bytes, proved in 68.402100901s, checked in 15.722167595s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 84.15s
+
+peak memory 27013920 KB, wall 84.27 s
+## 64 spend key
+test tests::a_full_batch_proves_and_verifies ... full batch: 64 migrations, 16027164 bytes, proved in 213.923762513s, checked in 16.641896335s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 230.62s
+
+peak memory 91428320 KB, wall 230.79 s
