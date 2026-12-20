@@ -170,3 +170,26 @@ pub fn derive_keys(scheme: u8, seed: &[u8]) -> Option<([u8; 32], [u8; 32])> {
     // 8b.2, 8d.2, 8e.2, 8f.2, 8g.2: sk_view = reduce(Keccak256(sk_spend))
     Some((spend, hs(&spend)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Appendix C.1 of the Jamtis-383 draft (revision cc11a517): Alice's Polyseed mnemonic "light fringe purity catch
+    /// select coffee phone space relax tackle arm rocket busy fat spoil wire" gives the master secret s_m. The seed
+    /// bytes are the mnemonic's secret, then the salt polyseed_keygen builds (coin 0, encoded birthday 61, features 1:
+    /// the jamtis flag), as tevador's polyseed library decodes them.
+    #[test]
+    fn polyseed_gives_the_jamtis_383_master_secret() {
+        let seed = hex::decode(concat!(
+            "5d2b92430d2d28ed06d4dd02ebb47c53749f3000000000000000000000000000",
+            "504f4c5953454544206b657900ffffff000000003d0000000100000000000000"
+        ))
+        .unwrap();
+        let sm = hex::decode("40be31feca534be6106d3bcdd3887337342c922a856d79909ce9ab92c923fc88").unwrap();
+        assert_eq!(pbkdf2_hmac_sha256(&seed[..32], &seed[32..], 10000).to_vec(), sm);
+        let (spend, _) = derive_keys(POLYSEED, &seed).unwrap();
+        assert_eq!(spend, reduce(sm.try_into().unwrap()));
+    }
+}
+

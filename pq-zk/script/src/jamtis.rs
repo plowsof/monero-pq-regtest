@@ -46,7 +46,7 @@
 //! A transfer's notes: the first output's note is `ct_M (1,088) || ct_X (32) || encrypted address tag (16) ||
 //! view tag (3) || amount (8)`, every other output's `view tag (3) || amount (8)`. For output i with secret s (the
 //! X-Wing shared secret for the recipient, the self key for change): base = H32("output secret" || s || ct || i),
-//! rho = H32("rho" || base), r = H32("amount blinding" || base), amount pad = H8("amount" || base). View tag of a
+//! rho = H32("rho" || base), r = H32("amount blinding" || base), amount pad = H8("amount pad" || base). View tag of a
 //! recipient output: H3("view tag" || X25519 secret || ct_X || i); of change: H3("self view tag" || self key || ct ||
 //! i). The commitment check stands in for a MAC; the proof binds the notes' hash, so a relay cannot change them.
 
@@ -210,7 +210,7 @@ pub struct AddrGen {
 impl AddrGen {
     /// The address tag of index j: j' = BlockEnc(sct, j).
     pub fn tag(&self, j: u128) -> [u8; TAG_LEN] {
-        let mut block = j.to_le_bytes().into();
+        let mut block = j.to_be_bytes().into();
         sct(&self.sga).encrypt_block(&mut block);
         block.into()
     }
@@ -223,7 +223,124 @@ impl AddrGen {
 pub fn open_tag(sga: &[u8; 32], t: &[u8; TAG_LEN]) -> u128 {
     let mut block = (*t).into();
     sct(sga).decrypt_block(&mut block);
-    u128::from_le_bytes(block.into())
+    u128::from_be_bytes(block.into())
+}
+
+// --- address indices as RFC 9562 UUIDs, as in appendix B of the Jamtis-383 draft. An index j is the UUID read as a
+// big-endian number, so the AES block above is the UUID's 16 bytes. ---
+
+pub mod index {
+    /// What an address index is for.
+    #[derive(Clone, PartialEq, Debug)]
+    pub enum Kind {
+        /// The Nil UUID: the address shown when the wallet opens.
+        Default,
+        /// UUID v8, specifier 0b00: a name of 1 to 15 printable ASCII characters.
+        Named(String),
+        /// UUID v4 (or v7): made at random, without state.
+        Random,
+        /// UUID v8, specifier 0b10: a random address of an account.
+        Accounted(u32),
+        /// Any other value. Funds received to it count in the main account.
+        Other,
+    }
+
+    pub const DEFAULT: u128 = 0;
+
+    /// The index of a named address, or None for a name that is empty, longer than 15 characters or not printable
+    /// ASCII.
+    pub fn named(name: &str) -> Option<u128> {
+        let c = name.as_bytes();
+        if c.is_empty() || c.len() > 15 || !c.iter().all(|&b| (0x20..0x7f).contains(&b)) {
+            return None;
+        }
+        let mut n = [0u8; 15];
+        n[..c.len()].copy_from_slice(c);
+        let mut b = [0u8; 16];
+        b[..6].copy_from_slice(&n[..6]);
+        b[6] = 0x80 | n[6] >> 4;
+        b[7] = n[6] << 4 | n[7] >> 4;
+        b[8] = 0x80 | (n[7] & 0x0f);
+        b[9..].copy_from_slice(&n[8..]);
+        Some(u128::from_be_bytes(b))
+    }
+
+    /// A random address index (UUID v4) from 16 random bytes; 122 of their bits are kept.
+    pub fn random(r: [u8; 16]) -> u128 {
+        let mut b = r;
+        b[6] = 0x40 | (b[6] & 0x0f);
+        b[8] = 0x80 | (b[8] & 0x3f);
+        u128::from_be_bytes(b)
+    }
+
+    /// An address index of an account (UUID v8, specifier 0b10) from 16 random bytes; 88 of their bits are kept.
+    pub fn accounted(account: u32, r: [u8; 16]) -> u128 {
+        let mut b = r;
+        b[..4].copy_from_slice(&account.to_be_bytes());
+        b[6] = 0x80 | (b[6] & 0x0f);
+        b[8] = 0xa0 | (b[8] & 0x0f);
+        u128::from_be_bytes(b)
+    }
+
+    pub fn kind(j: u128) -> Kind {
+        let b = j.to_be_bytes();
+        if j == DEFAULT {
+            return Kind::Default;
+        }
+        let (version, variant) = (b[6] >> 4, b[8] >> 6);
+        if variant != 0b10 {
+            return Kind::Other;
+        }
+        match (version, b[8] >> 4 & 0b11) {
+            (4 | 7, _) => Kind::Random,
+            (8, 0b10) => Kind::Accounted(u32::from_be_bytes(b[..4].try_into().unwrap())),
+            (8, 0b00) => {
+                let mut n = [0u8; 15];
+                n[..6].copy_from_slice(&b[..6]);
+                n[6] = b[6] << 4 | b[7] >> 4;
+                n[7] = b[7] << 4 | (b[8] & 0x0f);
+                n[8..].copy_from_slice(&b[9..]);
+                let len = n.iter().rposition(|&c| c != 0).map_or(0, |i| i + 1);
+                let name = &n[..len];
+                if len > 0 && name.iter().all(|&c| (0x20..0x7f).contains(&c)) {
+                    Kind::Named(String::from_utf8(name.to_vec()).unwrap())
+                } else {
+                    Kind::Other
+                }
+            }
+            _ => Kind::Other,
+        }
+    }
+
+    /// The account whose balance funds received to j count in: 0 for the main account, a + 1 for account a.
+    pub fn account(j: u128) -> u64 {
+        match kind(j) {
+            Kind::Accounted(a) => a as u64 + 1,
+            _ => 0,
+        }
+    }
+
+    /// The UUID text of an index: 8-4-4-4-12 lowercase hex.
+    pub fn to_uuid(j: u128) -> String {
+        let h = format!("{j:032x}");
+        format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+    }
+
+    /// An index from UUID text, with or without the hyphens in their places.
+    pub fn from_uuid(s: &str) -> Option<u128> {
+        let h: String = if s.len() == 36 {
+            if [8, 13, 18, 23].iter().any(|&i| s.as_bytes()[i] != b'-') {
+                return None;
+            }
+            s.split('-').collect()
+        } else {
+            s.to_string()
+        };
+        if h.len() != 32 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        u128::from_str_radix(&h, 16).ok()
+    }
 }
 
 // --- address encoding: header, 128-bit checksum, payload (keys, then the address tag, as in the 19 December
@@ -367,7 +484,7 @@ pub fn input_context(key_images: &[Pq]) -> [u8; 32] {
 
 fn derive(s: &[u8; 32], ct: &[u8], ctx: &[u8; 32], i: usize) -> (Pq, Pq, [u8; 8]) {
     let b = h32("output secret", &[s, ct, ctx, &(i as u32).to_le_bytes()]);
-    (hn::<32>("rho", &[&b]), hn::<32>("amount blinding", &[&b]), hn::<8>("amount", &[&b]))
+    (hn::<32>("rho", &[&b]), hn::<32>("amount blinding", &[&b]), hn::<8>("amount pad", &[&b]))
 }
 
 fn view_tag(ss: &[u8; 32], ct: &[u8], i: usize) -> [u8; 3] {
@@ -550,6 +667,80 @@ mod tests {
         assert_ne!(plain.as_bytes(), pers.as_bytes());
         // the output length is part of the hash: H3 is not a prefix of H32
         assert_ne!(hn::<3>("x", &[]), hn::<32>("x", &[])[..3]);
+    }
+
+    /// Appendix C.1 of the Jamtis-383 draft (revision cc11a517): the keys of Alice's wallet that are plain Blake2b
+    /// hashes of the master secret. They check H_b, the hash this wallet uses with its own labels.
+    #[test]
+    fn jamtis_383_hash_vectors() {
+        fn hb<const N: usize>(tag: &str, x: &[u8]) -> Vec<u8> {
+            let mut st = blake2b_simd::Params::new().hash_length(N).personal(b"Monero").to_state();
+            st.update(tag.as_bytes());
+            st.update(x);
+            st.finalize().as_bytes().to_vec()
+        }
+        let h = |s: &str| hex::decode(s).unwrap();
+        let sm = h("40be31feca534be6106d3bcdd3887337342c922a856d79909ce9ab92c923fc88");
+        let svb = hb::<32>("Jamtis view-balance secret", &sm);
+        let svr = hb::<32>("Jamtis view-received secret", &svb);
+        let sga = hb::<32>("Jamtis generate-address secret", &svr);
+        assert_eq!(svb, h("1533b7f8d841dbcea4a8a5ee788c12fa19dac124d933197a0f49ebfbb11301d4"));
+        assert_eq!(hb::<32>("Jamtis generate-image preimage secret", &svb), h("d9a26c740d3a227ca42a865fec9b1fbcb76c10c9eaf59e6e356f8ef716c9aba5"));
+        assert_eq!(svr, h("04d3ecedccb5066c324e815ba431f87de6bd26272cfdd982d94d4e8b6f982f54"));
+        assert_eq!(hb::<32>("Jamtis find-received secret", &svr), h("7e1d35357a71433042224fc8c30fc3e367687a0c0dc7e734af647d9d3d87e179"));
+        assert_eq!(sga, h("d10266ee2b5634c093aa78356ef59980c4e135ed86fb69e0888dccd49350dd4c"));
+        assert_eq!(hb::<16>("Jamtis cipher-tag secret", &sga), h("36aa3999d878b412b8c9ed440e39972a"));
+    }
+
+    /// No label is the start of another, as appendix A of the draft asks.
+    #[test]
+    fn labels_are_prefix_free() {
+        let src = include_str!("jamtis.rs");
+        let mut labels = std::collections::BTreeSet::new();
+        for pat in ["h32(\"", "hn::<"] {
+            for part in src.split(pat).skip(1) {
+                let part = part.split_once("(\"").map_or(part, |(_, rest)| rest);
+                if let Some((label, _)) = part.split_once('"') {
+                    if !label.is_empty() && label != "x" && !label.contains('\\') && label.len() < 40 {
+                        labels.insert(label.to_string());
+                    }
+                }
+            }
+        }
+        assert!(labels.len() > 15, "{labels:?}");
+        for a in &labels {
+            for b in &labels {
+                assert!(a == b || !b.starts_with(a.as_str()), "{a:?} starts {b:?}");
+            }
+        }
+    }
+
+    /// Appendix B of the draft: the index formats and its examples.
+    #[test]
+    fn address_indices_are_uuids() {
+        use index::*;
+        assert_eq!(kind(DEFAULT), Kind::Default);
+        assert_eq!(to_uuid(DEFAULT), "00000000-0000-0000-0000-000000000000");
+        let d = named("donations").unwrap();
+        assert_eq!(to_uuid(d), "646f6e61-7469-86f6-8e73-000000000000");
+        assert_eq!(kind(d), Kind::Named("donations".into()));
+        let long = named("abcdefghijklmno").unwrap();
+        assert_eq!(kind(long), Kind::Named("abcdefghijklmno".into()));
+        assert!(named("").is_none() && named("abcdefghijklmnop").is_none() && named("tab\t").is_none());
+        // the random indices of appendix C
+        for u in ["1928f296-ee6a-4c33-84b0-69f6f5801b9b", "39836534-5d7c-45e0-9796-6d5766ba014b", "fe16f795-9a7b-4d4f-a616-1075b2d13b45"] {
+            let j = from_uuid(u).unwrap();
+            assert_eq!(kind(j), Kind::Random);
+            assert_eq!(to_uuid(j), u);
+        }
+        assert_eq!(kind(random([0xff; 16])), Kind::Random);
+        let a = accounted(7, [0x55; 16]);
+        assert!(to_uuid(a).starts_with("00000007-5555-8555-a555-"));
+        assert_eq!((kind(a), account(a)), (Kind::Accounted(7), 8));
+        assert_eq!(account(d), 0);
+        assert_eq!(kind(1), Kind::Other);
+        assert_eq!(from_uuid("646f6e61746986f68e73000000000000"), Some(d));
+        assert!(from_uuid("646f6e61+7469-86f6-8e73-000000000000").is_none());
     }
 
     #[test]
