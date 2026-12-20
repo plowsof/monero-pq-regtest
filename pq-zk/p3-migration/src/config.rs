@@ -1,6 +1,7 @@
-//! The proof settings, as the transfer proof uses them: BLAKE2s for every commitment and the transcript, blowup 16,
-//! 58 queries, 16 bits of grinding, challenges from the degree-8 extension of KoalaBear, hiding. A larger blowup or
-//! more grinding can be picked for measurements; the queries always follow, so the security stays the same.
+//! The proof settings: BLAKE2s for every commitment and the transcript, 28 bits of grinding, challenges from the
+//! degree-8 extension of KoalaBear, hiding. The prover picks the blowup, 16, 32 or 64, and writes it in the proof: a
+//! larger one gives a smaller proof and needs more memory. The queries follow from the blowup and the grinding, so
+//! every choice keeps the same security.
 
 use blake2::{Blake2s256, Digest as _};
 use p3_challenger::{HashChallenger, SerializingChallenger32};
@@ -50,36 +51,44 @@ fn env_in(name: &str, range: core::ops::RangeInclusive<usize>, default: usize) -
     std::env::var(name).ok().and_then(|v| v.parse().ok()).filter(|v| range.contains(v)).unwrap_or(default)
 }
 
-/// log2 of the blowup: 4 (16); PQM_LOG_BLOWUP picks 4 to 8 for measurements.
+/// The blowups (log2) a proof may use: 16, 32 and 64. A worst-case migration proof needs about 7, 14 and 28 GB.
+pub const LOG_BLOWUPS: core::ops::RangeInclusive<usize> = 4..=6;
+
+/// log2 of the blowup the prover picks: 4 (16), so a machine with 8 GB can prove; PQM_LOG_BLOWUP picks 5 or 6.
 pub fn log_blowup() -> usize {
-    env_in("PQM_LOG_BLOWUP", 4..=8, 4)
+    env_in("PQM_LOG_BLOWUP", LOG_BLOWUPS, 4)
 }
 
-/// Grinding bits: 16; PQM_POW picks 16 to 30 for measurements.
+/// Grinding bits: 28; PQM_POW picks 16 to 30 for measurements (the verifier must use the same).
 pub fn pow_bits() -> usize {
-    env_in("PQM_POW", 16..=30, 16)
+    env_in("PQM_POW", 16..=30, 28)
 }
 
-/// The queries that keep `SECURITY_BITS` with this blowup and grinding: 58 by default.
+/// The queries that keep `SECURITY_BITS` with this blowup and the grinding: 52, 42 and 35.
+pub fn queries_for(log_blowup: usize) -> usize {
+    (2 * (SECURITY_BITS - pow_bits())).div_ceil(log_blowup)
+}
+
+/// The queries at the prover's blowup.
 pub fn queries() -> usize {
-    (2 * (SECURITY_BITS - pow_bits())).div_ceil(log_blowup())
+    queries_for(log_blowup())
 }
 
 /// `queries` FRI queries; fewer only in tests that check constraints, never for a real proof.
 pub fn config_with(queries: usize) -> Config {
-    config_seeded(queries, None)
+    config_seeded(queries, log_blowup(), None)
 }
 
 /// With a seed, the commitment randomness is fixed: for the fixed (preprocessed) tables, whose commitment the
 /// verifier recomputes. Without, fresh randomness hides the traces.
-pub fn config_seeded(queries: usize, seed: Option<u64>) -> Config {
+pub fn config_seeded(queries: usize, log_blowup: usize, seed: Option<u64>) -> Config {
     let rng = || match seed {
         Some(s) => StdRng::seed_from_u64(s),
         None => rand::make_rng::<StdRng>(),
     };
     let mmcs = Mmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), 0, rng());
     let fri = FriParameters {
-        log_blowup: log_blowup(),
+        log_blowup,
         log_final_poly_len: 4,
         max_log_arity: 2,
         num_queries: queries,

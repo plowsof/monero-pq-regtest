@@ -618,7 +618,7 @@ fn a_spend_key_migration_proves_and_verifies() {
     // only the ten tables every proof has
     assert_eq!(u32::from_le_bytes(proof[4..8].try_into().unwrap()).count_ones(), 11);
     let mut bad = proof.clone();
-    bad[8 + 11 + pq_relation::BATCH_HEADER] ^= 1;
+    bad[crate::prover::HEAD + 11 + pq_relation::BATCH_HEADER] ^= 1;
     assert!(crate::prover::verify(&bad).is_err(), "a changed key image verified");
 
     // a table set without the migration, field multiplication or fixed-base table, or with the secp256k1 table
@@ -628,6 +628,27 @@ fn a_spend_key_migration_proves_and_verifies() {
         bad[byte] ^= 1 << bit;
         assert!(crate::prover::verify(&bad).is_err(), "a changed table set verified");
     }
+
+    // another blowup in the header, allowed or not: refused
+    assert_eq!(proof[8], 4);
+    for lb in [3, 5, 6, 7] {
+        let mut bad = proof.clone();
+        bad[8] = lb;
+        assert!(crate::prover::verify(&bad).is_err(), "a changed blowup verified");
+    }
+}
+
+/// A proof at a larger blowup is smaller, and the verifier takes the blowup from the proof.
+#[test]
+fn a_larger_blowup_proves_and_verifies() {
+    let input = path0_input();
+    let lb = std::env::var("PQM_PROVE_BLOWUP").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+    let s = crate::prover::Settings { log_blowup: lb, ..Default::default() };
+    let start = std::time::Instant::now();
+    let proof = crate::prover::prove_settings(&input, &s).unwrap();
+    println!("blowup 2^{lb}: {} bytes, proved in {:?}", proof.len(), start.elapsed());
+    assert_eq!(proof[8] as usize, lb);
+    assert_eq!(crate::prover::verify(&proof).unwrap(), pq_relation::relation(&input).unwrap());
 }
 
 #[test]
@@ -1018,7 +1039,7 @@ fn a_batch_of_migrations_proves_and_verifies() {
     let proof = prove_batch_and_check("batch", &batch);
     let s = crate::prover::Settings::default();
     let n = u32::from_le_bytes(proof[4..8].try_into().unwrap()).count_ones() as usize;
-    let at = 8 + n + pq_relation::BATCH_HEADER;
+    let at = crate::prover::HEAD + n + pq_relation::BATCH_HEADER;
     let item = pq_relation::BATCH_ITEM;
 
     // two statements swapped, a changed notes hash, one statement fewer: refused
@@ -1028,7 +1049,7 @@ fn a_batch_of_migrations_proves_and_verifies() {
     bad[at + item..at + 2 * item].copy_from_slice(&a);
     assert!(crate::prover::verify_migrations(&bad, &s).is_err(), "swapped statements verified");
     let mut bad = proof.clone();
-    bad[8 + n + 40] ^= 1;
+    bad[crate::prover::HEAD + n + 40] ^= 1;
     assert!(crate::prover::verify_migrations(&bad, &s).is_err(), "a changed notes hash verified");
     let mut bad = proof.clone();
     bad[at - 4] -= 1;

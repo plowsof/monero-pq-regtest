@@ -19,7 +19,7 @@ use crate::blake::{self, Blake2s};
 use crate::bytes::{ByteCounts, ByteTable, XorCounts, XorTable};
 use crate::fieldmul::{self, FieldMul};
 use crate::fixedmul::{self, FixedMul};
-use crate::config::{config_seeded, log_blowup, queries, Config, F};
+use crate::config::{config_seeded, log_blowup, queries_for, Config, F, LOG_BLOWUPS};
 use crate::keccak::{self, Hasher, KeccakPerm};
 use crate::leaf::{self, LeafHash};
 use crate::merkle::{self, Merkle};
@@ -35,8 +35,8 @@ pub const MAGIC: &[u8; 4] = b"PQMA";
 pub const MIN_ROWS: usize = 256;
 const SEED: u64 = 0x5051_4d33;
 const TABLES: usize = 19;
-/// Magic and table set.
-const HEAD: usize = 8;
+/// Magic, table set and blowup.
+pub const HEAD: usize = 9;
 /// SHA-256 tables, and the most rows a table may have: KoalaBear's FFTs stop at 2^24 points, and a hiding trace
 /// doubles before the blowup of 16. Polyseed needs about 20000 compressions, 8192 a table.
 const SHA_TABLES: usize = 3;
@@ -45,9 +45,9 @@ const FIRST_SHA: usize = FIELDMUL + FIELDMUL_TABLES;
 const FIELDMUL_TABLES: usize = 3;
 const FIELDMUL: usize = FIXEDMUL + 1;
 const FIXEDMUL: usize = 8;
-/// 19 at blowup 16.
-fn max_log_rows() -> usize {
-    24 - 1 - log_blowup()
+/// 19 at blowup 16, 18 at 32, 17 at 64.
+fn max_log_rows(log_blowup: usize) -> usize {
+    24 - 1 - log_blowup
 }
 /// Tables every proof has: bytes, xor, keccak-f, hasher, leaf, merkle, smul, blake2s, fixed-base smul, field
 /// multiplication, migration.
@@ -78,14 +78,23 @@ pub enum MigrationAir {
 /// What a proof is made and checked with.
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
-    pub queries: usize,
+    /// the blowup (log2) the prover picks; the verifier takes it from the proof
+    pub log_blowup: usize,
+    /// the queries that keep the security at the proof's blowup when `None`; fewer only in tests
+    pub queries: Option<usize>,
     /// polyseed's PBKDF2 rounds: 10000; fewer only in tests
     pub polyseed_rounds: usize,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { queries: queries(), polyseed_rounds: pbkdf2::POLYSEED_ROUNDS }
+        Settings { log_blowup: log_blowup(), queries: None, polyseed_rounds: pbkdf2::POLYSEED_ROUNDS }
+    }
+}
+
+impl Settings {
+    fn queries_at(&self, log_blowup: usize) -> usize {
+        self.queries.unwrap_or_else(|| queries_for(log_blowup))
     }
 }
 
@@ -213,7 +222,7 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajor
     };
     let sha_jobs: Vec<sha256::Job> = req.sha.iter().copied().chain(more_sha).collect();
     // as few SHA-256 tables as hold the compressions, shared evenly
-    let per_table = (1 << max_log_rows()) / sha256::ROUNDS;
+    let per_table = (1 << max_log_rows(s.log_blowup)) / sha256::ROUNDS;
     let used = sha_jobs.len().div_ceil(per_table).min(SHA_TABLES);
     let per = sha_jobs.len().div_ceil(used.max(1));
     let mut present = ALWAYS;
@@ -231,7 +240,7 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajor
         optional.push((PBKDF2, t));
     }
     // as few field multiplication tables as hold the products, shared evenly; the first is always there
-    let used = muls.len().div_ceil(1 << max_log_rows()).max(1);
+    let used = muls.len().div_ceil(1 << max_log_rows(s.log_blowup)).max(1);
     if used > FIELDMUL_TABLES {
         return Err("too many field products for the field multiplication tables".into());
     }
@@ -250,18 +259,19 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajor
 }
 
 /// Bus messages packed per lookup column: more lowers the proof size (each column is 8 base columns) and raises
-/// the quotient's degree, up to the blowup.
-fn lookup_budget() -> usize {
-    std::env::var("PQM_LOOKUP_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(7)
+/// the quotient's degree, up to the blowup. 7 at blowup 16, 15 at 32 and 64 (measured best).
+fn lookup_budget(log_blowup: usize) -> usize {
+    if log_blowup <= 4 { 7 } else { 15 }
 }
 
-fn prover_data(config: &Config, present: u32, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
+fn prover_data(config: &Config, log_blowup: usize, present: u32, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
+    let budget = lookup_budget(log_blowup);
     // the tables that range-check many bytes: leaf, both scalar multiplications, field multiplication, PBKDF2,
     // migration
     let budgets: Vec<usize> =
-        indices(present).into_iter().map(|i| match i { 4 => 5, 6 | FIXEDMUL | SECP | PBKDF2 | MIGRATION => lookup_budget(),
-            i if (FIELDMUL..FIRST_SHA).contains(&i) => lookup_budget(), _ => 0 }).collect();
-    Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, log_blowup()).map_err(|e| format!("{e:?}"))?)
+        indices(present).into_iter().map(|i| match i { 4 => 5, 6 | FIXEDMUL | SECP | PBKDF2 | MIGRATION => budget,
+            i if (FIELDMUL..FIRST_SHA).contains(&i) => budget, _ => 0 }).collect();
+    Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, log_blowup).map_err(|e| format!("{e:?}"))?)
 }
 
 /// The migration table, always last, has the public values, a byte each.
@@ -276,9 +286,9 @@ fn single(input: &pq_relation::Input) -> MigrationBatch {
     MigrationBatch { inputs: vec![input.clone()], notes_hash: [0; 32] }
 }
 
-/// Proves the migration `input` with `queries` FRI queries (`queries()` for a real proof).
+/// Proves the migration `input` with `queries` FRI queries: only tests use fewer than a real proof.
 pub fn prove_with(input: &pq_relation::Input, queries: usize) -> Result<Vec<u8>, String> {
-    prove_settings(input, &Settings { queries, ..Settings::default() })
+    prove_settings(input, &Settings { queries: Some(queries), ..Settings::default() })
 }
 
 pub fn prove_settings(input: &pq_relation::Input, s: &Settings) -> Result<Vec<u8>, String> {
@@ -286,27 +296,32 @@ pub fn prove_settings(input: &pq_relation::Input, s: &Settings) -> Result<Vec<u8
 }
 
 pub fn prove(input: &pq_relation::Input) -> Result<Vec<u8>, String> {
-    prove_with(input, queries())
+    prove_settings(input, &Settings::default())
 }
 
 /// Proves every migration of `batch` in one proof.
 pub fn prove_migrations(batch: &MigrationBatch, s: &Settings) -> Result<Vec<u8>, String> {
-    let queries = s.queries;
+    let lb = s.log_blowup;
+    if !LOG_BLOWUPS.contains(&lb) {
+        return Err("blowup not allowed".into());
+    }
+    let queries = s.queries_at(lb);
     let (present, traces, public) = traces(batch, s)?;
-    if traces.iter().any(|t| t.height() > 1 << max_log_rows()) {
+    if traces.iter().any(|t| t.height() > 1 << max_log_rows(lb)) {
         return Err("a table is past the most rows KoalaBear's FFTs take with hiding at this blowup (2^19 at 16)".into());
     }
     let airs = airs(s, present, &public);
-    let fixed = config_seeded(queries, Some(SEED));
+    let fixed = config_seeded(queries, lb, Some(SEED));
     let degrees: Vec<usize> = traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) + 1).collect();
-    let data = prover_data(&fixed, present, &airs, &degrees)?;
-    let config = config_seeded(queries, None);
+    let data = prover_data(&fixed, lb, present, &airs, &degrees)?;
+    let config = config_seeded(queries, lb, None);
     let public_bytes = public.to_bytes();
     let pv_all = public_values(airs.len(), &public_bytes);
     let instances: Vec<_> = airs.iter().zip(&traces).zip(&pv_all).map(|((air, trace), pv)| StarkInstance { air, trace, public_values: pv.clone() }).collect();
     let proof = prove_batch(&config, &instances, &data).map_err(|e| format!("{e:?}"))?;
     let mut out = MAGIC.to_vec();
     out.extend(present.to_le_bytes());
+    out.push(lb as u8);
     out.extend(traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) as u8));
     out.extend(&public_bytes);
     out.extend(bincode::serde::encode_to_vec(&proof, bincode::config::standard()).map_err(|e| e.to_string())?);
@@ -314,7 +329,7 @@ pub fn prove_migrations(batch: &MigrationBatch, s: &Settings) -> Result<Vec<u8>,
 }
 
 pub fn verify_with(bytes: &[u8], queries: usize) -> Result<PublicValues, String> {
-    verify_settings(bytes, &Settings { queries, ..Settings::default() })
+    verify_settings(bytes, &Settings { queries: Some(queries), ..Settings::default() })
 }
 
 /// Checks a proof of one migration.
@@ -327,16 +342,20 @@ pub fn verify_settings(bytes: &[u8], s: &Settings) -> Result<PublicValues, Strin
 }
 
 pub fn verify(bytes: &[u8]) -> Result<PublicValues, String> {
-    verify_with(bytes, queries())
+    verify_settings(bytes, &Settings::default())
 }
 
 /// Checks a proof of a batch, and returns what it makes public.
 pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, String> {
-    let queries = s.queries;
     if bytes.len() < HEAD || &bytes[..4] != MAGIC {
         return Err("not a migration proof".into());
     }
-    let present = u32::from_le_bytes(bytes[4..HEAD].try_into().unwrap());
+    let present = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let lb = bytes[8] as usize;
+    if !LOG_BLOWUPS.contains(&lb) {
+        return Err("blowup not allowed".into());
+    }
+    let queries = s.queries_at(lb);
     if present & ALWAYS != ALWAYS || present >> TABLES != 0 {
         return Err("bad table set".into());
     }
@@ -346,7 +365,7 @@ pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, Stri
         return Err("not a migration proof".into());
     }
     let logs = &bytes[HEAD..at];
-    if logs.iter().any(|&l| !(8..=max_log_rows() as u8).contains(&l)) {
+    if logs.iter().any(|&l| !(8..=max_log_rows(lb) as u8).contains(&l)) {
         return Err("bad table height".into());
     }
     let count = u32::from_le_bytes(bytes[at + pq_relation::BATCH_HEADER - 4..at + pq_relation::BATCH_HEADER].try_into().unwrap()) as usize;
@@ -367,10 +386,10 @@ pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, Stri
     let (proof, _): (BatchProof<Config>, usize) =
         bincode::serde::decode_from_slice(&bytes[head..], bincode::config::standard()).map_err(|e| e.to_string())?;
     let airs = airs(s, present, &public);
-    let fixed = config_seeded(queries, Some(SEED));
+    let fixed = config_seeded(queries, lb, Some(SEED));
     let degrees: Vec<usize> = logs.iter().map(|&l| l as usize + 1).collect();
-    let data = prover_data(&fixed, present, &airs, &degrees)?;
-    let config = config_seeded(queries, None);
+    let data = prover_data(&fixed, lb, present, &airs, &degrees)?;
+    let config = config_seeded(queries, lb, None);
     verify_batch(&config, &airs, &proof, &public_values(n, public_bytes), &data.common).map_err(|e| format!("{e:?}"))?;
     Ok(public)
 }
