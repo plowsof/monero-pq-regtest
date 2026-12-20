@@ -110,7 +110,8 @@ fn row_ops<O: Ops>(
 pub fn ops_width() -> usize {
     let mut scratch = ByteCounts::default();
     let mut buf = vec![p3_koala_bear::KoalaBear::ZERO; 100_000];
-    let mut o = Witness { row: &mut buf, pos: 0, counts: &mut scratch };
+    let mut jobs = vec![];
+    let mut o = Witness { row: &mut buf, pos: 0, counts: &mut scratch, muls: Some(&mut jobs) };
     let id = ed::identity();
     let mut d = vec![0i64; 32];
     d[0] = 1;
@@ -230,7 +231,7 @@ impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for Mi
             amount: e(AMOUNT..MASK),
         };
         let c = {
-            let mut o = Eval { builder: &mut *builder, cols: &row[OPS..], pos: 0 };
+            let mut o = Eval { builder: &mut *builder, cols: &row[OPS..], pos: 0, mul_gate: Some(active.clone()) };
             row_ops(&mut o, &ki_d, &out_g, &out_ki, &out_ah, &out_zg, &rin, None)
         };
         // the row asks the Keccak and scalar multiplication tables (they send), and sends to the XOR table
@@ -303,6 +304,7 @@ pub struct Requests {
     pub sha512: Vec<sha512::Job>,
     pub secp: Vec<[u8; 32]>,
     pub pbkdf2: Option<pbkdf2::Job>,
+    pub muls: Vec<crate::fieldmul::Job>,
 }
 
 fn reduce(b: &[u8; 32]) -> [u8; 32] {
@@ -349,7 +351,7 @@ fn prep<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize) -> Result<
     let (px, py) = {
         let mut scratch = ByteCounts::default();
         let mut buf = vec![F::ZERO; 100_000];
-        let mut o = Witness { row: &mut buf, pos: 0, counts: &mut scratch };
+        let mut o = Witness { row: &mut buf, pos: 0, counts: &mut scratch, muls: None };
         let (ax, ay) = ed::hash_to_point(&mut o, &ki_d.map(|b| b as i64).to_vec());
         let big = |v: &Fe<i64>| crate::field25519::value(v).to_biguint().unwrap() % crate::field25519::modulus();
         (big(&ax), big(&ay))
@@ -419,6 +421,7 @@ pub fn trace<F: Field>(batch: &pq_relation::MigrationBatch, polyseed_rounds: usi
         sha512: vec![],
         secp: vec![],
         pbkdf2: None,
+        muls: vec![],
     };
     let mut v = F::zero_vec(ROWS * width);
     for (r, row) in v.chunks_mut(width).enumerate() {
@@ -473,7 +476,10 @@ pub fn trace<F: Field>(batch: &pq_relation::MigrationBatch, polyseed_rounds: usi
             mask: l(&w.amount_mask),
             amount: l(&p.amount),
         };
-        let mut o = Witness { row: &mut row[OPS..], pos: 0, counts };
+        // an inactive row's products are not asked for
+        let mut unasked = vec![];
+        let muls = if active { &mut req.muls } else { &mut unasked };
+        let mut o = Witness { row: &mut row[OPS..], pos: 0, counts, muls: Some(muls) };
         let c = row_ops(&mut o, &ki_l, &p.outs[0], &p.outs[1], &p.outs[2], &p.outs[3], &rin, Some(&p.hints));
         if !active {
             continue;

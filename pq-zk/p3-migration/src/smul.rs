@@ -101,7 +101,7 @@ where
         let b = base(&e(&local[BASE..SCALAR]));
 
         let out = {
-            let mut o = Eval { builder: &mut *builder, cols: &local[OPS..], pos: 0 };
+            let mut o = Eval { builder: &mut *builder, cols: &local[OPS..], pos: 0, mul_gate: None };
             let out = step(&mut o, &bit, &p_in, &b);
             debug_assert_eq!(o.pos, WIDTH - OPS);
             out
@@ -197,7 +197,7 @@ pub fn trace<F: Field>(jobs: &[Job], counts: &mut ByteCounts) -> (RowMajorMatrix
             row[FIRST] = F::from_bool(r == 0);
             row[LAST] = F::from_bool(r == BLOCK - 1);
             let (ops, _) = (OPS, ());
-            let mut o = Witness { row: &mut row[ops..], pos: 0, counts };
+            let mut o = Witness { row: &mut row[ops..], pos: 0, counts, muls: None };
             p = step(&mut o, &bit, &p, &b);
         }
         if job.active {

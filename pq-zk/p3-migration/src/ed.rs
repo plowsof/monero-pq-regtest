@@ -122,6 +122,8 @@ pub struct Witness<'a, F> {
     pub row: &'a mut [F],
     pub pos: usize,
     pub counts: &'a mut ByteCounts,
+    /// where products go for the field multiplication table to check; None checks them in the row
+    pub muls: Option<&'a mut Vec<crate::fieldmul::Job>>,
 }
 
 impl<F: Field> Witness<'_, F> {
@@ -210,6 +212,14 @@ impl<F: Field> Ops for Witness<'_, F> {
         (0..LIMBS).map(|i| terms.iter().map(|(c, v)| c * v[i]).sum::<i64>() + kp * pl[i]).collect()
     }
     fn mul_mod(&mut self, m: &Modulus, a: &Fe<i64>, b: &Fe<i64>) -> Fe<i64> {
+        if let Some(jobs) = self.muls.as_deref_mut() {
+            let r = field25519::mul_value(m, a, b);
+            jobs.push(crate::fieldmul::Job { m: crate::fieldmul::modulus_index(m), a: a.clone(), b: b.clone() });
+            for &l in &r {
+                self.put(l);
+            }
+            return r.to_vec();
+        }
         let r = field25519::mul_witness_mod(m, a, b, &mut self.row[self.pos..self.pos + MUL_COLS], self.counts);
         self.pos += MUL_COLS;
         r.to_vec()
@@ -229,6 +239,8 @@ pub struct Eval<'a, AB: AirBuilder> {
     pub builder: &'a mut AB,
     pub cols: &'a [AB::Var],
     pub pos: usize,
+    /// Some(gate): ask the field multiplication table for each product when gate is 1; None checks them in the row
+    pub mul_gate: Option<AB::Expr>,
 }
 
 impl<AB: AirBuilder + InteractionBuilder> Eval<'_, AB> {
@@ -312,6 +324,13 @@ impl<AB: AirBuilder + InteractionBuilder> Ops for Eval<'_, AB> {
             .collect()
     }
     fn mul_mod(&mut self, m: &Modulus, a: &Fe<AB::Expr>, b: &Fe<AB::Expr>) -> Fe<AB::Expr> {
+        if let Some(gate) = self.mul_gate.clone() {
+            let r = self.take(LIMBS);
+            let id = AB::Expr::from_usize(crate::fieldmul::modulus_index(m));
+            let msg: Vec<AB::Expr> = core::iter::once(id).chain(a.iter().cloned()).chain(b.iter().cloned()).chain(r.iter().cloned()).collect();
+            self.builder.push_interaction(crate::fieldmul::BUS, msg, p3_lookup::Count::bounded(-gate, 1));
+            return r;
+        }
         let cols = &self.cols[self.pos..self.pos + MUL_COLS];
         self.pos += MUL_COLS;
         field25519::eval_mul_mod(self.builder, m, a, b, cols)

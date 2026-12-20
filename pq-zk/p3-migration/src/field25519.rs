@@ -145,6 +145,14 @@ pub fn mul_witness_mod<F: Field>(m: &Modulus, a: &[i64], b: &[i64], out: &mut [F
     r.map(|v| v as i64)
 }
 
+/// a b mod m, with the checks `mul_witness_mod` makes on its inputs.
+pub fn mul_value(m: &Modulus, a: &[i64], b: &[i64]) -> [i64; LIMBS] {
+    assert!(a.iter().chain(b).all(|l| l.abs() < INPUT_LIMB_BOUND), "an input limb is too big");
+    let (sign, prod) = (value(a) * value(b)).into_parts();
+    assert!(sign != Sign::Minus, "a negative input");
+    to_bytes::<LIMBS>(&(&prod % &m.big())).map(|v| v as i64)
+}
+
 /// The constraints for r = a b mod p, with `cols` (MUL_COLS long) the multiplication's own columns. Returns r.
 pub fn eval_mul<AB: AirBuilder + InteractionBuilder>(builder: &mut AB, a: &[AB::Expr], b: &[AB::Expr], cols: &[AB::Var]) -> Vec<AB::Expr> {
     eval_mul_mod(builder, &P, a, b, cols)
@@ -152,11 +160,16 @@ pub fn eval_mul<AB: AirBuilder + InteractionBuilder>(builder: &mut AB, a: &[AB::
 
 /// `eval_mul` modulo m.
 pub fn eval_mul_mod<AB: AirBuilder + InteractionBuilder>(builder: &mut AB, m: &Modulus, a: &[AB::Expr], b: &[AB::Expr], cols: &[AB::Var]) -> Vec<AB::Expr> {
+    let pl: Vec<AB::Expr> = m.0.iter().map(|&v| AB::Expr::from_i64(v)).collect();
+    eval_mul_limbs(builder, &pl, a, b, cols)
+}
+
+/// `eval_mul` modulo the value with limbs `pl`, which may be expressions (the field multiplication table's).
+pub fn eval_mul_limbs<AB: AirBuilder + InteractionBuilder>(builder: &mut AB, pl: &[AB::Expr], a: &[AB::Expr], b: &[AB::Expr], cols: &[AB::Var]) -> Vec<AB::Expr> {
     assert_eq!(cols.len(), MUL_COLS);
     let r: Vec<AB::Expr> = cols[..LIMBS].iter().map(|&v| v.into()).collect();
     let q = &cols[LIMBS..LIMBS + Q_LIMBS];
     let c = &cols[LIMBS + Q_LIMBS..];
-    let pl = m.0;
     let carry = |i: usize| -> AB::Expr {
         c[i].into() + c[CARRIES + i].into() * AB::Expr::from_u32(256) + c[2 * CARRIES + i].into() * AB::Expr::from_u32(65536)
             - AB::Expr::from_u32(OFFSET as u32)
@@ -170,7 +183,7 @@ pub fn eval_mul_mod<AB: AirBuilder + InteractionBuilder>(builder: &mut AB, m: &M
             e -= r[i].clone();
         }
         for j in i.saturating_sub(LIMBS - 1)..=i.min(Q_LIMBS - 1) {
-            e -= q[j].into() * AB::Expr::from_i64(pl[i - j]);
+            e -= q[j].into() * pl[i - j].clone();
         }
         if i > 0 {
             e += carry(i - 1);

@@ -5,6 +5,7 @@ pub mod bytes;
 pub mod config;
 pub mod ed;
 pub mod field25519;
+pub mod fieldmul;
 pub mod keccak;
 pub mod leaf;
 pub mod merkle;

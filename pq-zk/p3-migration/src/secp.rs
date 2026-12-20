@@ -198,7 +198,7 @@ where
         let qy = per[GY..GY + LIMBS].to_vec();
 
         let out = {
-            let mut o = Eval { builder: &mut *builder, cols: &local[OPS..], pos: 0 };
+            let mut o = Eval { builder: &mut *builder, cols: &local[OPS..], pos: 0, mul_gate: None };
             let out = step(&mut o, &bit, &p_in, &qx, &qy);
             debug_assert_eq!(o.pos, WIDTH - OPS);
             out
@@ -273,7 +273,7 @@ pub fn trace<F: Field>(scalars: &[[u8; 32]], counts: &mut ByteCounts) -> (RowMaj
             row[FIRST] = F::from_bool(r == 0);
             row[LAST] = F::from_bool(r == BLOCK - 1);
             let (qx, qy) = (limbs_of(&pw[255 - r].0).to_vec(), limbs_of(&pw[255 - r].1).to_vec());
-            let mut o = Witness { row: &mut row[OPS..], pos: 0, counts };
+            let mut o = Witness { row: &mut row[OPS..], pos: 0, counts, muls: None };
             pt = step(&mut o, &bit, &pt, &qx, &qy);
         }
         if *active {

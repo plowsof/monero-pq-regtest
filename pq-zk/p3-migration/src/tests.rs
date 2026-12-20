@@ -448,7 +448,7 @@ impl<AB: AirBuilder + PermutationAirBuilder + InteractionBuilder> Air<AB> for H2
         let active: AB::Expr = row[0].into();
         builder.assert_bool(active.clone());
         let enc = {
-            let mut o = ed::Eval { builder: &mut *builder, cols: &row[33..], pos: 0 };
+            let mut o = ed::Eval { builder: &mut *builder, cols: &row[33..], pos: 0, mul_gate: None };
             h2p_ops(&mut o, &s)
         };
         let msg: Vec<AB::Expr> = s.iter().cloned().chain(enc).collect();
@@ -460,7 +460,7 @@ fn h2p_trace(inputs: &[[u8; 32]], rows: usize, counts: &mut ByteCounts) -> (H2pT
     let width = {
         let mut scratch = ByteCounts::default();
         let mut buf = vec![F::ZERO; 200_000];
-        let mut o = ed::Witness { row: &mut buf, pos: 0, counts: &mut scratch };
+        let mut o = ed::Witness { row: &mut buf, pos: 0, counts: &mut scratch, muls: None };
         h2p_ops(&mut o, &vec![1; 32]);
         33 + o.pos
     };
@@ -476,7 +476,7 @@ fn h2p_trace(inputs: &[[u8; 32]], rows: usize, counts: &mut ByteCounts) -> (H2pT
             row[1 + i] = F::from_u8(s[i]);
         }
         counts.add(&s);
-        let mut o = ed::Witness { row: &mut row[33..], pos: 0, counts };
+        let mut o = ed::Witness { row: &mut row[33..], pos: 0, counts, muls: None };
         let enc = h2p_ops(&mut o, &s.map(|b| b as i64).to_vec());
         if active {
             encs.push(enc.iter().map(|&b| b as u8).collect::<Vec<_>>().try_into().unwrap());
@@ -589,14 +589,14 @@ fn a_spend_key_migration_proves_and_verifies() {
     assert_eq!(public, pq_relation::relation(&input).unwrap());
 
     // another key image in the public values: refused
-    // only the nine tables every proof has
-    assert_eq!(u16::from_le_bytes([proof[4], proof[5]]).count_ones(), 9);
+    // only the ten tables every proof has
+    assert_eq!(u16::from_le_bytes([proof[4], proof[5]]).count_ones(), 10);
     let mut bad = proof.clone();
-    bad[6 + 9 + pq_relation::BATCH_HEADER] ^= 1;
+    bad[6 + 10 + pq_relation::BATCH_HEADER] ^= 1;
     assert!(crate::prover::verify(&bad).is_err(), "a changed key image verified");
 
-    // a table set without the migration table, or with the secp256k1 table added: refused
-    for (byte, bit) in [(5, 6), (5, 4)] {
+    // a table set without the migration or field multiplication table, or with the secp256k1 table added: refused
+    for (byte, bit) in [(5, 7), (5, 0), (5, 5)] {
         let mut bad = proof.clone();
         bad[byte] ^= 1 << bit;
         assert!(crate::prover::verify(&bad).is_err(), "a changed table set verified");
@@ -610,7 +610,7 @@ fn table_widths() {
     let n = std::env::var("PQM_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     let batch = batch_of((0..n).map(|_| path0_input()).collect());
     let (present, traces, _) = crate::prover::traces(&batch, &Default::default()).unwrap();
-    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "sha256", "sha256", "sha256", "sha512", "secp", "pbkdf2", "migration"];
+    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "fieldmul", "sha256", "sha256", "sha256", "sha512", "secp", "pbkdf2", "migration"];
     let mut cells = 0;
     for (n, t) in (0..names.len()).filter(|i| present >> i & 1 == 1).map(|i| names[i]).zip(&traces) {
         let h = p3_matrix::Matrix::height(t);
