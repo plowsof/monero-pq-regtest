@@ -666,7 +666,7 @@ fn table_widths() {
     // PQM_BATCH spend key migrations (1 when unset)
     let n = std::env::var("PQM_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     let batch = batch_of((0..n).map(|_| path0_input()).collect());
-    let (present, traces, _) = crate::prover::traces(&batch, &Default::default()).unwrap();
+    let (present, traces, _, _) = crate::prover::traces(&batch, &Default::default(), None).unwrap();
     let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "fixedmul", "fieldmul", "fieldmul", "fieldmul", "sha256", "sha256", "sha256", "sha512", "secp", "pbkdf2", "migration"];
     let mut cells = 0;
     for (n, t) in (0..names.len()).filter(|i| present >> i & 1 == 1).map(|i| names[i]).zip(&traces) {
@@ -957,10 +957,11 @@ fn pbkdf2_matches_the_pbkdf2_crate() {
     use crate::{pbkdf2, sha256};
     let mut rng = rand::rng();
     let job = pbkdf2::Job { password: rng.random(), salt: rng.random() };
-    let table = pbkdf2::Pbkdf2 { rounds: 3 };
+    let table = pbkdf2::Pbkdf2::whole(3);
     let mut counts = ByteCounts::default();
     let mut xors = XorCounts::default();
-    let (pt, sha_jobs, out) = pbkdf2::trace::<F>(&table, Some(&job), 64, &mut counts, &mut xors);
+    let made = pbkdf2::trace::<F>(&table, Some(&job), &pbkdf2::Ends::default(), 64, &mut counts, &mut xors).unwrap();
+    let (pt, sha_jobs, out) = (made.trace, made.sha, made.end.acc);
     let mut want = [0u8; 32];
     ::pbkdf2::pbkdf2::<hmac::Hmac<sha2::Sha256>>(&job.password, &job.salt, 3, &mut want).unwrap();
     assert_eq!(out, want);
@@ -996,6 +997,60 @@ fn a_polyseed_migration_with_few_rounds_proves_and_verifies() {
     assert_eq!(pv.statement_key_image, input.statement.legacy_key_image);
     // the same proof under polyseed's real round count is refused
     assert!(verify_settings(&proof, &Settings::default()).is_err());
+}
+
+#[test]
+fn a_polyseed_migration_in_segments_proves_and_verifies() {
+    use crate::prover::{verify_migrations, Settings};
+    use crate::segment::{prove_batch_in_segments, verify_with_segments};
+    use pq_relation::kdf;
+    // 40 rounds in segments of 16: rounds 1-16 and 17-32 as segments, 33-40 in the migration proof
+    let rounds = 40;
+    let input = scan_input(Scan { path: 2, scheme: kdf::POLYSEED, aux: false, long: false, index: 9, sub: (0, 3), rounds });
+    let s = Settings { polyseed_rounds: rounds, ..Settings::default() };
+    let batch = pq_relation::MigrationBatch { inputs: vec![input.clone()], notes_hash: [0; 32] };
+    let start = std::time::Instant::now();
+    let (segs, proof) = prove_batch_in_segments(&batch, &s, 16).unwrap();
+    println!("polyseed, {rounds} rounds in {} segments and the migration proof: {:?} bytes, proved in {:?}", segs.len(), segs.iter().map(Vec::len).chain([proof.len()]).collect::<Vec<_>>(), start.elapsed());
+    assert_eq!(segs.len(), 2);
+    let pv = verify_with_segments(&proof, &segs, &s).unwrap();
+    assert_eq!(pv.items[0].statement_key_image, input.statement.legacy_key_image);
+    // the migration proof alone, without its segments, is refused
+    assert!(verify_migrations(&proof, &s).is_err());
+    assert!(verify_with_segments(&proof, &[], &s).is_err());
+    // a segment left out, the segments swapped, or one twice
+    assert!(verify_with_segments(&proof, &segs[1..], &s).is_err());
+    assert!(verify_with_segments(&proof, &[segs[1].clone(), segs[0].clone()], &s).is_err());
+    assert!(verify_with_segments(&proof, &[segs[0].clone(), segs[0].clone()], &s).is_err());
+    // a changed commitment in a segment's header, or in the migration proof's
+    let mut bad = segs[0].clone();
+    bad[60] ^= 1;
+    assert!(verify_with_segments(&proof, &[bad, segs[1].clone()], &s).is_err());
+    // segments of another derivation (another seed) do not chain into this proof
+    let other = scan_input(Scan { path: 2, scheme: kdf::POLYSEED, aux: false, long: false, index: 3, sub: (0, 1), rounds });
+    let (osegs, _) = prove_batch_in_segments(&pq_relation::MigrationBatch { inputs: vec![other], notes_hash: [0; 32] }, &s, 16).unwrap();
+    assert!(verify_with_segments(&proof, &osegs, &s).is_err());
+}
+
+/// Polyseed's 10000 rounds in segments of `PQM_PIECE` (default 1000) rounds: the size, time and memory of each part.
+#[test]
+#[ignore]
+fn a_polyseed_migration_in_segments_full() {
+    use crate::prover::Settings;
+    use crate::segment::{prove_batch_in_segments, verify_with_segments};
+    use pq_relation::kdf;
+    let piece: usize = std::env::var("PQM_PIECE").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
+    let input = scan_input(Scan { path: 2, scheme: kdf::POLYSEED, aux: false, long: false, index: 9, sub: (0, 3), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
+    let s = Settings::default();
+    let batch = pq_relation::MigrationBatch { inputs: vec![input], notes_hash: [0; 32] };
+    let start = std::time::Instant::now();
+    let (segs, proof) = prove_batch_in_segments(&batch, &s, piece).unwrap();
+    let took = start.elapsed();
+    let start = std::time::Instant::now();
+    verify_with_segments(&proof, &segs, &s).unwrap();
+    let total: usize = segs.iter().map(Vec::len).sum::<usize>() + proof.len();
+    println!("polyseed in segments of {piece}: {} segments of {:?} bytes, migration proof {} bytes, {} bytes in all; proved in {took:?}, checked in {:?}",
+        segs.len(), segs.first().map(Vec::len), proof.len(), total, start.elapsed());
 }
 
 /// Polyseed's 10000 rounds: about 20000 SHA-256 compressions, too big for a laptop.

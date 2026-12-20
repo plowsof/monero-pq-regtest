@@ -14,6 +14,7 @@ pub mod migration;
 pub mod pbkdf2;
 pub mod prover;
 pub mod scan;
+pub mod segment;
 pub mod secp;
 pub mod sha256;
 pub mod sha512;

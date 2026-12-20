@@ -98,8 +98,27 @@ impl Settings {
     }
 }
 
+/// The last rounds of a polyseed derivation whose first rounds were proved in segments: the round the migration
+/// proof starts at, the state the segments left, and that state's commitment with its randomness.
+#[derive(Clone, Copy, Debug)]
+pub struct Tail {
+    pub from: usize,
+    pub start: pbkdf2::State,
+    pub r: [u8; 32],
+    pub c: [u32; 8],
+}
+
+/// The PBKDF2 table of a proof: the whole derivation, or its last rounds from `tail`.
+fn pbkdf2_table(s: &Settings, tail: Option<(usize, [u32; 8])>) -> Pbkdf2 {
+    match tail {
+        Some((from, c)) => Pbkdf2 { rounds: s.polyseed_rounds, from, to: s.polyseed_rounds, c_in: c, c_out: [0; 8] },
+        None => Pbkdf2::whole(s.polyseed_rounds),
+    }
+}
+
 /// Every table a migration can use, in wire order.
-fn all_airs(s: &Settings, public: &BatchPublic) -> Vec<MigrationAir> {
+fn all_airs(s: &Settings, public: &BatchPublic, pb: &Pbkdf2) -> Vec<MigrationAir> {
+    let _ = s;
     vec![
         MigrationAir::Bytes(ByteTable),
         MigrationAir::Xor(XorTable),
@@ -109,7 +128,8 @@ fn all_airs(s: &Settings, public: &BatchPublic) -> Vec<MigrationAir> {
         MigrationAir::Merkle(Merkle::default()),
         MigrationAir::Smul(ScalarMul::default()),
         // one amount commitment a migration
-        MigrationAir::Blake(Blake2s::new(public.items.len(), MIN_ROWS)),
+        // with the five hashes of the commitment a tail opens
+        MigrationAir::Blake(Blake2s::new(public.items.len() + if pb.opens() { 5 } else { 0 }, MIN_ROWS)),
         MigrationAir::Fixed(FixedMul::default()),
         MigrationAir::FieldMul(FieldMul),
         MigrationAir::FieldMul(FieldMul),
@@ -119,14 +139,14 @@ fn all_airs(s: &Settings, public: &BatchPublic) -> Vec<MigrationAir> {
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha512(Sha512::default()),
         MigrationAir::Secp(SecpMul::default()),
-        MigrationAir::Pbkdf2(Pbkdf2 { rounds: s.polyseed_rounds }),
+        MigrationAir::Pbkdf2(*pb),
         MigrationAir::Migration(MigrationTable::new(public)),
     ]
 }
 
 /// The tables in a proof with these tables present.
-pub fn airs(s: &Settings, present: u32, public: &BatchPublic) -> Vec<MigrationAir> {
-    all_airs(s, public).into_iter().enumerate().filter(|(i, _)| present >> i & 1 == 1).map(|(_, a)| a).collect()
+pub fn airs(s: &Settings, present: u32, public: &BatchPublic, pb: &Pbkdf2) -> Vec<MigrationAir> {
+    all_airs(s, public, pb).into_iter().enumerate().filter(|(i, _)| present >> i & 1 == 1).map(|(_, a)| a).collect()
 }
 
 fn indices(present: u32) -> Vec<usize> {
@@ -189,7 +209,7 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
 }
 
 /// Which tables a batch uses, their traces, and the public values.
-pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajorMatrix<F>>, BatchPublic), String> {
+pub fn traces(batch: &MigrationBatch, s: &Settings, tail: Option<&Tail>) -> Result<(u32, Vec<RowMajorMatrix<F>>, BatchPublic, Pbkdf2), String> {
     let mut counts = ByteCounts::default();
     let mut xors = XorCounts::default();
     let (_, mig_t, public, req) = migration::trace::<F>(batch, s.polyseed_rounds, &mut counts)?;
@@ -211,15 +231,21 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajor
     let mut muls = req.muls;
     let (smul_t, _) = smul::trace::<F>(&jobs, &mut counts, &mut muls);
     let (fixed_t, _) = fixedmul::trace::<F>(&fixed, MIN_ROWS, &mut muls);
-    let (blake_t, _) = blake::trace::<F>(&Blake2s::new(req.blake.len(), MIN_ROWS), &req.blake);
     // an unused table's padding rows would still count bytes, so it is not made at all
-    let (pbkdf2_t, more_sha) = match &req.pbkdf2 {
+    let pb = pbkdf2_table(s, tail.map(|t| (t.from, t.c)));
+    if tail.is_some() && req.pbkdf2.is_none() {
+        return Err("a PBKDF2 tail for a batch with no polyseed migration".into());
+    }
+    let (pbkdf2_t, more_sha, chain_blake) = match &req.pbkdf2 {
         Some(job) => {
-            let (t, sha, _) = pbkdf2::trace::<F>(&Pbkdf2 { rounds: s.polyseed_rounds }, Some(job), MIN_ROWS, &mut counts, &mut xors);
-            (Some(t), sha)
+            let ends = pbkdf2::Ends { start: tail.map(|t| (t.start, t.r)), r_out: None };
+            let made = pbkdf2::trace::<F>(&pb, Some(job), &ends, MIN_ROWS, &mut counts, &mut xors)?;
+            (Some(made.trace), made.sha, made.blake)
         }
-        None => (None, vec![]),
+        None => (None, vec![], vec![]),
     };
+    let blake_jobs: Vec<blake::Job> = req.blake.iter().copied().chain(chain_blake).collect();
+    let (blake_t, _) = blake::trace::<F>(&Blake2s::new(blake_jobs.len(), MIN_ROWS), &blake_jobs);
     let sha_jobs: Vec<sha256::Job> = req.sha.iter().copied().chain(more_sha).collect();
     // as few SHA-256 tables as hold the compressions, shared evenly
     let per_table = (1 << max_log_rows(s.log_blowup)) / sha256::ROUNDS;
@@ -255,7 +281,7 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajor
         all.push(t);
     }
     all.push(mig_t);
-    Ok((present, all, public))
+    Ok((present, all, public, pb))
 }
 
 /// Bus messages packed per lookup column: more lowers the proof size (each column is 8 base columns) and raises
@@ -274,11 +300,15 @@ fn prover_data(config: &Config, log_blowup: usize, present: u32, airs: &[Migrati
     Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, log_blowup).map_err(|e| format!("{e:?}"))?)
 }
 
-/// The migration table, always last, has the public values, a byte each.
-fn public_values(n: usize, public: &[u8]) -> Vec<Vec<F>> {
-    let mut v = vec![vec![]; n];
-    v[n - 1] = public.iter().map(|&b| F::from_u8(b)).collect();
-    v
+/// The migration table, always last, has the public values, a byte each; a PBKDF2 tail has the commitment it opens.
+fn public_values(airs: &[MigrationAir], public: &[u8]) -> Vec<Vec<F>> {
+    airs.iter()
+        .map(|a| match a {
+            MigrationAir::Migration(_) => public.iter().map(|&b| F::from_u8(b)).collect(),
+            MigrationAir::Pbkdf2(p) => p.public().into_iter().map(F::from_u32).collect(),
+            _ => vec![],
+        })
+        .collect()
 }
 
 /// One migration as a batch of one, bound to no notes.
@@ -301,28 +331,38 @@ pub fn prove(input: &pq_relation::Input) -> Result<Vec<u8>, String> {
 
 /// Proves every migration of `batch` in one proof.
 pub fn prove_migrations(batch: &MigrationBatch, s: &Settings) -> Result<Vec<u8>, String> {
+    prove_migrations_tail(batch, s, None)
+}
+
+/// As `prove_migrations`, with the polyseed migration's PBKDF2 started at `tail` (its segments prove the rest).
+pub fn prove_migrations_tail(batch: &MigrationBatch, s: &Settings, tail: Option<&Tail>) -> Result<Vec<u8>, String> {
     let lb = s.log_blowup;
     if !LOG_BLOWUPS.contains(&lb) {
         return Err("blowup not allowed".into());
     }
     let queries = s.queries_at(lb);
-    let (present, traces, public) = traces(batch, s)?;
+    let (present, traces, public, pb) = traces(batch, s, tail)?;
     if traces.iter().any(|t| t.height() > 1 << max_log_rows(lb)) {
         return Err("a table is past the most rows KoalaBear's FFTs take with hiding at this blowup (2^19 at 16)".into());
     }
-    let airs = airs(s, present, &public);
+    let airs = airs(s, present, &public, &pb);
     let fixed = config_seeded(queries, lb, Some(SEED));
     let degrees: Vec<usize> = traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) + 1).collect();
     let data = prover_data(&fixed, lb, present, &airs, &degrees)?;
     let config = config_seeded(queries, lb, None);
     let public_bytes = public.to_bytes();
-    let pv_all = public_values(airs.len(), &public_bytes);
+    let pv_all = public_values(&airs, &public_bytes);
     let instances: Vec<_> = airs.iter().zip(&traces).zip(&pv_all).map(|((air, trace), pv)| StarkInstance { air, trace, public_values: pv.clone() }).collect();
     let proof = prove_batch(&config, &instances, &data).map_err(|e| format!("{e:?}"))?;
     let mut out = MAGIC.to_vec();
     out.extend(present.to_le_bytes());
     out.push(lb as u8);
     out.extend(traces.iter().map(|t| p3_util::log2_strict_usize(t.height()) as u8));
+    // with a PBKDF2 table: the round it starts at and the commitment it opens (zero from round 1)
+    if present >> PBKDF2 & 1 == 1 {
+        out.extend((pb.from as u32).to_le_bytes());
+        out.extend(pb.c_in.iter().flat_map(|w| w.to_le_bytes()));
+    }
     out.extend(&public_bytes);
     out.extend(bincode::serde::encode_to_vec(&proof, bincode::config::standard()).map_err(|e| e.to_string())?);
     Ok(out)
@@ -345,8 +385,18 @@ pub fn verify(bytes: &[u8]) -> Result<PublicValues, String> {
     verify_settings(bytes, &Settings::default())
 }
 
-/// Checks a proof of a batch, and returns what it makes public.
+/// Checks a proof of a batch, and returns what it makes public. A proof whose polyseed derivation starts after round
+/// 1 is refused: it is checked with its segments, by `verify_with_segments`.
 pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, String> {
+    let (public, tail) = verify_migrations_tail(bytes, s)?;
+    if tail.is_some() {
+        return Err("a polyseed migration proved in segments: check it with its segments".into());
+    }
+    Ok(public)
+}
+
+/// Checks a proof of a batch: what it makes public, and the round and commitment its PBKDF2 tail starts from.
+pub fn verify_migrations_tail(bytes: &[u8], s: &Settings) -> Result<(BatchPublic, Option<(usize, [u32; 8])>), String> {
     if bytes.len() < HEAD || &bytes[..4] != MAGIC {
         return Err("not a migration proof".into());
     }
@@ -365,6 +415,24 @@ pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, Stri
         return Err("not a migration proof".into());
     }
     let logs = &bytes[HEAD..at];
+    let mut tail = None;
+    let mut at = at;
+    if present >> PBKDF2 & 1 == 1 {
+        if bytes.len() < at + 36 {
+            return Err("not a migration proof".into());
+        }
+        let from = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let c: [u32; 8] = core::array::from_fn(|i| u32::from_le_bytes(bytes[at + 4 + 4 * i..at + 8 + 4 * i].try_into().unwrap()));
+        if from == 0 || from > s.polyseed_rounds {
+            return Err("bad PBKDF2 start".into());
+        }
+        if from > 1 {
+            tail = Some((from, c));
+        } else if c != [0; 8] {
+            return Err("a commitment for a derivation from round 1".into());
+        }
+        at += 36;
+    }
     if logs.iter().any(|&l| !(8..=max_log_rows(lb) as u8).contains(&l)) {
         return Err("bad table height".into());
     }
@@ -385,13 +453,14 @@ pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, Stri
     }
     let (proof, _): (BatchProof<Config>, usize) =
         bincode::serde::decode_from_slice(&bytes[head..], bincode::config::standard()).map_err(|e| e.to_string())?;
-    let airs = airs(s, present, &public);
+    let pb = pbkdf2_table(s, tail);
+    let airs = airs(s, present, &public, &pb);
     let fixed = config_seeded(queries, lb, Some(SEED));
     let degrees: Vec<usize> = logs.iter().map(|&l| l as usize + 1).collect();
     let data = prover_data(&fixed, lb, present, &airs, &degrees)?;
     let config = config_seeded(queries, lb, None);
-    verify_batch(&config, &airs, &proof, &public_values(n, public_bytes), &data.common).map_err(|e| format!("{e:?}"))?;
-    Ok(public)
+    verify_batch(&config, &airs, &proof, &public_values(&airs, public_bytes), &data.common).map_err(|e| format!("{e:?}"))?;
+    Ok((public, tail))
 }
 
 #[allow(dead_code)]
