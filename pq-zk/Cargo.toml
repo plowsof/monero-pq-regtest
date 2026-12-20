@@ -2,5 +2,9 @@
 # built for SP1 by script/build.rs.
 [workspace]
 members = ["relation", "script"]
-exclude = ["program", "p3-transfer", "p3-migration", "blake2s-hash"]
+exclude = ["program", "p3-transfer", "p3-migration", "blake2s-hash", "patches"]
 resolver = "2"
+
+# p3-batch-stark with the quotient chunk counts kept in the common data
+[patch.crates-io]
+p3-batch-stark = { path = "patches/p3-batch-stark" }
