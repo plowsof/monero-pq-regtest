@@ -1,7 +1,9 @@
 //! pq-wallet: the post-quantum wallet of the proof of concept. Regtest only; the wallet file is not encrypted.
 //!
 //!   pq-wallet <file> new [--seed-derived HEX]   new wallet; from a legacy seed's seed_derived_bytes, or random
-//!   pq-wallet <file> address [--index J]        the wallet's address number J (default 0)
+//!   pq-wallet <file> address [--index J]        an address of the wallet; J is a UUID or a number, name:TEXT (a
+//!                                                named address), random, or account:N (a random address of
+//!                                                account N); default: the default address (Nil UUID)
 //!   pq-wallet <file> refresh | balance          scan the PQ outputs of the daemon
 //!   pq-wallet <file> migrate (--words "25 words" | --scheme S --seed-derived HEX | --keys SPEND VIEW
 //!                            | --spend-key SPEND VIEW)
@@ -127,7 +129,7 @@ fn keep(w: &mut WalletFile, keys: &Keys, s: Seen, o: jt::Opened, received: Optio
         key_image: hex::encode(keys.key_image(&tr::pq_leaf(&s.owner, &s.amount_c))),
         spent: false,
         origin: s.origin,
-        address_index: received.map(|j| j.to_string()),
+        address_index: received.map(jt::index::to_uuid),
     });
 }
 
@@ -213,6 +215,21 @@ fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
 fn balance(w: &WalletFile) -> (u64, usize) {
     let unspent: Vec<&Owned> = w.outputs.iter().filter(|o| !o.spent).collect();
     (unspent.iter().map(|o| o.amount).sum(), unspent.len())
+}
+
+/// An address index from the --index text (formats of jt::index).
+fn parse_index(t: &str) -> u128 {
+    let mut r = [0u8; 16];
+    r.copy_from_slice(&random32()[..16]);
+    if t == "random" {
+        jt::index::random(r)
+    } else if let Some(name) = t.strip_prefix("name:") {
+        jt::index::named(name).unwrap_or_else(|| die("a name is 1 to 15 printable ASCII characters"))
+    } else if let Some(n) = t.strip_prefix("account:") {
+        jt::index::accounted(n.parse().unwrap_or_else(|_| die("account:N takes a 32-bit number")), r)
+    } else {
+        jt::index::from_uuid(t).or_else(|| t.parse().ok()).unwrap_or_else(|| die("--index takes a UUID, a number, name:TEXT, random or account:N"))
+    }
 }
 
 fn opt<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -437,7 +454,8 @@ fn main() {
     let keys = keys(&h32(&w.master));
     match command {
         "address" => {
-            let j: u128 = opt(&args, "--index").map(|j| j.parse().unwrap_or_else(|_| die("--index takes a number"))).unwrap_or(0);
+            let j = opt(&args, "--index").map(parse_index).unwrap_or(jt::index::DEFAULT);
+            println!("index: {}", jt::index::to_uuid(j));
             println!("address: {}", address(&keys, j));
         }
         "refresh" | "balance" => {
