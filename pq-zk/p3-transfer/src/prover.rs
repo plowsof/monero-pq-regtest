@@ -6,7 +6,7 @@
 //! values do, so a node reads what was proved from the proof it checked.
 
 
-use p3_challenger::{HashChallenger, SerializingChallenger32};
+use pq_blake2s_hash::challenger::Blake2sChallenger;
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
 use p3_field::extension::BinomialExtensionField;
@@ -37,7 +37,8 @@ type FieldHash = SerializingHasher<Blake2sHash>;
 type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
 type Dft = Radix2DitParallel<F>;
 type Mmcs = MerkleTreeHidingMmcs<F, u8, FieldHash, Compress, StdRng, 2, 32, 4>;
-type Challenger = SerializingChallenger32<F, HashChallenger<u8, Blake2sHash, 32>>;
+// field elements sampled as 24 bytes mod p, so a recursion circuit can follow the transcript
+type Challenger = Blake2sChallenger<F>;
 pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
 
 pub const MAGIC: &[u8; 4] = b"PQP3";
@@ -108,7 +109,7 @@ pub fn config_full(t: &Tuning, seed: Option<u64>) -> Config {
         query_proof_of_work_bits: t.pow_bits,
         mmcs: ExtensionMmcs::new(mmcs.clone()),
     };
-    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, RANDOM_CODEWORDS, rng()), Challenger::from_hasher(Vec::new(), Blake2sHash))
+    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, RANDOM_CODEWORDS, rng()), Challenger::new(Vec::new()))
 }
 
 pub fn config() -> Config {

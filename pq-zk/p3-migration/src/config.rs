@@ -3,7 +3,7 @@
 //! larger one gives a smaller proof and needs more memory. The queries follow from the blowup and the grinding, so
 //! every choice keeps the same security.
 
-use p3_challenger::{HashChallenger, SerializingChallenger32};
+use pq_blake2s_hash::challenger::Blake2sChallenger;
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
 use p3_field::extension::BinomialExtensionField;
@@ -25,7 +25,8 @@ type FieldHash = SerializingHasher<Blake2sHash>;
 type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
 type Dft = Radix2DitParallel<F>;
 type Mmcs = MerkleTreeHidingMmcs<F, u8, FieldHash, Compress, StdRng, 2, 32, 4>;
-type Challenger = SerializingChallenger32<F, HashChallenger<u8, Blake2sHash, 32>>;
+// field elements sampled as 24 bytes mod p, so a recursion circuit can follow the transcript
+type Challenger = Blake2sChallenger<F>;
 pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
 
 /// Bits of security the queries and grinding give together: 2 bits a query at blowup 16 (log2(blowup) / 2 in the
@@ -83,7 +84,7 @@ pub fn config_seeded(queries: usize, log_blowup: usize, seed: Option<u64>) -> Co
         query_proof_of_work_bits: pow_bits(),
         mmcs: ExtensionMmcs::new(mmcs.clone()),
     };
-    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, 8, rng()), Challenger::from_hasher(Vec::new(), Blake2sHash))
+    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, 8, rng()), Challenger::new(Vec::new()))
 }
 
 pub fn config() -> Config {

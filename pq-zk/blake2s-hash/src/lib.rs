@@ -4,6 +4,7 @@
 //! only the speed changes.
 
 mod avx2;
+pub mod challenger;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
