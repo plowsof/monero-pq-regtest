@@ -58,8 +58,17 @@ pub fn prove_with(
     inner: &[SP1ProofWithPublicValues],
 ) -> Result<(Vec<u8>, GuestPublic, ProveStats), String> {
     if mode == "dedicated" {
-        let GuestInput::Transfer(t) = input else { return Err("the dedicated prover proves transfers only".into()) };
-        return prove_dedicated(t);
+        return match input {
+            GuestInput::Transfer(t) => prove_dedicated(t),
+            GuestInput::Migration(m) => {
+                // a batch of one bound to no notes: pq-verify reads it back as one migration
+                let (bytes, public, stats) = prove_migrations(&pq_relation::MigrationBatch { inputs: vec![m.clone()], notes_hash: [0; 32] })?;
+                let GuestPublic::MigrationBatch(mut b) = public else { unreachable!() };
+                Ok((bytes, GuestPublic::Migration(b.items.remove(0)), stats))
+            }
+            GuestInput::MigrationBatch(b) => prove_migrations(b),
+            GuestInput::Aggregate(_) => Err("the dedicated provers do not aggregate".into()),
+        };
     }
     if mode != "core" && mode != "compressed" {
         return Err(format!("mode must be dedicated, core or compressed (STARKs only), not {mode}"));
@@ -142,6 +151,26 @@ fn prove_dedicated(t: &pq_relation::transfer::Transfer) -> Result<(Vec<u8>, Gues
     let proved = p3::prover::verify(&bytes).map_err(|e| format!("the new proof does not verify: {e}"))?;
     stats.verify_ms = start.elapsed().as_millis();
     if GuestPublic::Transfer(proved) != public {
+        return Err("the proof is for another statement".into());
+    }
+    stats.proof_bytes = bytes.len();
+    stats.raw_bytes = bytes.len();
+    Ok((bytes, public, stats))
+}
+
+/// Migrations proved with our own STARK (BLAKE2s, 128 bits): one proof for the whole batch.
+fn prove_migrations(b: &pq_relation::MigrationBatch) -> Result<(Vec<u8>, GuestPublic, ProveStats), String> {
+    use pq_p3_migration::prover as mp;
+    let public = pq_relation::guest(&GuestInput::MigrationBatch(b.clone())).map_err(|e| format!("the relation does not hold: {e}"))?;
+    let settings = mp::Settings::default();
+    let mut stats = ProveStats::default();
+    let start = std::time::Instant::now();
+    let bytes = mp::prove_migrations(b, &settings)?;
+    stats.prove_ms = start.elapsed().as_millis();
+    let start = std::time::Instant::now();
+    let proved = mp::verify_migrations(&bytes, &settings).map_err(|e| format!("the new proof does not verify: {e}"))?;
+    stats.verify_ms = start.elapsed().as_millis();
+    if GuestPublic::MigrationBatch(proved) != public {
         return Err("the proof is for another statement".into());
     }
     stats.proof_bytes = bytes.len();

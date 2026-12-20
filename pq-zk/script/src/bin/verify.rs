@@ -84,6 +84,24 @@ fn main() {
         }
         return;
     }
+    // migrations proved with our own STARK
+    if file.starts_with(pq_p3_migration::prover::MAGIC) {
+        let start = std::time::Instant::now();
+        let public = pq_p3_migration::prover::verify_migrations(&file, &pq_p3_migration::prover::Settings::default())
+            .unwrap_or_else(|e| fail(e));
+        let ms = start.elapsed().as_millis();
+        // one migration bound to no notes is what pq-prove makes: the line of one migration
+        let public = if public.items.len() == 1 && public.notes_hash == [0; 32] {
+            GuestPublic::Migration(public.items[0].clone())
+        } else {
+            GuestPublic::MigrationBatch(public)
+        };
+        match line(&public) {
+            Some(l) => println!("{l} {ms}"),
+            None => fail("public values of an unknown shape".into()),
+        }
+        return;
+    }
     let proof = pq_zk_tools::proof_from_bytes(&file).unwrap_or_else(|e| fail(format!("cannot read the proof: {e}")));
     let public = proof.public_values.to_vec();
     let start = std::time::Instant::now();

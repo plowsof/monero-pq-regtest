@@ -337,6 +337,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake2s_simd"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2380c0236432f7b22a70229df30f218f5293870c056beb76f5ca068e3273a366"
+dependencies = [
+ "arrayvec",
+ "constant_time_eq 0.4.2",
+]
+
+[[package]]
 name = "blake3"
 version = "1.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1451,6 +1461,8 @@ version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
+ "allocator-api2",
+ "equivalent",
  "foldhash 0.2.0",
 ]
 
@@ -2411,6 +2423,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "p3-batch-stark"
+version = "0.9.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d07e21283453e50263631faf8376c1c402501b376110ab7ebb7b32489e9aaf1f"
+dependencies = [
+ "hashbrown 0.17.2",
+ "p3-air 0.9.0-rc.2",
+ "p3-challenger 0.9.0-rc.2",
+ "p3-commit 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-lookup",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-uni-stark 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "p3-bn254-fr"
 version = "0.4.3-succinct"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2621,6 +2654,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "p3-keccak-air"
+version = "0.9.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94a7df88a38fce5ab2d1cf59a7c2056b1de1694441361393f44257b116f46a5b"
+dependencies = [
+ "p3-air 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
+ "rand 0.10.5",
+ "tracing",
+]
+
+[[package]]
 name = "p3-koala-bear"
 version = "0.4.3-succinct"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2650,6 +2698,24 @@ dependencies = [
  "p3-poseidon2 0.9.0-rc.2",
  "p3-symmetric 0.9.0-rc.2",
  "rand 0.10.5",
+]
+
+[[package]]
+name = "p3-lookup"
+version = "0.9.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5cf7a5d1035ccb913b8600f7784d600dc05ced8af19116b77e64fa4adef8139"
+dependencies = [
+ "hashbrown 0.17.2",
+ "itertools 0.15.0",
+ "num-bigint 0.5.1",
+ "p3-air 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-maybe-rayon 0.9.0-rc.2",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -3110,6 +3176,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-blake2s-hash"
+version = "0.1.0"
+dependencies = [
+ "blake2s_simd",
+ "p3-symmetric 0.9.0-rc.2",
+]
+
+[[package]]
+name = "pq-p3-migration"
+version = "0.1.0"
+dependencies = [
+ "bincode 2.0.1",
+ "blake2",
+ "keccak 0.1.6",
+ "num-bigint 0.4.8",
+ "num-traits",
+ "p3-air 0.9.0-rc.2",
+ "p3-batch-stark",
+ "p3-challenger 0.9.0-rc.2",
+ "p3-commit 0.9.0-rc.2",
+ "p3-dft 0.9.0-rc.2",
+ "p3-field 0.9.0-rc.2",
+ "p3-fri 0.9.0-rc.2",
+ "p3-keccak-air 0.9.0-rc.2",
+ "p3-koala-bear 0.9.0-rc.2",
+ "p3-lookup",
+ "p3-matrix 0.9.0-rc.2",
+ "p3-merkle-tree 0.9.0-rc.2",
+ "p3-symmetric 0.9.0-rc.2",
+ "p3-uni-stark 0.9.0-rc.2",
+ "p3-util 0.9.0-rc.2",
+ "pq-blake2s-air",
+ "pq-blake2s-hash",
+ "pq-relation",
+ "rand 0.10.5",
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "pq-p3-transfer"
 version = "0.1.0"
 dependencies = [
@@ -3127,6 +3233,7 @@ dependencies = [
  "p3-symmetric 0.9.0-rc.2",
  "p3-uni-stark 0.9.0-rc.2",
  "pq-blake2s-air",
+ "pq-blake2s-hash",
  "pq-relation",
  "rand 0.10.5",
  "serde",
@@ -3160,6 +3267,7 @@ dependencies = [
  "curve25519-dalek",
  "hex",
  "ml-kem",
+ "pq-p3-migration",
  "pq-p3-transfer",
  "pq-relation",
  "serde",
@@ -4162,7 +4270,7 @@ version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "412d09928af74ea4fef23e30614e75bb945b7ba2d31ea5e7f57c1e8a524f4772"
 dependencies = [
- "p3-keccak-air",
+ "p3-keccak-air 0.4.3-succinct",
 ]
 
 [[package]]

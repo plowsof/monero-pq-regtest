@@ -1,12 +1,13 @@
-//! pq-prove <witness.json> <proof file> [core|compressed]: makes the STARK proof of one migration (the witness JSON
-//! of pq_build_witness). Prints cycles, prove time, proof size and verify time, as key: value lines.
+//! pq-prove <witness.json> <proof file> [dedicated|core|compressed]: makes the STARK proof of one migration from the
+//! witness JSON of pq_build_witness. dedicated, the default, is our BLAKE2s STARK; core and compressed are SP1.
+//! Prints cycles, prove time, proof size and verify time, as key: value lines.
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 || args.len() > 4 {
-        eprintln!("usage: pq-prove <witness.json> <proof file> [core|compressed]");
+        eprintln!("usage: pq-prove <witness.json> <proof file> [dedicated|core|compressed]");
         std::process::exit(2);
     }
-    let mode = args.get(3).map(String::as_str).unwrap_or("compressed");
+    let mode = args.get(3).map(String::as_str).unwrap_or("dedicated");
     let input = pq_zk_tools::read_input(&args[1]).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1)

@@ -12,7 +12,7 @@
 //!                                                prove (STARK) and submit a PQ transfer
 //!   migrate and transfer: --save-request FILE keeps the request; with --no-submit it is only saved (for
 //!   pq-aggregate, which proves many requests as one)
-//! Options: --daemon http://127.0.0.1:28081 (the unrestricted RPC port), --mode compressed|core (migrations),
+//! Options: --daemon http://127.0.0.1:28081 (the unrestricted RPC port), --mode dedicated|compressed|core (migrations; dedicated: our BLAKE2s STARK, the default),
 //! --transfer-mode dedicated|compressed|core (transfers; dedicated: the Plonky3 STARK, zero-knowledge).
 //!
 //! Keys, addresses and notes: pq_zk_tools::jamtis (laid out as in Jamtis: key tiers, xmrq addresses with encrypted
@@ -420,7 +420,7 @@ fn main() {
     }
     let (path, command) = (&args[1], args[2].as_str());
     let daemon = opt(&args, "--daemon").unwrap_or("http://127.0.0.1:28081").to_string();
-    let mode = opt(&args, "--mode").unwrap_or("compressed").to_string();
+    let mode = opt(&args, "--mode").unwrap_or("dedicated").to_string();
     if command == "new" {
         if std::path::Path::new(path).exists() {
             die(format!("{path} exists"));
