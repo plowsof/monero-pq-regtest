@@ -605,6 +605,15 @@ fn path0_input() -> pq_relation::Input {
 
 #[test]
 fn a_spend_key_migration_proves_and_verifies() {
+    // PQM_TRACE=1: Plonky3's timing tree on stderr
+    if std::env::var("PQM_TRACE").is_ok() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let _ = tracing::subscriber::set_global_default(
+            tracing_subscriber::Registry::default()
+                .with(tracing_subscriber::EnvFilter::new("info"))
+                .with(tracing_forest::ForestLayer::default()),
+        );
+    }
     let input = path0_input();
     let start = std::time::Instant::now();
     let proof = crate::prover::prove(&input).unwrap();

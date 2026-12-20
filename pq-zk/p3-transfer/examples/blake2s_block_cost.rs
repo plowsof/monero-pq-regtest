@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed};
 use pq_p3_transfer::blake2s_table::Blake2sTableAir;
-use pq_p3_transfer::prover::{config_full as config, Tuning, COMPRESSIONS};
+use pq_p3_transfer::prover::{config_full as config, Tuning, COMPRESSIONS, COUNTING};
 use pq_p3_transfer::{public_values, sample, TransferAir};
 
 fn size<T: serde::Serialize>(p: &T) -> usize {
@@ -31,6 +31,7 @@ fn main() {
     let t0 = Instant::now();
     let proof = prove_with_preprocessed(&c, &air, t.trace(air.rows()), &pv, Some(&pre)).unwrap();
     let tx_prove = t0.elapsed().as_secs_f64();
+    COUNTING.store(true, Ordering::Relaxed);
     COMPRESSIONS.store(0, Ordering::Relaxed);
     verify_with_preprocessed(&c, &air, &proof, &pv, Some(&vk)).unwrap();
     let per_tx = COMPRESSIONS.load(Ordering::Relaxed) as usize;

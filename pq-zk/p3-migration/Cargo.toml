@@ -9,6 +9,7 @@ description = "Legacy output migration as a Plonky3 multi-table STARK with BLAKE
 [dependencies]
 bincode = { version = "2", features = ["serde"] }
 blake2 = "0.10.6"
+pq-blake2s-hash = { path = "../blake2s-hash" }
 num-bigint = "0.4"
 num-traits = "0.2"
 p3-air = "0.9.0-rc.2"
@@ -40,6 +41,9 @@ hmac = "0.12"
 k256 = { version = "=0.13.4", default-features = false, features = ["arithmetic"] }
 curve25519-dalek = "4"
 tiny-keccak = { version = "2", features = ["keccak"] }
+tracing-forest = { version = "0.3", features = ["ansi", "smallvec"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.release]
 debug = false

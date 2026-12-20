@@ -9,6 +9,7 @@ description = "PQ transfer relation as a dedicated Plonky3 STARK (BLAKE2s over K
 [dependencies]
 pq-blake2s-air = { path = "../blake2s-air" }
 blake2 = "0.10.6"
+pq-blake2s-hash = { path = "../blake2s-hash" }
 pq-relation = { path = "../relation" }
 p3-air = "0.9.0-rc.2"
 p3-challenger = "0.9.0-rc.2"

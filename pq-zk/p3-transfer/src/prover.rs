@@ -5,16 +5,14 @@
 //! (`TransferPublic::to_bytes`), then the STARK (bincode). The statement travels with the proof, as SP1's public
 //! values do, so a node reads what was proved from the proof it checked.
 
-use core::sync::atomic::{AtomicU64, Ordering};
 
-use blake2::{Blake2s256, Digest as _};
 use p3_challenger::{HashChallenger, SerializingChallenger32};
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
 use p3_field::extension::BinomialExtensionField;
 use p3_fri::{FriParameters, HidingFriPcs};
 use p3_merkle_tree::MerkleTreeHidingMmcs;
-use p3_symmetric::{CompressionFunctionFromHasher, CryptographicHasher, SerializingHasher};
+use p3_symmetric::{CompressionFunctionFromHasher, SerializingHasher};
 use p3_uni_stark::{
     prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed, Com, PreprocessedVerifierKey, Proof, StarkConfig,
 };
@@ -26,41 +24,14 @@ use crate::{public_values, Transfer, TransferAir, F};
 
 #[cfg(not(feature = "d8"))]
 type Challenge = BinomialExtensionField<F, 4>;
-/// Degree 8 (about 2^248): 128 bits proven with 58 queries (bench/soundness.py).
+/// Degree 8 (about 2^248): 131 bits with 52 queries and 28 bits of grinding (bench/soundness.py).
 #[cfg(feature = "d8")]
 type Challenge = BinomialExtensionField<F, 8>;
 
 /// BLAKE2s-256 over bytes (unkeyed, no salt or personalization): hashes the Merkle leaves, compresses two digests
 /// into one (64 bytes, a single compression) and runs the Fiat-Shamir transcript. 32-byte digests give 128 bits
-/// against collisions.
-#[derive(Copy, Clone, Debug, Default)]
-pub struct Blake2sHash;
-
-/// BLAKE2s compressions done so far (64 bytes each, at least one a hash): what a verifier inside a block proof
-/// would have to prove.
-pub static COMPRESSIONS: AtomicU64 = AtomicU64::new(0);
-
-fn count(bytes: usize) {
-    COMPRESSIONS.fetch_add(bytes.div_ceil(64).max(1) as u64, Ordering::Relaxed);
-}
-
-impl CryptographicHasher<u8, [u8; 32]> for Blake2sHash {
-    fn hash_iter<I: IntoIterator<Item = u8>>(&self, input: I) -> [u8; 32] {
-        let bytes: Vec<u8> = input.into_iter().collect();
-        count(bytes.len());
-        Blake2s256::digest(&bytes).into()
-    }
-    fn hash_iter_slices<'a, I: IntoIterator<Item = &'a [u8]>>(&self, input: I) -> [u8; 32] {
-        let mut h = Blake2s256::new();
-        let mut n = 0;
-        for s in input {
-            n += s.len();
-            h.update(s);
-        }
-        count(n);
-        h.finalize().into()
-    }
-}
+/// against collisions. Eight messages are hashed at once with AVX2; `COUNTING` turns on the compression count.
+pub use pq_blake2s_hash::{Blake2sHash, COMPRESSIONS, COUNTING};
 
 type FieldHash = SerializingHasher<Blake2sHash>;
 type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
@@ -70,7 +41,7 @@ type Challenger = SerializingChallenger32<F, HashChallenger<u8, Blake2sHash, 32>
 pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
 
 pub const MAGIC: &[u8; 4] = b"PQP3";
-/// Settings: blowup 16, 58 queries, 16 bits of grinding, challenges from KoalaBear^8 (feature d8): 131 bits proven
+/// Settings: blowup 16, 52 queries, 28 bits of grinding, challenges from KoalaBear^8 (feature d8): 131 bits proven
 /// (BCIKS20, Johnson regime; bench/soundness.py). Without d8 the challenge field (about 2^124) is too small for that.
 #[cfg(not(any(feature = "blowup64", feature = "blowup256")))]
 pub const LOG_BLOWUP: usize = 4;
@@ -80,13 +51,14 @@ pub const LOG_BLOWUP: usize = 6;
 pub const LOG_BLOWUP: usize = 8;
 #[cfg(not(feature = "d8"))]
 pub const QUERIES: usize = 56;
+// ceil(2 (131 - POW_BITS) / LOG_BLOWUP)
 #[cfg(all(feature = "d8", not(any(feature = "blowup64", feature = "blowup256"))))]
-pub const QUERIES: usize = 58;
+pub const QUERIES: usize = 52;
 #[cfg(feature = "blowup64")]
-pub const QUERIES: usize = 38;
+pub const QUERIES: usize = 35;
 #[cfg(all(feature = "blowup256", not(feature = "blowup64")))]
-pub const QUERIES: usize = 29;
-pub const POW_BITS: usize = 16;
+pub const QUERIES: usize = 26;
+pub const POW_BITS: usize = 28;
 /// Random codewords that hide the trace: at least the extension degree.
 #[cfg(not(feature = "d8"))]
 const RANDOM_CODEWORDS: usize = 4;

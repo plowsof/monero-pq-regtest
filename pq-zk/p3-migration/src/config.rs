@@ -3,7 +3,6 @@
 //! larger one gives a smaller proof and needs more memory. The queries follow from the blowup and the grinding, so
 //! every choice keeps the same security.
 
-use blake2::{Blake2s256, Digest as _};
 use p3_challenger::{HashChallenger, SerializingChallenger32};
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
@@ -11,7 +10,7 @@ use p3_field::extension::BinomialExtensionField;
 use p3_fri::{FriParameters, HidingFriPcs};
 use p3_koala_bear::KoalaBear;
 use p3_merkle_tree::MerkleTreeHidingMmcs;
-use p3_symmetric::{CompressionFunctionFromHasher, CryptographicHasher, SerializingHasher};
+use p3_symmetric::{CompressionFunctionFromHasher, SerializingHasher};
 use p3_uni_stark::StarkConfig;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -19,22 +18,8 @@ use rand::SeedableRng;
 pub type F = KoalaBear;
 pub type Challenge = BinomialExtensionField<F, 8>;
 
-#[derive(Copy, Clone, Debug, Default)]
-pub struct Blake2sHash;
-
-impl CryptographicHasher<u8, [u8; 32]> for Blake2sHash {
-    fn hash_iter<I: IntoIterator<Item = u8>>(&self, input: I) -> [u8; 32] {
-        let bytes: Vec<u8> = input.into_iter().collect();
-        Blake2s256::digest(&bytes).into()
-    }
-    fn hash_iter_slices<'a, I: IntoIterator<Item = &'a [u8]>>(&self, input: I) -> [u8; 32] {
-        let mut h = Blake2s256::new();
-        for s in input {
-            h.update(s);
-        }
-        h.finalize().into()
-    }
-}
+/// BLAKE2s-256, eight messages at once with AVX2.
+pub use pq_blake2s_hash::Blake2sHash;
 
 type FieldHash = SerializingHasher<Blake2sHash>;
 type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
