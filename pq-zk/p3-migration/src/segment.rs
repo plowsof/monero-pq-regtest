@@ -270,3 +270,62 @@ pub fn verify_with_segments(proof: &[u8], segments: &[Vec<u8>], s: &Settings) ->
     }
     Ok(public)
 }
+
+pub const BUNDLE_MAGIC: &[u8; 4] = b"PQMB";
+
+/// Segments and their migration proof as one blob: magic, the segment count, each segment's length and bytes, then
+/// the migration proof.
+pub fn bundle(segments: &[Vec<u8>], proof: &[u8]) -> Vec<u8> {
+    let mut out = BUNDLE_MAGIC.to_vec();
+    out.extend((segments.len() as u32).to_le_bytes());
+    for s in segments {
+        out.extend((s.len() as u32).to_le_bytes());
+        out.extend(s);
+    }
+    out.extend(proof);
+    out
+}
+
+/// The segments and the migration proof of a bundle.
+pub fn unbundle(bytes: &[u8]) -> Result<(Vec<Vec<u8>>, &[u8]), String> {
+    if bytes.len() < 8 || &bytes[..4] != BUNDLE_MAGIC {
+        return Err("not a bundle".into());
+    }
+    let n = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    // a derivation has at most one segment a round
+    if n == 0 || n > pbkdf2::POLYSEED_ROUNDS {
+        return Err("bad segment count".into());
+    }
+    let mut at = 8;
+    let mut segments = Vec::with_capacity(n.min(64));
+    for _ in 0..n {
+        if bytes.len() < at + 4 {
+            return Err("bundle cut short".into());
+        }
+        let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        at += 4;
+        if bytes.len() < at + len {
+            return Err("bundle cut short".into());
+        }
+        segments.push(bytes[at..at + len].to_vec());
+        at += len;
+    }
+    Ok((segments, &bytes[at..]))
+}
+
+/// Checks a bundle, or a plain migration proof, and returns what it makes public.
+pub fn verify_any(bytes: &[u8], s: &Settings) -> Result<pq_relation::BatchPublic, String> {
+    if bytes.starts_with(BUNDLE_MAGIC) {
+        let (segments, proof) = unbundle(bytes)?;
+        verify_with_segments(proof, &segments, s)
+    } else {
+        crate::prover::verify_migrations(bytes, s)
+    }
+}
+
+/// Proves `batch` as one blob: a plain migration proof, or a bundle when its polyseed derivation is split into
+/// segments of `piece` rounds.
+pub fn prove_any(batch: &pq_relation::MigrationBatch, s: &Settings, piece: usize) -> Result<Vec<u8>, String> {
+    let (segments, proof) = prove_batch_in_segments(batch, s, piece)?;
+    Ok(if segments.is_empty() { proof } else { bundle(&segments, &proof) })
+}

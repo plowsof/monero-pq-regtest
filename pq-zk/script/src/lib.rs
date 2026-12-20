@@ -165,10 +165,12 @@ fn prove_migrations(b: &pq_relation::MigrationBatch) -> Result<(Vec<u8>, GuestPu
     let settings = mp::Settings::default();
     let mut stats = ProveStats::default();
     let start = std::time::Instant::now();
-    let bytes = mp::prove_migrations(b, &settings)?;
+    // a polyseed derivation in segments of PQ_POLYSEED_PIECE rounds (default 500: about 14 GB of memory), bundled
+    let piece = std::env::var("PQ_POLYSEED_PIECE").ok().and_then(|v| v.parse().ok()).unwrap_or(500);
+    let bytes = pq_p3_migration::segment::prove_any(b, &settings, piece)?;
     stats.prove_ms = start.elapsed().as_millis();
     let start = std::time::Instant::now();
-    let proved = mp::verify_migrations(&bytes, &settings).map_err(|e| format!("the new proof does not verify: {e}"))?;
+    let proved = pq_p3_migration::segment::verify_any(&bytes, &settings).map_err(|e| format!("the new proof does not verify: {e}"))?;
     stats.verify_ms = start.elapsed().as_millis();
     if GuestPublic::MigrationBatch(proved) != public {
         return Err("the proof is for another statement".into());

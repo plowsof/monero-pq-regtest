@@ -85,9 +85,10 @@ fn main() {
         return;
     }
     // migrations proved with our own STARK
-    if file.starts_with(pq_p3_migration::prover::MAGIC) {
+    // migrations proved with our own STARK; a polyseed derivation may come in segments, bundled with the proof
+    if file.starts_with(pq_p3_migration::prover::MAGIC) || file.starts_with(pq_p3_migration::segment::BUNDLE_MAGIC) {
         let start = std::time::Instant::now();
-        let public = pq_p3_migration::prover::verify_migrations(&file, &pq_p3_migration::prover::Settings::default())
+        let public = pq_p3_migration::segment::verify_any(&file, &pq_p3_migration::prover::Settings::default())
             .unwrap_or_else(|e| fail(e));
         let ms = start.elapsed().as_millis();
         // one migration bound to no notes is what pq-prove makes: the line of one migration

@@ -1026,6 +1026,11 @@ fn a_polyseed_migration_in_segments_proves_and_verifies() {
     let mut bad = segs[0].clone();
     bad[60] ^= 1;
     assert!(verify_with_segments(&proof, &[bad, segs[1].clone()], &s).is_err());
+    // as one bundle
+    let b = crate::segment::bundle(&segs, &proof);
+    assert_eq!(crate::segment::verify_any(&b, &s).unwrap(), pv);
+    assert!(crate::segment::verify_any(&b[..b.len() - 1], &s).is_err());
+    assert!(crate::segment::verify_any(&crate::segment::bundle(&segs[..1], &proof), &s).is_err());
     // segments of another derivation (another seed) do not chain into this proof
     let other = scan_input(Scan { path: 2, scheme: kdf::POLYSEED, aux: false, long: false, index: 3, sub: (0, 1), rounds });
     let (osegs, _) = prove_batch_in_segments(&pq_relation::MigrationBatch { inputs: vec![other], notes_hash: [0; 32] }, &s, 16).unwrap();
