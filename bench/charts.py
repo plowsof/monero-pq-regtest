@@ -165,10 +165,12 @@ def chain_growth():
     plt.close(fig)
 
 
-# BLAKE2s everywhere, no Poseidon. A 1 in -> 2 out transfer as monerod took it in the full regtest test with real
-# proofs (blake2s-e2e.txt): 426,698 and 427,690 bytes, proof and notes included. Kept with the outputs when the proof
-# is folded away: the notes and the statement (six 32-byte values, the fee, the 32-byte root: 232 B).
-B2_TX, B2_STATEMENT = (426698 + 427690) / 2, 6 * 32 + 8 + 32
+# BLAKE2s everywhere, no Poseidon. A 1 in -> 2 out transfer in the full regtest test with real proofs at 24 bits of
+# grinding (e2e-polyseed-bundle.txt): proofs of 398,460 and 399,804 bytes, plus the notes (1,158 B) and the
+# statement. Kept with the outputs when the proof is folded away: the notes and the statement (six 32-byte values,
+# the fee, the 32-byte root: 232 B).
+B2_STATEMENT = 6 * 32 + 8 + 32
+B2_TX = (398460 + 399804) / 2 + 1158 + B2_STATEMENT
 # FCMP++ and Carrot, 1 in -> 2 out: 6,233 B at 4 layers plus 1,024 B for the 6 layers mainnet needs (fcmp-sizes.sh).
 FCMP_TX = 6233 + 1024
 # BLAKE2s recursion is not built. Block proof: the table that does one transaction proof's 9,447 checking
@@ -215,7 +217,7 @@ def chain_growth_blake2s():
     fig.text(0.012, 0.905, "Log scale. FCMP-PQ = STARK membership + Jamtis-383 wallet with X-Wing. Solid: measured.\nDashed: BLAKE2s block "
              "and day proofs are not built yet: 600 KB a block, 1 MB a day assumed; notes and statement measured.", fontsize=10, color=TEXT2, va="top")
     fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. All 1 in -> 2 out.\n"
-             "FCMP-PQ: 427 KB a transaction as monerod took it (blake2s-e2e.txt). FCMP++: fcmp-sizes.txt;\n"
+             "FCMP-PQ: 400 KB a transaction, proof, notes and statement (e2e-polyseed-bundle.txt). FCMP++: fcmp-sizes.txt;\n"
              "on 383-bit curves: membership proof built and measured, the rest counted at 48 B an element (fcmp383.txt).", fontsize=8.5, color=TEXT2)
     fig.subplots_adjust(left=0.1, right=0.53, top=0.84, bottom=0.15)
     fig.savefig(os.path.join(OUT, "chain-growth-blake2s.png"), facecolor="white")
