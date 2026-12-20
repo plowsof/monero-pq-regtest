@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The whole PQ proof of concept on a local regtest chain, with real STARK proofs (SP1, compressed by default):
-# legacy wallets of every seed scheme -> migrations (path 3 seed, path 2 keys, path 1 spend key with its delay) ->
+# The whole PQ proof of concept on a local regtest chain, with real STARK proofs (our BLAKE2s STARKs by default;
+# PQ_PROVE_MODE=compressed for SP1): legacy wallets of every seed scheme -> migrations (path 3 seed, path 2 keys, path 1 spend key with its delay) ->
 # PQ transfers between two PQ wallets -> replay, tampering, rollback, restart. Writes the costs to a results file.
 #
 # PQ_ZK_QUICK=1 stops after the execute-only checks, before any proof.
@@ -11,7 +11,7 @@ set -euo pipefail
 BIN=$(cd "$1" && pwd)
 ZK=$(cd "$2" && pwd)
 RESULTS=$3
-MODE=${PQ_PROVE_MODE:-compressed}
+MODE=${PQ_PROVE_MODE:-dedicated}
 DATA=$(mktemp -d)
 P=28921
 WP=28925
@@ -78,7 +78,7 @@ tx_row() { # name
 }
 
 {
-  echo "PQ proof of concept with SP1 STARK proofs ($MODE), $(date -u +%F), $(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM"
+  echo "PQ proof of concept, migration proofs: $MODE, $(date -u +%F), $(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM"
   echo
 } > "$RESULTS"
 row "proof" "cycles" "exec ms" "prove s" "peak GB" "proof (zstd)" "raw bytes"
@@ -127,8 +127,8 @@ fi
 for s in polyseed cake trezor mymonero ledger; do
   K=${SK[$s]}
   R=$(d pq_build_witness "{\"path\":\"seed\",\"scheme\":\"$s\",\"seed_derived\":\"$(g seed_derived "$K")\",\"spend_secret_key\":\"$(g sk_spend "$K")\",\"view_secret_key\":\"$(g sk_view "$K")\"}")
-  jq -r '.result.migrations[0].witness_json // empty' <<<"$R" > "$DATA/$s.json"
-  [ -s "$DATA/$s.json" ] || { echo "$R"; fail "no $s witness"; }
+  jq -j '.result.migrations[0].witness_json // empty' <<<"$R" > "$DATA/$s.json"
+  [ -s "$DATA/$s.json" ] || { jq -c '.result.migrations[0] | del(.witness_json)' <<<"$R" 2>/dev/null || echo "$R"; fail "no $s witness"; }
   E=$("$ZK/pq-exec" "$DATA/$s.json") || fail "pq-exec $s"
   row "path 3 seed, $s, coinbase (execute only)" "$(g cycles "$E")" "$(g execute_ms "$E")" - - - -
 done
@@ -241,7 +241,7 @@ ok "transfer 2 submitted again after the rollback: accepted"
 
 # one proof for many (what a block producer would do): two PQ transfers to Carol and the migration of two more of
 # X's outputs to Dave, each proved and saved, not submitted; then pq-aggregate proves all three in one STARK
-# (an aggregate takes SP1 proofs, so its transfers are made with SP1; the transfers above use the dedicated STARK)
+# (an aggregate takes SP1 proofs, so its transfers and its migration are made with SP1; recursion replaces this)
 CAROL=$(g address "$(pqw carol address)")
 pqw dave new >/dev/null
 C0=$(bal carol)
@@ -254,7 +254,7 @@ X2_KIS=$(d pq_build_witness "{\"path\":\"spend_key_and_view_key\",\"spend_secret
   | jq -r --arg used "$X_KIS" '($used | split(",")) as $u
       | [.result.migrations[] | select(.accepted) | .key_image | select(IN($u[]) | not)][0:2] | join(",")')
 [ "$(tr ',' '\n' <<<"$X2_KIS" | grep -c .)" = 2 ] || fail "X has no 2 outputs left that are not migrated yet"
-timed agg_mig pqw dave migrate --keys "$(g sk_spend "$X")" "$(g sk_view "$X")" --only "$X2_KIS" --save-request "$DATA/agg3.req" --no-submit
+MODE=compressed timed agg_mig pqw dave migrate --keys "$(g sk_spend "$X")" "$(g sk_view "$X")" --only "$X2_KIS" --save-request "$DATA/agg3.req" --no-submit
 [ "$(bal carol)" = "$C0" ] && [ "$(bal alice)" = "$A2" ] || fail "a saved (not submitted) proof changed a balance"
 # PQ_KEEP_REQUESTS=<dir>: keep the saved requests (bench/agg-scaling.sh aggregates copies of one)
 [ -n "${PQ_KEEP_REQUESTS:-}" ] && cp "$DATA"/agg[123].req "$PQ_KEEP_REQUESTS"/

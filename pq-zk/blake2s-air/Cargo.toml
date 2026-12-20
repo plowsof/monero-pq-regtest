@@ -1,0 +1,20 @@
+[package]
+name = "pq-blake2s-air"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "BLAKE2s compression as a Plonky3 AIR, adapted from p3-blake3-air"
+
+[workspace]
+
+[dependencies]
+itertools = "0.14"
+p3-air = "0.9.0-rc.2"
+p3-field = "0.9.0-rc.2"
+p3-matrix = "0.9.0-rc.2"
+p3-maybe-rayon = { version = "0.9.0-rc.2", features = ["parallel"] }
+tracing = "0.1"
+
+[dev-dependencies]
+p3-koala-bear = "0.9.0-rc.2"
+blake2 = "0.10.6"

@@ -1,0 +1,160 @@
+# Batched migration STARK proofs, 64-CPU Xeon E5-2683 v4 box (cgroup quota ~31 CPUs), 19 Dec 2026
+Model name:                              Intel(R) Xeon(R) CPU E5-2683 v4 @ 2.10GHz
+threads 64
+## 3 spend key
+test tests::a_batch_of_migrations_proves_and_verifies ... batch: 3 migrations, 16008681 bytes, proved in 37.245984971s, checked in 16.607983458s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 102.24s
+
+peak memory 10832480 KB, wall 102.32 s
+## mixed 8
+test tests::a_mixed_batch_proves_and_verifies ... mixed batch: 8 migrations, 18234678 bytes, proved in 57.348531715s, checked in 16.616812995s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 73.97s
+
+peak memory 24267760 KB, wall 74.13 s
+## 16 spend key
+test tests::a_full_batch_proves_and_verifies ... full batch: 16 migrations, 16022060 bytes, proved in 68.402100901s, checked in 15.722167595s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 84.15s
+
+peak memory 27013920 KB, wall 84.27 s
+## 64 spend key
+test tests::a_full_batch_proves_and_verifies ... full batch: 64 migrations, 16027164 bytes, proved in 213.923762513s, checked in 16.641896335s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 230.62s
+
+peak memory 91428320 KB, wall 230.79 s
+
+# After moving field products to their own tables (54cccc7 and next), vast EPYC 7763, 128 threads, 503 GB
+# polyseed 4 rounds: 6200350 bytes, proved in 9.9 s
+## 3 spend key
+test tests::a_batch_of_migrations_proves_and_verifies ... batch: 3 migrations, 5788536 bytes, proved in 13.454801977s, checked in 2.365401038s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 23.28s
+
+peak memory 14182880 KB, wall 23.40 s
+## singles
+test tests::a_batch_of_migrations_proves_and_verifies ... batch: 3 migrations, 5777654 bytes, proved in 13.288377292s, checked in 2.281183122s
+test tests::a_cake_migration_proves_and_verifies ... path 2, cake: 8011838 bytes, proved in 9.194073843s
+thread 'tests::a_cake_migration_proves_and_verifies' (882) panicked at src/scan.rs:185:13:
+test tests::a_spend_key_migration_proves_and_verifies ... migration proof: 5784438 bytes, proved in 7.453210571s, checked in 2.344478152s
+test tests::a_trezor_migration_proves_and_verifies ... path 2, trezor: 6177311 bytes, proved in 8.529064758s
+thread 'tests::a_trezor_migration_proves_and_verifies' (884) panicked at src/scan.rs:185:13:
+test tests::a_view_key_migration_proves_and_verifies ... path 1: 5801900 bytes, proved in 8.475794564s
+thread 'tests::a_view_key_migration_proves_and_verifies' (885) panicked at src/scan.rs:185:13:
+test tests::seed_migrations_prove_and_verify ... path 2, ledger, subaddress: 5804302 bytes, proved in 8.471766972s
+path 2, mymonero: 5799244 bytes, proved in 8.394685541s
+thread 'tests::seed_migrations_prove_and_verify' (898) panicked at src/scan.rs:185:13:
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 17 filtered out; finished in 90.06s
+peak memory 14219052 KB, wall 90.35 s
+## mixed 8
+test tests::a_mixed_batch_proves_and_verifies ... mixed batch: 8 migrations, 8062207 bytes, proved in 30.943029067s, checked in 2.577519946s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 33.54s
+
+peak memory 43838400 KB, wall 33.77 s
+bytes        65536 rows x      1 columns
+xor          65536 rows x      1 columns
+keccak-f     65536 rows x   2633 columns
+hasher        4096 rows x    269 columns
+leaf           256 rows x    722 columns
+merkle        2048 rows x    132 columns
+smul         65536 rows x    869 columns
+blake2s       2048 rows x    633 columns
+fieldmul    524288 rows x    326 columns
+fieldmul    524288 rows x    326 columns
+migration      256 rows x   7933 columns
+576358144 cells
+## 16 spend key
+test tests::a_full_batch_proves_and_verifies ... full batch: 16 migrations, 5842035 bytes, proved in 32.001604313s, checked in 2.446268787s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 34.46s
+
+peak memory 46645696 KB, wall 34.69 s
+## 64 spend key
+test tests::a_full_batch_proves_and_verifies ... full batch: 64 migrations, 6133346 bytes, proved in 118.439917301s, checked in 2.500785636s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 120.97s
+
+peak memory 163437044 KB, wall 121.12 s
+## 64 view key
+test tests::a_full_batch_proves_and_verifies ... full batch: 64 migrations, 6361157 bytes, proved in 187.324046043s, checked in 2.471218863s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 189.85s
+
+peak memory 233349240 KB, wall 190.01 s
+
+# After the fixed-base table (d4a3982), vast EPYC 7662, 64 cores (255 threads by cgroup), 500 GB
+## 3 spend key
+test tests::a_batch_of_migrations_proves_and_verifies ... batch: 3 migrations, 6038663 bytes, proved in 58.726871847s, checked in 2.923362129s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 70.50s
+
+peak memory 8063336 KB, wall 70.75 s
+## singles
+test tests::a_batch_of_migrations_proves_and_verifies ... batch: 3 migrations, 6039719 bytes, proved in 61.341090489s, checked in 2.992054237s
+test tests::a_cake_migration_proves_and_verifies ... path 2, cake: 8251321 bytes, proved in 50.169971022s
+thread 'tests::a_cake_migration_proves_and_verifies' (1694) panicked at src/scan.rs:185:13:
+test tests::a_spend_key_migration_proves_and_verifies ... migration proof: 6062047 bytes, proved in 46.195346858s, checked in 2.901341097s
+test tests::a_trezor_migration_proves_and_verifies ... path 2, trezor: 6430480 bytes, proved in 48.4114418s
+thread 'tests::a_trezor_migration_proves_and_verifies' (1708) panicked at src/scan.rs:185:13:
+test tests::a_view_key_migration_proves_and_verifies ... path 1: 6048637 bytes, proved in 45.26875775s
+thread 'tests::a_view_key_migration_proves_and_verifies' (1721) panicked at src/scan.rs:185:13:
+test tests::seed_migrations_prove_and_verify ... path 2, ledger, subaddress: 6053343 bytes, proved in 48.845599574s
+path 2, mymonero: 6058015 bytes, proved in 48.080996562s
+thread 'tests::seed_migrations_prove_and_verify' (1734) panicked at src/scan.rs:185:13:
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 18 filtered out; finished in 380.96s
+peak memory 8406028 KB, wall 381.52 s
+## mixed 8
+test tests::a_mixed_batch_proves_and_verifies ... mixed batch: 8 migrations, 8287758 bytes, proved in 74.475636429s, checked in 3.071819655s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 77.57s
+
+peak memory 16409844 KB, wall 77.86 s
+bytes        65536 rows x      1 columns
+xor          65536 rows x      1 columns
+keccak-f     65536 rows x   2633 columns
+hasher        4096 rows x    269 columns
+leaf           256 rows x    722 columns
+merkle        2048 rows x    132 columns
+smul         16384 rows x    869 columns
+blake2s       2048 rows x    633 columns
+fixedmul     16384 rows x    515 columns
+fieldmul    524288 rows x    326 columns
+migration      256 rows x   7933 columns
+371164928 cells
+## 16 spend key
+test tests::a_full_batch_proves_and_verifies ... full batch: 16 migrations, 6089092 bytes, proved in 84.817435167s, checked in 3.04189449s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 87.87s
+
+peak memory 28281696 KB, wall 88.23 s
+## 64 spend key
+test tests::a_full_batch_proves_and_verifies ... full batch: 64 migrations, 6143916 bytes, proved in 179.050661827s, checked in 3.028818251s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 182.13s
+
+peak memory 100920564 KB, wall 182.67 s
+## 64 view key
+test tests::a_full_batch_proves_and_verifies ... full batch: 64 migrations, 6405545 bytes, proved in 256.207996217s, checked in 2.935837936s
+ok
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 259.20s
+
+peak memory 162827996 KB, wall 259.84 s
+test tests::a_polyseed_migration_with_few_rounds_proves_and_verifies ... polyseed, 4 rounds: 6457425 bytes, proved in 9.987276442s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 15.42s

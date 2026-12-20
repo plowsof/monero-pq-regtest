@@ -1,22 +1,18 @@
-//! Proving and checking a transfer with the dedicated STARK, zero-knowledge, about 100 bits of proven security.
+//! Proving and checking a transfer with the dedicated STARK, zero-knowledge, 128 bits proven (bench/soundness.py),
+//! with BLAKE2s for every commitment and the transcript.
 //!
 //! A proof on the wire: "PQP3", log2 of the rows (1 byte), the length of the statement (u32 LE), the statement
 //! (`TransferPublic::to_bytes`), then the STARK (bincode). The statement travels with the proof, as SP1's public
 //! values do, so a node reads what was proved from the proof it checked.
 
-use p3_challenger::DuplexChallenger;
+
+use pq_blake2s_hash::challenger::Blake2sChallenger;
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
 use p3_field::extension::BinomialExtensionField;
-use p3_field::Field;
 use p3_fri::{FriParameters, HidingFriPcs};
-#[cfg(not(feature = "d8"))]
-use p3_koala_bear::default_koalabear_poseidon2_16 as default_perm;
-#[cfg(feature = "d8")]
-use p3_koala_bear::default_koalabear_poseidon2_24 as default_perm;
-use p3_koala_bear::Poseidon2KoalaBear;
 use p3_merkle_tree::MerkleTreeHidingMmcs;
-use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
+use p3_symmetric::{CompressionFunctionFromHasher, SerializingHasher};
 use p3_uni_stark::{
     prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed, Com, PreprocessedVerifierKey, Proof, StarkConfig,
 };
@@ -24,37 +20,30 @@ use pq_relation::transfer::TransferPublic;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-use crate::{public_values, Shape, Transfer, TransferAir, F};
+use crate::{public_values, Transfer, TransferAir, F};
 
 #[cfg(not(feature = "d8"))]
 type Challenge = BinomialExtensionField<F, 4>;
-/// Degree 8 (about 2^248): 128 bits proven with 58 queries (bench/soundness.py).
+/// Degree 8 (about 2^248): 131 bits with 54 queries and 24 bits of grinding (bench/soundness.py).
 #[cfg(feature = "d8")]
 type Challenge = BinomialExtensionField<F, 8>;
-/// Width of the Poseidon2 state that hashes the commitments and the transcript, its rate, and the digest
-/// (the capacity). Degree 4: width 16, 8-element digests (248 bits). Degree 8: width 24, 12-element digests
-/// (372 bits, about 186 bits against collisions).
-#[cfg(not(feature = "d8"))]
-pub const WIDTH: usize = 16;
-#[cfg(feature = "d8")]
-pub const WIDTH: usize = 24;
-pub const RATE: usize = WIDTH / 2;
-pub const DIGEST: usize = WIDTH / 2;
-type Perm = Poseidon2KoalaBear<WIDTH>;
-type Hash = PaddingFreeSponge<Perm, WIDTH, RATE, DIGEST>;
-type Compress = TruncatedPermutation<Perm, 2, DIGEST, WIDTH>;
-type Packing = <F as Field>::Packing;
+
+/// BLAKE2s-256 over bytes (unkeyed, no salt or personalization): hashes the Merkle leaves, compresses two digests
+/// into one (64 bytes, a single compression) and runs the Fiat-Shamir transcript. 32-byte digests give 128 bits
+/// against collisions. Eight messages are hashed at once with AVX2; `COUNTING` turns on the compression count.
+pub use pq_blake2s_hash::{Blake2sHash, COMPRESSIONS, COUNTING};
+
+type FieldHash = SerializingHasher<Blake2sHash>;
+type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
 type Dft = Radix2DitParallel<F>;
-type Challenger = DuplexChallenger<F, Perm, WIDTH, RATE>;
-type HidingMmcs = MerkleTreeHidingMmcs<Packing, Packing, Hash, Compress, StdRng, 2, DIGEST, 4>;
-pub type Config =
-    StarkConfig<HidingFriPcs<F, Dft, HidingMmcs, ExtensionMmcs<F, Challenge, HidingMmcs>, StdRng>, Challenge, Challenger>;
+type Mmcs = MerkleTreeHidingMmcs<F, u8, FieldHash, Compress, StdRng, 2, 32, 4>;
+// field elements sampled as 24 bytes mod p, so a recursion circuit can follow the transcript
+type Challenger = Blake2sChallenger<F>;
+pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
 
 pub const MAGIC: &[u8; 4] = b"PQP3";
-/// Settings: blowup 16, 56 queries, 16 bits of grinding. Counted the usual way (each query worth half of log2 of the
-/// blowup, the Johnson-bound limit): 2 x 56 + 16 = 128 bits. Strictly proven (BCIKS20), the commit phase adds a term
-/// for the field size, and KoalaBear^4 (about 2^124) is too small: 83 bits (bench/soundness.py). The conjectured "up
-/// to capacity" bound would count 4 bits a query, but it was refuted in 2025-2026 (ePrint 2025/2046, 2026/782).
+/// Settings: blowup 16, 54 queries, 24 bits of grinding, challenges from KoalaBear^8 (feature d8): 131 bits proven
+/// (BCIKS20, Johnson regime; bench/soundness.py). Without d8 the challenge field (about 2^124) is too small for that.
 #[cfg(not(any(feature = "blowup64", feature = "blowup256")))]
 pub const LOG_BLOWUP: usize = 4;
 #[cfg(feature = "blowup64")]
@@ -63,13 +52,14 @@ pub const LOG_BLOWUP: usize = 6;
 pub const LOG_BLOWUP: usize = 8;
 #[cfg(not(feature = "d8"))]
 pub const QUERIES: usize = 56;
+// ceil(2 (131 - POW_BITS) / LOG_BLOWUP)
 #[cfg(all(feature = "d8", not(any(feature = "blowup64", feature = "blowup256"))))]
-pub const QUERIES: usize = 58;
+pub const QUERIES: usize = 54;
 #[cfg(feature = "blowup64")]
-pub const QUERIES: usize = 38;
+pub const QUERIES: usize = 36;
 #[cfg(all(feature = "blowup256", not(feature = "blowup64")))]
-pub const QUERIES: usize = 29;
-pub const POW_BITS: usize = 16;
+pub const QUERIES: usize = 27;
+pub const POW_BITS: usize = 24;
 /// Random codewords that hide the trace: at least the extension degree.
 #[cfg(not(feature = "d8"))]
 const RANDOM_CODEWORDS: usize = 4;
@@ -104,12 +94,11 @@ impl Default for Tuning {
 }
 
 pub fn config_full(t: &Tuning, seed: Option<u64>) -> Config {
-    let perm = default_perm();
     let rng = || match seed {
         Some(s) => StdRng::seed_from_u64(s),
         None => rand::make_rng::<StdRng>(),
     };
-    let mmcs = HidingMmcs::new(Hash::new(perm.clone()), Compress::new(perm.clone()), t.cap_height, rng());
+    let mmcs = Mmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), t.cap_height, rng());
     let fri = FriParameters {
         log_blowup: t.log_blowup,
         log_final_poly_len: t.log_final_poly_len,
@@ -120,7 +109,7 @@ pub fn config_full(t: &Tuning, seed: Option<u64>) -> Config {
         query_proof_of_work_bits: t.pow_bits,
         mmcs: ExtensionMmcs::new(mmcs.clone()),
     };
-    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, RANDOM_CODEWORDS, rng()), Challenger::new(perm))
+    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, RANDOM_CODEWORDS, rng()), Challenger::new(Vec::new()))
 }
 
 pub fn config() -> Config {
@@ -139,11 +128,11 @@ pub fn is_proof(bytes: &[u8]) -> bool {
 /// Proves a transfer; Err if its shape is out of range or a commitment is not canonical. An invalid transfer (that
 /// does not balance, or is not in the tree) gives a proof that `verify` refuses.
 pub fn prove(t: &Transfer) -> Result<Vec<u8>, String> {
-    let shape = t.shape().ok_or("1 to 4 inputs and 1 to 16 outputs")?;
+    t.shape().ok_or("1 to 4 inputs and 1 to 16 outputs")?;
     let public = t.public();
-    let pv = public_values(&public).ok_or("a root, key image or commitment that is not a canonical digest")?;
+    let pv = public_values(&public).ok_or("1 to 4 inputs and 1 to 16 outputs")?;
     let config = config();
-    let air = TransferAir::new(shape, None);
+    let air = TransferAir::new();
     let (pre, _) = setup_preprocessed(&schedule_config(), &air, air.log_rows).map_err(|e| format!("{e:?}"))?.ok_or("no schedule")?;
     let proof = prove_with_preprocessed(&config, &air, t.trace(air.rows()), &pv, Some(&pre)).map_err(|e| format!("{e:?}"))?;
     let stark = bincode::serde::encode_to_vec(&proof, bincode::config::standard()).map_err(|e| e.to_string())?;
@@ -157,8 +146,8 @@ pub fn prove(t: &Transfer) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The verifier's key of each shape's schedule, computed by `cargo run --release --example schedule_keys` (with
-/// `--features d8` for the degree-8 file: its commitment uses the other hash) and checked by the tests: computing it
+/// The verifier's key of the schedule, computed by `cargo run --release --example schedule_keys` (with
+/// `--features d8` for the degree-8 file) and checked by the tests: computing it
 /// costs more than checking a proof. (inputs, outputs, width, degree bits, commitment)
 #[cfg(not(feature = "d8"))]
 pub const SCHEDULE_KEYS: &[u8] = include_bytes!("schedule_keys.bin");
@@ -171,9 +160,9 @@ pub const SCHEDULE_KEYS_FILE: &str = "schedule_keys.bin";
 pub const SCHEDULE_KEYS_FILE: &str = "schedule_keys_d8.bin";
 type KeyEntry = (u8, u8, u64, u64, Com<Config>);
 
-/// The verifier's key of a shape's schedule, computed.
-pub fn compute_key(shape: Shape) -> Result<PreprocessedVerifierKey<Config>, String> {
-    let air = TransferAir::new(shape, None);
+/// The verifier's key of the schedule, computed.
+pub fn compute_key() -> Result<PreprocessedVerifierKey<Config>, String> {
+    let air = TransferAir::new();
     let (_, vk) = setup_preprocessed(&schedule_config(), &air, air.log_rows).map_err(|e| format!("{e:?}"))?.ok_or("no schedule")?;
     Ok(vk)
 }
@@ -181,15 +170,15 @@ pub fn compute_key(shape: Shape) -> Result<PreprocessedVerifierKey<Config>, Stri
 /// The key of the one canonical shape every transfer is proved in, as SCHEDULE_KEYS holds it.
 pub fn all_keys_bytes() -> Result<Vec<u8>, String> {
     let c = crate::CANONICAL;
-    let vk = compute_key(c)?;
+    let vk = compute_key()?;
     let keys: Vec<KeyEntry> = vec![(c.inputs as u8, c.outputs as u8, vk.width as u64, vk.degree_bits as u64, vk.commitment)];
     bincode::serde::encode_to_vec(&keys, bincode::config::standard()).map_err(|e| e.to_string())
 }
 
-fn stored_key(_shape: Shape) -> Result<PreprocessedVerifierKey<Config>, String> {
+fn stored_key() -> Result<PreprocessedVerifierKey<Config>, String> {
     // the stored key is for blowup 16; the blowup benchmarks compute theirs
     if cfg!(any(feature = "blowup64", feature = "blowup256")) {
-        return compute_key(crate::CANONICAL);
+        return compute_key();
     }
     let shape = crate::CANONICAL;
     let (keys, _): (Vec<KeyEntry>, usize) =
@@ -210,9 +199,8 @@ pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
     let n = u32::from_le_bytes(bytes[5..9].try_into().unwrap()) as usize;
     let statement = bytes.get(9..9 + n).ok_or("truncated statement")?;
     let public = TransferPublic::from_bytes(statement).ok_or("cannot read the statement")?;
-    let shape = Shape::new(public.key_images.len(), public.outputs.len()).ok_or("1 to 4 inputs and 1 to 16 outputs")?;
-    let pv = public_values(&public).ok_or("a root, key image or commitment that is not a canonical digest")?;
-    let air = TransferAir::new(shape, None);
+    let pv = public_values(&public).ok_or("1 to 4 inputs and 1 to 16 outputs")?;
+    let air = TransferAir::new();
     if air.log_rows != log_rows {
         return Err("wrong number of rows for this shape".into());
     }
@@ -222,7 +210,7 @@ pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
         return Err("trailing bytes".into());
     }
     let config = config();
-    let vk = stored_key(shape)?;
+    let vk = stored_key()?;
     verify_with_preprocessed(&config, &air, &proof, &pv, Some(&vk)).map_err(|e| format!("{e:?}"))?;
     Ok(public)
 }

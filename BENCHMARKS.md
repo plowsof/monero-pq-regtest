@@ -1,5 +1,10 @@
 # Post-quantum Monero against Monero today
 
+> **Measured on the Poseidon2 version.** Since 19 December 2026 the PoC uses BLAKE2s in place of Poseidon2 in the
+> transaction proofs, and the Poseidon2 block and day proofs and GPU code were removed with it. The figures on this
+> page are from the Poseidon2 version and are kept as a record. Current sizes, chain growth and costs are in
+> [FCMP-PQ.md](FCMP-PQ.md).
+
 Four designs, each at its best, compared for the people who would live with them: a wallet user, a node operator,
 a miner, a cryptographer and a developer.
 
@@ -649,7 +654,7 @@ from it. It also takes the post-quantum ideas of the older Jamtis-PQ draft
 | Jamtis-383 | this PoC | |
 |---|---|---|
 | key tiers: Master, ViewAll, ViewReceived, FindReceived, AddrGen | the same tiers, the same tree (kps, Kps, svb, sgp, kgi from sgp and Kps, svr, sfr, dfr, sga, sct, self key) | like for like. The circuit proves the address key `H(kps, kgi)` and key images `H(kgi, leaf index)`, so ViewAll (svb) sees spends and only kps spends |
-| hash: Blake2b, personalization "Monero", output length per use (H3 to H64) | the same | like for like (Poseidon2 inside the proofs) |
+| hash: Blake2b, personalization "Monero", output length per use (H3 to H64) | the same | like for like (BLAKE2s inside the proofs) |
 | spend keys: `kps = KeyDeriveW(H48(...))`, `kgi` likewise: 48 bytes from Blake2b, reduced mod the Helios-383 order q, then used as curve scalars (`Kps = kps T`, `Ks = kgi G + Kps`) | `kps` and `kgi` are the same 48 bytes from H48, read as 12 KoalaBear elements and used inside the STARK: address key `H(kps, kgi)`, key image `H(kgi, index)` | like for like up to the last step: the same derivation and size, then hashes in the proof instead of Helios-383 points, which a quantum computer would break |
 | key exchange: M-383 Diffie-Hellman | X-Wing: X25519 + ML-KEM-768 | **differs**: a post-quantum design needs a post-quantum key exchange. ML-KEM is a NIST standard and fast; X25519 has the view-tag role M-383 has. If MRL picks another KEM, only this module changes |
 | one ephemeral key for a 2-output transaction, change found with an internal key | one ciphertext per recipient, change found with the self key | like for like |

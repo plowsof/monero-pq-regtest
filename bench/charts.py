@@ -165,6 +165,63 @@ def chain_growth():
     plt.close(fig)
 
 
+# BLAKE2s everywhere, no Poseidon. A 1 in -> 2 out transfer as monerod took it in the full regtest test with real
+# proofs (blake2s-e2e.txt): 426,698 and 427,690 bytes, proof and notes included. Kept with the outputs when the proof
+# is folded away: the notes and the statement (six 32-byte values, the fee, the 32-byte root: 232 B).
+B2_TX, B2_STATEMENT = (426698 + 427690) / 2, 6 * 32 + 8 + 32
+# FCMP++ and Carrot, 1 in -> 2 out: 6,233 B at 4 layers plus 1,024 B for the 6 layers mainnet needs (fcmp-sizes.sh).
+FCMP_TX = 6233 + 1024
+# BLAKE2s recursion is not built. Block proof: the table that does one transaction proof's 9,447 checking
+# compressions came to 526-553 KB (blake2s-block-cost.txt); 600 KB a block is assumed. Day proof: 1 MB a day assumed.
+B2_BLOCK_PROOF, B2_DAY_PROOF = 600e3, 1e6
+# FCMP++ on Helios-383 and Selene-383, the curves Jamtis-383 assumes (fcmp383.txt): its membership proof built and
+# measured, 11,232 B at 6 layers; the input tuple, spend authorization and range proof counted from their writers at
+# 48 B an element; 89 B that are not curve elements, as in the measured FCMP++ transaction.
+FCMP383_TX = 11232 + 15 * 48 + 7 * 48 + 20 * 48 + 89
+
+
+def chain_growth_blake2s():
+    years = [y / 4 for y in range(0, 21)]
+    lines = [("FCMP-PQ, proof in every tx", per_year(B2_TX), EVERY, "-", 0),
+             ("FCMP-PQ, one proof per block (estimate)", per_year(NOTES + B2_STATEMENT, B2_BLOCK_PROOF), BLOCK,
+              (0, (4, 2.5)), 9),
+             ("FCMP++ on 383-bit curves (Jamtis-383)", per_year(FCMP383_TX), "#7c3aed", "-", -5),
+             ("FCMP++ and Carrot (stressnet build)", per_year(FCMP_TX), "#a78bfa", "-", -6),
+             ("Monero today", YEAR_TODAY, TODAY, "-", 7),
+             ("FCMP-PQ, one proof per day (estimate)", per_year(NOTES + B2_STATEMENT) + 365 * B2_DAY_PROOF, RANGE,
+              (0, (4, 2.5)), -7)]
+    fig, ax = plt.subplots(figsize=(9.6, 5.4), dpi=150)
+    for name, gy, colour, ls, dy in lines:
+        sizes = [NODE_NOW + gy * y for y in years]
+        ax.plot(years, sizes, color=colour, lw=2, ls=ls, zorder=3 if ls != "-" else 2)
+        ax.annotate(f"{name}: {human_bytes(sizes[-1])}", (years[-1], sizes[-1]), xytext=(8, dy),
+                    textcoords="offset points", va="center", fontsize=10, color=INK)
+    ax.set_yscale("log")
+    ax.set_ylim(250e9, 40e12)
+    ax.set_yticks([300e9, 1e12, 3e12, 10e12, 30e12])
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: human_bytes(v)))
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.set_xlim(0, 5)
+    ax.set_xticks(range(6))
+    ax.set_xticklabels(["now", "1 year", "2", "3", "4", "5 years"])
+    ax.tick_params(colors=TEXT2, labelsize=10)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(GRID)
+    fig.text(0.012, 0.97, "Full node size with BLAKE2s proofs (no Poseidon), today's volume", fontsize=13.5,
+             fontweight="bold", va="top")
+    fig.text(0.012, 0.905, "Log scale. FCMP-PQ = STARK membership + Jamtis-383 wallet with X-Wing. Solid: measured.\nDashed: BLAKE2s block "
+             "and day proofs are not built yet: 600 KB a block, 1 MB a day assumed; notes and statement measured.", fontsize=10, color=TEXT2, va="top")
+    fig.text(0.012, 0.008, "Mainnet, 30 days to 2026-12-14: 30,347 txs and 77 MB a day, node 299 GB. All 1 in -> 2 out.\n"
+             "FCMP-PQ: 427 KB a transaction as monerod took it (blake2s-e2e.txt). FCMP++: fcmp-sizes.txt;\n"
+             "on 383-bit curves: membership proof built and measured, the rest counted at 48 B an element (fcmp383.txt).", fontsize=8.5, color=TEXT2)
+    fig.subplots_adjust(left=0.1, right=0.53, top=0.84, bottom=0.15)
+    fig.savefig(os.path.join(OUT, "chain-growth-blake2s.png"), facecolor="white")
+    plt.close(fig)
+
+
 def growth_steps():
     """Chain growth a year: each design, and each step that made the transaction proof smaller."""
     rows = [
@@ -266,6 +323,7 @@ def miner():
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     chain_growth()
+    chain_growth_blake2s()
     growth_steps()
     wallet()
     node()

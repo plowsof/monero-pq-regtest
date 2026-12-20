@@ -20,8 +20,8 @@ namespace cryptonote { class core; }
 
 namespace pq_migration
 {
-  // a PQ value: a Poseidon2 digest of 12 KoalaBear elements (pq-zk/relation/src/poseidon2.rs)
-  typedef std::array<std::uint8_t, 48> pq48;
+  // a PQ value: a BLAKE2s digest, 32 bytes (pq-zk/relation/src/blake2s.rs)
+  typedef std::array<std::uint8_t, 32> pq32;
 
   struct migrate_request
   {
@@ -37,7 +37,7 @@ namespace pq_migration
     std::vector<std::string> key_images;
     std::uint32_t subaddress_major_max;
     std::uint32_t subaddress_minor_max;
-    // hex bytes to use as the owner commitment of every new output; empty means 48 random bytes each
+    // hex bytes to use as the owner commitment of every new output; empty means 32 random bytes each
     std::string pq_owner_commitment;
     // only build the witness JSON for pq-prove; merge nothing
     bool build_only;
@@ -65,12 +65,12 @@ namespace pq_migration
   // a PQ transfer as its STARK proof states it
   struct proved_transfer
   {
-    pq48 pq_root;
+    pq32 pq_root;
     std::uint64_t fee;
-    pq48 notes_hash;
-    std::vector<pq48> key_images;
+    pq32 notes_hash;
+    std::vector<pq32> key_images;
     // owner commitment, amount commitment
-    std::vector<std::pair<pq48, pq48>> outputs;
+    std::vector<std::pair<pq32, pq32>> outputs;
   };
 
   struct transfer_result
@@ -90,7 +90,7 @@ namespace pq_migration
     std::array<std::uint8_t, 32> root;
     std::vector<PQHF16::MigrationProof::Statement> statements;
     bool batch;
-    pq48 notes_hash;
+    pq32 notes_hash;
   };
 
   // one proof inside an aggregate: a transfer, or a migration proof with its migrations
@@ -109,6 +109,8 @@ namespace pq_migration
     std::string note;
     // legacy_mint or transfer
     std::string origin;
+    // for an output of a transfer: the transfer's key images, in order, as one hex string
+    std::string input_key_images;
   };
 
   struct status_item
@@ -222,7 +224,7 @@ namespace pq_migration
     // a migration proof (OK) or a batch of migrations (OKB, with its notes hash)
     bool run_verifier(const std::vector<std::uint8_t>& proof, std::array<std::uint8_t, 32>& root,
                       std::vector<PQHF16::MigrationProof::Statement>& statements, bool& batch,
-                      pq48& notes_hash, std::uint64_t& ms, std::string& error);
+                      pq32& notes_hash, std::uint64_t& ms, std::string& error);
     static bool zk_hook(const PQHF16::MigrationProof::Statement& statement, const std::vector<std::uint8_t>& proof);
 
     cryptonote::core& m_core;
@@ -248,8 +250,8 @@ namespace pq_migration
     std::uint64_t m_zk_migrations;
 
     // the Merkle tree of PQ outputs: leaves, and each root with the output count it first had
-    std::vector<pq48> m_pq_leaves;
-    std::map<pq48, std::uint64_t> m_pq_roots;
+    std::vector<pq32> m_pq_leaves;
+    std::map<pq32, std::uint64_t> m_pq_roots;
     // transfers pq-verify proved, by Keccak of the proof bytes (an aggregate proves several)
     std::map<std::array<std::uint8_t, 32>, std::vector<proved_transfer>> m_verified_transfers;
     // block proofs that replaced transfers' own proofs, by Keccak of the proof bytes

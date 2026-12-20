@@ -1,0 +1,22 @@
+FCMP++ on Helios-383 and Selene-383 against FCMP++ as the stressnet builds it (v0.19.0.0-beta.3.1), 2026-12-19
+1 in -> 2 out. bench/fcmp383: monero-oxide 31c26d9 with the circuit's commitment layout generalised past 255-bit
+scalars, and the curve cycle of tevador's 'New elliptic curves for Monero'.
+
+part                                                                              255-bit  383-bit  source
+membership proof (FCMP), 1 input, 6 layers                                           5824    11232  measured: 255 from fcmp-sizes.txt, 383 from the proof built here
+input tuple O~ I~ R + spend-auth/linkability: 9 points, 6 scalars                     480      720  counted from fcmp++ Input::write_partial and SpendAuthAndLinkability::write
+key image, pseudo-out C~, 2 output keys, 2 amount commitments, ephemeral key          224      336  7 points
+range proof BP+, 2 outputs: 3 points, 3 scalars, 7 L, 7 R                             640      960  counted from Bulletproof::write_core
+not curve elements: view tags, encrypted amounts and tags, fee, headers                89       89  the rest of the measured transaction; Jamtis-383 enotes carry the same 3 + 8 + 16 B
+transaction                                                                          7257    13337  (255-bit total = the measured 6,233 B at 4 layers + 1,024 B for 6 layers)
+chain growth a year at 30,347 tx/day: 80.4 GB vs 147.7 GB
+
+Proofs built on the 383-bit curves (laptop, 2 threads, field arithmetic not optimised):
+FCMP383 inputs 1 layers 1 proof_bytes 5664 formula 5664 prove_ms 4892 verify_ms 161 wrong_root_refused true
+FCMP383 inputs 1 layers 2 proof_bytes 7008 formula 7008 prove_ms 5630 verify_ms 178 wrong_root_refused true
+FCMP383 inputs 1 layers 3 proof_bytes 7776 formula 7776 prove_ms 7119 verify_ms 202 wrong_root_refused true
+FCMP383 inputs 1 layers 4 proof_bytes 9120 formula 9120 prove_ms 7602 verify_ms 189 wrong_root_refused true
+FCMP383 inputs 1 layers 5 proof_bytes 9888 formula 9888 prove_ms 7662 verify_ms 197 wrong_root_refused true
+FCMP383 inputs 1 layers 6 proof_bytes 11232 formula 11232 prove_ms 8844 verify_ms 198 wrong_root_refused true
+FCMP383 inputs 1 layers 7 proof_bytes 12000 formula 12000 prove_ms 9883 verify_ms 214 wrong_root_refused true
+FCMP383 inputs 2 layers 6 proof_bytes 12384 formula 12384 prove_ms 20485 verify_ms 405 wrong_root_refused true

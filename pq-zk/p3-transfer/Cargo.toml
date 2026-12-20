@@ -2,11 +2,14 @@
 name = "pq-p3-transfer"
 version = "0.1.0"
 edition = "2021"
-description = "PQ transfer relation as a dedicated Plonky3 STARK (Poseidon2 over KoalaBear)"
+description = "PQ transfer relation as a dedicated Plonky3 STARK (BLAKE2s over KoalaBear)"
 
 [workspace]
 
 [dependencies]
+pq-blake2s-air = { path = "../blake2s-air" }
+blake2 = "0.10.6"
+pq-blake2s-hash = { path = "../blake2s-hash" }
 pq-relation = { path = "../relation" }
 p3-air = "0.9.0-rc.2"
 p3-challenger = "0.9.0-rc.2"
@@ -17,8 +20,6 @@ p3-fri = "0.9.0-rc.2"
 p3-koala-bear = "0.9.0-rc.2"
 p3-matrix = "0.9.0-rc.2"
 p3-merkle-tree = "0.9.0-rc.2"
-p3-poseidon2 = "0.9.0-rc.2"
-p3-poseidon2-air = "0.9.0-rc.2"
 p3-symmetric = "0.9.0-rc.2"
 p3-uni-stark = "0.9.0-rc.2"
 rand = { version = "0.10.1", features = ["std_rng", "thread_rng"] }
@@ -35,3 +36,6 @@ d8 = []
 # a bigger blowup and fewer queries: still 128 proven bits at degree 8 (bench/soundness.py), smaller proofs
 blowup64 = ["d8"]
 blowup256 = ["d8"]
+
+[dev-dependencies]
+p3-blake3-air = "0.9.0-rc.2"

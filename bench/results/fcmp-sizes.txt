@@ -1,0 +1,256 @@
+FCMPSIZE inputs 1 outputs 2 tree_layers 4 blob 6233 weight 7650 fcmp_pp_bytes 5280 membership_proof 4800 prove_membership_ms 798.155
+FCMPLAYERS inputs 1 layers 1 membership_proof_size 3136
+FCMPLAYERS inputs 1 layers 2 membership_proof_size 3776
+FCMPLAYERS inputs 1 layers 3 membership_proof_size 4160
+FCMPLAYERS inputs 1 layers 4 membership_proof_size 4800
+FCMPLAYERS inputs 1 layers 5 membership_proof_size 5184
+FCMPLAYERS inputs 1 layers 6 membership_proof_size 5824
+FCMPLAYERS inputs 1 layers 7 membership_proof_size 6208
+FCMPLAYERS inputs 1 layers 8 membership_proof_size 6848
+FCMPLAYERS inputs 1 layers 9 membership_proof_size 6272
+FCMPLAYERS inputs 1 layers 10 membership_proof_size 5696
+FCMPLAYERS inputs 1 layers 11 membership_proof_size 5952
+FCMPLAYERS inputs 1 layers 12 membership_proof_size 6336
+FCMPLAYERS inputs 1 layers 13 membership_proof_size 6592
+FCMPLAYERS inputs 1 layers 14 membership_proof_size 6976
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 1 outputs 2 tree_layers 5 blob 6618 weight 7650 fcmp_pp_bytes 5664 membership_proof 5184 prove_membership_ms 884.759
+FCMPLAYERS inputs 1 layers 1 membership_proof_size 3136
+FCMPLAYERS inputs 1 layers 2 membership_proof_size 3776
+FCMPLAYERS inputs 1 layers 3 membership_proof_size 4160
+FCMPLAYERS inputs 1 layers 4 membership_proof_size 4800
+FCMPLAYERS inputs 1 layers 5 membership_proof_size 5184
+FCMPLAYERS inputs 1 layers 6 membership_proof_size 5824
+FCMPLAYERS inputs 1 layers 7 membership_proof_size 6208
+FCMPLAYERS inputs 1 layers 8 membership_proof_size 6848
+FCMPLAYERS inputs 1 layers 9 membership_proof_size 6272
+FCMPLAYERS inputs 1 layers 10 membership_proof_size 5696
+FCMPLAYERS inputs 1 layers 11 membership_proof_size 5952
+FCMPLAYERS inputs 1 layers 12 membership_proof_size 6336
+FCMPLAYERS inputs 1 layers 13 membership_proof_size 6592
+FCMPLAYERS inputs 1 layers 14 membership_proof_size 6976
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 2 outputs 2 tree_layers 4 blob 8252 weight 9093 fcmp_pp_bytes 7232 membership_proof 6272 prove_membership_ms 1926.5
+FCMPLAYERS inputs 2 layers 1 membership_proof_size 4288
+FCMPLAYERS inputs 2 layers 2 membership_proof_size 5568
+FCMPLAYERS inputs 2 layers 3 membership_proof_size 4992
+FCMPLAYERS inputs 2 layers 4 membership_proof_size 6272
+FCMPLAYERS inputs 2 layers 5 membership_proof_size 6784
+FCMPLAYERS inputs 2 layers 6 membership_proof_size 6592
+FCMPLAYERS inputs 2 layers 7 membership_proof_size 7104
+FCMPLAYERS inputs 2 layers 8 membership_proof_size 7872
+FCMPLAYERS inputs 2 layers 9 membership_proof_size 7424
+FCMPLAYERS inputs 2 layers 10 membership_proof_size 6976
+FCMPLAYERS inputs 2 layers 11 membership_proof_size 7360
+FCMPLAYERS inputs 2 layers 12 membership_proof_size 7872
+FCMPLAYERS inputs 2 layers 13 membership_proof_size 8256
+FCMPLAYERS inputs 2 layers 14 membership_proof_size 8768
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 2 outputs 2 tree_layers 5 blob 8764 weight 9093 fcmp_pp_bytes 7744 membership_proof 6784 prove_membership_ms 2161.87
+FCMPLAYERS inputs 2 layers 1 membership_proof_size 4288
+FCMPLAYERS inputs 2 layers 2 membership_proof_size 5568
+FCMPLAYERS inputs 2 layers 3 membership_proof_size 4992
+FCMPLAYERS inputs 2 layers 4 membership_proof_size 6272
+FCMPLAYERS inputs 2 layers 5 membership_proof_size 6784
+FCMPLAYERS inputs 2 layers 6 membership_proof_size 6592
+FCMPLAYERS inputs 2 layers 7 membership_proof_size 7104
+FCMPLAYERS inputs 2 layers 8 membership_proof_size 7872
+FCMPLAYERS inputs 2 layers 9 membership_proof_size 7424
+FCMPLAYERS inputs 2 layers 10 membership_proof_size 6976
+FCMPLAYERS inputs 2 layers 11 membership_proof_size 7360
+FCMPLAYERS inputs 2 layers 12 membership_proof_size 7872
+FCMPLAYERS inputs 2 layers 13 membership_proof_size 8256
+FCMPLAYERS inputs 2 layers 14 membership_proof_size 8768
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 1 outputs 3 tree_layers 4 blob 6455 weight 7872 fcmp_pp_bytes 5280 membership_proof 4800 prove_membership_ms 803.154
+FCMPLAYERS inputs 1 layers 1 membership_proof_size 3136
+FCMPLAYERS inputs 1 layers 2 membership_proof_size 3776
+FCMPLAYERS inputs 1 layers 3 membership_proof_size 4160
+FCMPLAYERS inputs 1 layers 4 membership_proof_size 4800
+FCMPLAYERS inputs 1 layers 5 membership_proof_size 5184
+FCMPLAYERS inputs 1 layers 6 membership_proof_size 5824
+FCMPLAYERS inputs 1 layers 7 membership_proof_size 6208
+FCMPLAYERS inputs 1 layers 8 membership_proof_size 6848
+FCMPLAYERS inputs 1 layers 9 membership_proof_size 6272
+FCMPLAYERS inputs 1 layers 10 membership_proof_size 5696
+FCMPLAYERS inputs 1 layers 11 membership_proof_size 5952
+FCMPLAYERS inputs 1 layers 12 membership_proof_size 6336
+FCMPLAYERS inputs 1 layers 13 membership_proof_size 6592
+FCMPLAYERS inputs 1 layers 14 membership_proof_size 6976
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 1 outputs 3 tree_layers 5 blob 6839 weight 7872 fcmp_pp_bytes 5664 membership_proof 5184 prove_membership_ms 886.774
+FCMPLAYERS inputs 1 layers 1 membership_proof_size 3136
+FCMPLAYERS inputs 1 layers 2 membership_proof_size 3776
+FCMPLAYERS inputs 1 layers 3 membership_proof_size 4160
+FCMPLAYERS inputs 1 layers 4 membership_proof_size 4800
+FCMPLAYERS inputs 1 layers 5 membership_proof_size 5184
+FCMPLAYERS inputs 1 layers 6 membership_proof_size 5824
+FCMPLAYERS inputs 1 layers 7 membership_proof_size 6208
+FCMPLAYERS inputs 1 layers 8 membership_proof_size 6848
+FCMPLAYERS inputs 1 layers 9 membership_proof_size 6272
+FCMPLAYERS inputs 1 layers 10 membership_proof_size 5696
+FCMPLAYERS inputs 1 layers 11 membership_proof_size 5952
+FCMPLAYERS inputs 1 layers 12 membership_proof_size 6336
+FCMPLAYERS inputs 1 layers 13 membership_proof_size 6592
+FCMPLAYERS inputs 1 layers 14 membership_proof_size 6976
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 2 outputs 3 tree_layers 4 blob 8475 weight 9315 fcmp_pp_bytes 7232 membership_proof 6272 prove_membership_ms 1913.56
+FCMPLAYERS inputs 2 layers 1 membership_proof_size 4288
+FCMPLAYERS inputs 2 layers 2 membership_proof_size 5568
+FCMPLAYERS inputs 2 layers 3 membership_proof_size 4992
+FCMPLAYERS inputs 2 layers 4 membership_proof_size 6272
+FCMPLAYERS inputs 2 layers 5 membership_proof_size 6784
+FCMPLAYERS inputs 2 layers 6 membership_proof_size 6592
+FCMPLAYERS inputs 2 layers 7 membership_proof_size 7104
+FCMPLAYERS inputs 2 layers 8 membership_proof_size 7872
+FCMPLAYERS inputs 2 layers 9 membership_proof_size 7424
+FCMPLAYERS inputs 2 layers 10 membership_proof_size 6976
+FCMPLAYERS inputs 2 layers 11 membership_proof_size 7360
+FCMPLAYERS inputs 2 layers 12 membership_proof_size 7872
+FCMPLAYERS inputs 2 layers 13 membership_proof_size 8256
+FCMPLAYERS inputs 2 layers 14 membership_proof_size 8768
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 2 outputs 3 tree_layers 5 blob 8987 weight 9315 fcmp_pp_bytes 7744 membership_proof 6784 prove_membership_ms 2151.11
+FCMPLAYERS inputs 2 layers 1 membership_proof_size 4288
+FCMPLAYERS inputs 2 layers 2 membership_proof_size 5568
+FCMPLAYERS inputs 2 layers 3 membership_proof_size 4992
+FCMPLAYERS inputs 2 layers 4 membership_proof_size 6272
+FCMPLAYERS inputs 2 layers 5 membership_proof_size 6784
+FCMPLAYERS inputs 2 layers 6 membership_proof_size 6592
+FCMPLAYERS inputs 2 layers 7 membership_proof_size 7104
+FCMPLAYERS inputs 2 layers 8 membership_proof_size 7872
+FCMPLAYERS inputs 2 layers 9 membership_proof_size 7424
+FCMPLAYERS inputs 2 layers 10 membership_proof_size 6976
+FCMPLAYERS inputs 2 layers 11 membership_proof_size 7360
+FCMPLAYERS inputs 2 layers 12 membership_proof_size 7872
+FCMPLAYERS inputs 2 layers 13 membership_proof_size 8256
+FCMPLAYERS inputs 2 layers 14 membership_proof_size 8768
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 3 outputs 2 tree_layers 4 blob 9504 weight 9768 fcmp_pp_bytes 8416 membership_proof 6976 prove_membership_ms 2669.08
+FCMPLAYERS inputs 3 layers 1 membership_proof_size 3840
+FCMPLAYERS inputs 3 layers 2 membership_proof_size 5760
+FCMPLAYERS inputs 3 layers 3 membership_proof_size 6528
+FCMPLAYERS inputs 3 layers 4 membership_proof_size 6976
+FCMPLAYERS inputs 3 layers 5 membership_proof_size 6528
+FCMPLAYERS inputs 3 layers 6 membership_proof_size 6592
+FCMPLAYERS inputs 3 layers 7 membership_proof_size 7232
+FCMPLAYERS inputs 3 layers 8 membership_proof_size 8000
+FCMPLAYERS inputs 3 layers 9 membership_proof_size 8512
+FCMPLAYERS inputs 3 layers 10 membership_proof_size 9280
+FCMPLAYERS inputs 3 layers 11 membership_proof_size 9088
+FCMPLAYERS inputs 3 layers 12 membership_proof_size 8768
+FCMPLAYERS inputs 3 layers 13 membership_proof_size 9152
+FCMPLAYERS inputs 3 layers 14 membership_proof_size 9792
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 3 outputs 2 tree_layers 5 blob 9055 weight 9768 fcmp_pp_bytes 7968 membership_proof 6528 prove_membership_ms 3363.67
+FCMPLAYERS inputs 3 layers 1 membership_proof_size 3840
+FCMPLAYERS inputs 3 layers 2 membership_proof_size 5760
+FCMPLAYERS inputs 3 layers 3 membership_proof_size 6528
+FCMPLAYERS inputs 3 layers 4 membership_proof_size 6976
+FCMPLAYERS inputs 3 layers 5 membership_proof_size 6528
+FCMPLAYERS inputs 3 layers 6 membership_proof_size 6592
+FCMPLAYERS inputs 3 layers 7 membership_proof_size 7232
+FCMPLAYERS inputs 3 layers 8 membership_proof_size 8000
+FCMPLAYERS inputs 3 layers 9 membership_proof_size 8512
+FCMPLAYERS inputs 3 layers 10 membership_proof_size 9280
+FCMPLAYERS inputs 3 layers 11 membership_proof_size 9088
+FCMPLAYERS inputs 3 layers 12 membership_proof_size 8768
+FCMPLAYERS inputs 3 layers 13 membership_proof_size 9152
+FCMPLAYERS inputs 3 layers 14 membership_proof_size 9792
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 4 outputs 2 tree_layers 4 blob 10243 weight 11851 fcmp_pp_bytes 9088 membership_proof 7168 prove_membership_ms 3676.63
+FCMPLAYERS inputs 4 layers 1 membership_proof_size 4352
+FCMPLAYERS inputs 4 layers 2 membership_proof_size 6912
+FCMPLAYERS inputs 4 layers 3 membership_proof_size 6592
+FCMPLAYERS inputs 4 layers 4 membership_proof_size 7168
+FCMPLAYERS inputs 4 layers 5 membership_proof_size 7936
+FCMPLAYERS inputs 4 layers 6 membership_proof_size 8000
+FCMPLAYERS inputs 4 layers 7 membership_proof_size 8768
+FCMPLAYERS inputs 4 layers 8 membership_proof_size 9792
+FCMPLAYERS inputs 4 layers 9 membership_proof_size 9600
+FCMPLAYERS inputs 4 layers 10 membership_proof_size 9408
+FCMPLAYERS inputs 4 layers 11 membership_proof_size 10048
+FCMPLAYERS inputs 4 layers 12 membership_proof_size 10816
+FCMPLAYERS inputs 4 layers 13 membership_proof_size 11456
+FCMPLAYERS inputs 4 layers 14 membership_proof_size 12224
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 4 outputs 2 tree_layers 5 blob 11010 weight 11851 fcmp_pp_bytes 9856 membership_proof 7936 prove_membership_ms 4076.88
+FCMPLAYERS inputs 4 layers 1 membership_proof_size 4352
+FCMPLAYERS inputs 4 layers 2 membership_proof_size 6912
+FCMPLAYERS inputs 4 layers 3 membership_proof_size 6592
+FCMPLAYERS inputs 4 layers 4 membership_proof_size 7168
+FCMPLAYERS inputs 4 layers 5 membership_proof_size 7936
+FCMPLAYERS inputs 4 layers 6 membership_proof_size 8000
+FCMPLAYERS inputs 4 layers 7 membership_proof_size 8768
+FCMPLAYERS inputs 4 layers 8 membership_proof_size 9792
+FCMPLAYERS inputs 4 layers 9 membership_proof_size 9600
+FCMPLAYERS inputs 4 layers 10 membership_proof_size 9408
+FCMPLAYERS inputs 4 layers 11 membership_proof_size 10048
+FCMPLAYERS inputs 4 layers 12 membership_proof_size 10816
+FCMPLAYERS inputs 4 layers 13 membership_proof_size 11456
+FCMPLAYERS inputs 4 layers 14 membership_proof_size 12224
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 8 outputs 2 tree_layers 4 blob 14095 weight 17239 fcmp_pp_bytes 12672 membership_proof 8832 prove_membership_ms 7495.55
+FCMPLAYERS inputs 8 layers 1 membership_proof_size 4416
+FCMPLAYERS inputs 8 layers 2 membership_proof_size 7552
+FCMPLAYERS inputs 8 layers 3 membership_proof_size 7744
+FCMPLAYERS inputs 8 layers 4 membership_proof_size 8832
+FCMPLAYERS inputs 8 layers 5 membership_proof_size 10112
+FCMPLAYERS inputs 8 layers 6 membership_proof_size 10688
+FCMPLAYERS inputs 8 layers 7 membership_proof_size 11968
+FCMPLAYERS inputs 8 layers 8 membership_proof_size 13504
+FCMPLAYERS inputs 8 layers 9 membership_proof_size 13824
+FCMPLAYERS inputs 8 layers 10 membership_proof_size 14144
+FCMPLAYERS inputs 8 layers 11 membership_proof_size 15296
+FCMPLAYERS inputs 8 layers 12 membership_proof_size 16576
+FCMPLAYERS inputs 8 layers 13 membership_proof_size 17728
+FCMPLAYERS inputs 8 layers 14 membership_proof_size 19008
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 8 outputs 2 tree_layers 5 blob 15375 weight 17239 fcmp_pp_bytes 13952 membership_proof 10112 prove_membership_ms 8271.5
+FCMPLAYERS inputs 8 layers 1 membership_proof_size 4416
+FCMPLAYERS inputs 8 layers 2 membership_proof_size 7552
+FCMPLAYERS inputs 8 layers 3 membership_proof_size 7744
+FCMPLAYERS inputs 8 layers 4 membership_proof_size 8832
+FCMPLAYERS inputs 8 layers 5 membership_proof_size 10112
+FCMPLAYERS inputs 8 layers 6 membership_proof_size 10688
+FCMPLAYERS inputs 8 layers 7 membership_proof_size 11968
+FCMPLAYERS inputs 8 layers 8 membership_proof_size 13504
+FCMPLAYERS inputs 8 layers 9 membership_proof_size 13824
+FCMPLAYERS inputs 8 layers 10 membership_proof_size 14144
+FCMPLAYERS inputs 8 layers 11 membership_proof_size 15296
+FCMPLAYERS inputs 8 layers 12 membership_proof_size 16576
+FCMPLAYERS inputs 8 layers 13 membership_proof_size 17728
+FCMPLAYERS inputs 8 layers 14 membership_proof_size 19008
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 16 outputs 2 tree_layers 4 blob 21671 weight 27887 fcmp_pp_bytes 19712 membership_proof 12032 prove_membership_ms 14539
+FCMPLAYERS inputs 16 layers 1 membership_proof_size 4480
+FCMPLAYERS inputs 16 layers 2 membership_proof_size 8704
+FCMPLAYERS inputs 16 layers 3 membership_proof_size 9920
+FCMPLAYERS inputs 16 layers 4 membership_proof_size 12032
+FCMPLAYERS inputs 16 layers 5 membership_proof_size 14336
+FCMPLAYERS inputs 16 layers 6 membership_proof_size 15936
+FCMPLAYERS inputs 16 layers 7 membership_proof_size 18240
+FCMPLAYERS inputs 16 layers 8 membership_proof_size 20800
+FCMPLAYERS inputs 16 layers 9 membership_proof_size 22144
+FCMPLAYERS inputs 16 layers 10 membership_proof_size 23488
+FCMPLAYERS inputs 16 layers 11 membership_proof_size 25664
+FCMPLAYERS inputs 16 layers 12 membership_proof_size 27968
+FCMPLAYERS inputs 16 layers 13 membership_proof_size 30144
+FCMPLAYERS inputs 16 layers 14 membership_proof_size 32448
+[  PASSED  ] 1 test.
+FCMPSIZE inputs 16 outputs 2 tree_layers 5 blob 23975 weight 27887 fcmp_pp_bytes 22016 membership_proof 14336 prove_membership_ms 16186.1
+FCMPLAYERS inputs 16 layers 1 membership_proof_size 4480
+FCMPLAYERS inputs 16 layers 2 membership_proof_size 8704
+FCMPLAYERS inputs 16 layers 3 membership_proof_size 9920
+FCMPLAYERS inputs 16 layers 4 membership_proof_size 12032
+FCMPLAYERS inputs 16 layers 5 membership_proof_size 14336
+FCMPLAYERS inputs 16 layers 6 membership_proof_size 15936
+FCMPLAYERS inputs 16 layers 7 membership_proof_size 18240
+FCMPLAYERS inputs 16 layers 8 membership_proof_size 20800
+FCMPLAYERS inputs 16 layers 9 membership_proof_size 22144
+FCMPLAYERS inputs 16 layers 10 membership_proof_size 23488
+FCMPLAYERS inputs 16 layers 11 membership_proof_size 25664
+FCMPLAYERS inputs 16 layers 12 membership_proof_size 27968
+FCMPLAYERS inputs 16 layers 13 membership_proof_size 30144
+FCMPLAYERS inputs 16 layers 14 membership_proof_size 32448
+[  PASSED  ] 1 test.

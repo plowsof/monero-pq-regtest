@@ -1,0 +1,64 @@
+PQ proof of concept with SP1 STARK proofs (compressed), 2026-12-18, 128 CPUs, 503 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB proof (zstd)    raw bytes
+path 3 seed, polyseed, coinbase (execute only)   14424164     12712         -        -            -            -
+path 3 seed, cake, coinbase (execute only)       658121     12130         -        -            -            -
+path 3 seed, trezor, coinbase (execute only)     632188     12051         -        -            -            -
+path 3 seed, mymonero, coinbase (execute only)     619353     12180         -        -            -            -
+path 3 seed, ledger, coinbase (execute only)     619071     12108         -        -            -            -
+path 3 seed (default wallet), RingCT, 2 in one proof    1373920         -      76.3     27.0       790991      1272832
+path 3 seed, polyseed, coinbase, 1 in one proof   14428861         -     159.0     67.7       794049      1272735
+path 3 seed, cake, coinbase, 1 in one proof      662818         -      93.2     30.4       790645      1272735
+path 2 spend + view key, 1 in one proof          616491         -      71.1     27.2       790344      1272735
+path 1 spend key, 1 in one proof                 619989         -      71.7     27.3       789680      1272735
+path 2 spend + view key, 8 in one proof         4878260         -      95.2     35.7       790738      1273414
+PQ transfer, 1 in -> 2 out                            0         -       0.4      0.5       426698       426698
+PQ transfer, 1 in -> 2 out                            0         -       0.3      0.5       427690       427690
+aggregate: 2 transfers + 1 migration proof      1456577         -      73.7     24.0       796074      1273351
+
+Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path
+(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key
+images and the amount balance. A transfer carries one X-Wing ciphertext and 11 bytes per output (1,158 bytes for 2 outputs);
+a migration output has a 40-byte self-note (the default wallet's two: 80 bytes), bound by the proof.
+monerod checks a proof by running pq-verify (program start and check, verifying key cached): 13263 ms.
+Restart with 16 migrations and 4 transfers in the log, all proofs checked again: 694 ms.
+Aggregate: one proof checks 3 proofs (2 transfers, 1 migration of 2 outputs) inside SP1. The 3 proofs were
+2372525 bytes together; the aggregate is 796074 bytes. monerod checks it in 64 ms.
+For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms
+to make and 10-13 ms to check (pq-bench, one thread).
+
+ok: monerod refuses to run without --regtest
+ok: mined 5 blocks to each wallet
+ok: seed path: 5 outputs migrated
+ok: seed path status: migrated
+ok: second migration of the same outputs refused
+ok: key path: 5 outputs waiting
+ok: second migration without the seed refused while one waits
+ok: key path migrated after the delay
+ok: time cannot go backwards
+ok: info: 10 migrated, frozen and post-quantum outputs
+ok: state replayed after a restart
+ok: legacy spend of migrated outputs rejected by the daemon
+ok: normal legacy spend accepted
+ok: default wallet: new seeds are hashed (wallet2_electrum_hashed) and migrate on the seed path
+ok: a new regtest chain starts with an empty PQ state
+all PQ migration tests passed
+ok: regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme
+ok: transparent pq_migrate refused (--pq-require-zk)
+ok: every seed scheme of equation 8 holds in the guest
+ok: path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK
+ok: path 3: polyseed (PBKDF2-HMAC-SHA256) and cake (secp256k1) seeds migrated by STARK
+ok: paths 2 and 1: waiting, then migrated after the delay
+ok: 8 legacy outputs migrated by one STARK
+ok: legacy spend of migrated outputs rejected
+ok: PQ transfer 1: Alice paid Bob 4 XMR; both wallets found their outputs by the notes
+ok: PQ transfer 2: Bob paid Alice 1 XMR
+ok: the same transfer again: refused (a key image is used already: 5a15fc9ed30...)
+ok: rollback of the last PQ merge: transfer 2 undone, the wallet rescans
+ok: the transfer with a changed note: refused
+ok: transfer 2 submitted again after the rollback: accepted
+ok: one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs
+ok: the aggregate again: refused; after a rollback, a changed note refuses only that transfer; the rest stands
+skip: block proof (pq-block-aggregate and pq-block-verify not in /root/monero-pq-regtest/pq-zk/target/release)
+ok: restart: 16 migrations, 4 transfers (0 of them covered by a block proof), an aggregate and rollbacks replayed; every proof verified again in 694 ms
+peak memory 71004920 KB, wall 1056.59 s

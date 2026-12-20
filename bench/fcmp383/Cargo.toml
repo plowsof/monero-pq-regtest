@@ -1,0 +1,21 @@
+# FCMP++ (monero-oxide at 31c26d9, the commit the FCMP++ stressnet builds) on Helios-383 and Selene-383, to measure
+# its proofs on the 383-bit curves Jamtis-383 assumes. vendor/ is upstream with the circuit's commitment layout
+# generalised past 255-bit scalars; helioselene383/ is the new curve cycle.
+[workspace]
+resolver = "2"
+members = [
+  "helioselene383",
+  "vendor/crypto/helioselene",
+  "vendor/crypto/divisors",
+  "vendor/crypto/generalized-bulletproofs",
+  "vendor/crypto/fcmps/circuit-abstraction",
+  "vendor/crypto/fcmps/ec-gadgets",
+  "vendor/crypto/fcmps",
+]
+exclude = ["vendor/monero-oxide"]
+
+[workspace.lints.rust]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

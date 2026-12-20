@@ -1,0 +1,13 @@
+Polyseed migration (10000 PBKDF2 rounds) with the derivation in segment proofs chained by BLAKE2s commitments
+(tests::a_polyseed_migration_in_segments_full, PQM_PIECE), blowup 16, grinding 24, dev box 128 CPUs, 32 threads,
+2026-12-20. Peak RAM is the largest part (one proof at a time).
+
+piece   segments  segment bytes  migration proof  all bytes    prove   check   peak RAM
+(none)         0              -          6573698    6573698     71.5 s      -   157.8 GB  (full regtest test)
+2500           3        1040196          6190740    9322784    125.6 s   4.5 s   63.8 GB
+1000           9         989656          6137864   15102880    108.3 s  11.5 s   21.0 GB
+ 500          19         967928          6111452   24660968    136.9 s  20.1 s   13.8 GB
+ 250          39         973016          6123944   44345368    211.7 s  40.1 s   10.6 GB
+
+A segment proof is about 1 MB whatever its length (the fixed cost of a STARK at 128 bits); below 500 rounds the
+migration proof itself (about 9-10 GB) sets the peak. Recursion is meant to fold the segments into one proof.

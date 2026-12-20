@@ -386,7 +386,7 @@ namespace cryptonote
       return false;
     }
     for (const pq_migration::pq_output_entry& o : outputs)
-      res.outputs.push_back({o.index, o.owner_commitment, o.amount_commitment, o.note, o.origin});
+      res.outputs.push_back({o.index, o.owner_commitment, o.amount_commitment, o.note, o.origin, o.input_key_images});
     res.status = CORE_RPC_STATUS_OK;
     return true;
   }

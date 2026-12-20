@@ -1,10 +1,10 @@
-//! Serde for 48-byte PQ values (serde's own arrays stop at 32): written as byte strings.
+//! Serde for 32-byte PQ values: written as byte strings.
 
-use crate::poseidon2::BYTES;
+use crate::blake2s::BYTES;
 use serde::de::{Error, SeqAccess, Visitor};
 use serde::{Deserializer, Serializer};
 
-/// A PQ value on the wire: one digest, 12 little-endian u32.
+/// A PQ value on the wire: one digest, 8 little-endian u32.
 pub type Pq = [u8; BYTES];
 
 struct V;

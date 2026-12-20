@@ -1,0 +1,30 @@
+Transfer proof (1 in, 2 out), BLAKE2s, degree 8, queries ceil(2 (131 - grinding) / log2 blowup)
+laptop Intel i5-10210U, RAYON_NUM_THREADS=2, 2026-12-20, examples/blowup.rs
+
+blowup  16, grinding 16, 58 queries, 2^12 rows: proof 427639 bytes, made in 2.07 s, checked in 12.3 ms (best of 3)
+  peak 550416 KB
+blowup  16, grinding 28, 52 queries, 2^12 rows: proof 387555 bytes, made in 9.55 s, checked in 12.0 ms (best of 3)
+  peak 550492 KB
+blowup  64, grinding 16, 39 queries, 2^12 rows: proof 333358 bytes, made in 7.93 s, checked in 11.6 ms (best of 3)
+  peak 2182960 KB
+blowup  64, grinding 28, 35 queries, 2^12 rows: proof 303072 bytes, made in 20.91 s, checked in 11.9 ms (best of 3)
+  peak 2182816 KB
+blowup 256: killed past 8.4 GB on the laptop (no result)
+
+With the AVX2 BLAKE2s hasher (pq-zk/blake2s-hash), same laptop and threads:
+blowup  16, grinding 16, 58 queries, 2^12 rows: proof 420117 bytes, made in 1.41 s, checked in 12.3 ms (best of 3)
+blowup  16, grinding 28, 52 queries, 2^12 rows: proof 385923 bytes, made in 9.40 s, checked in 11.4 ms (best of 3)
+blowup  64, grinding 16, 39 queries, 2^12 rows: proof 327886 bytes, made in 4.86 s, checked in 12.8 ms (best of 3)
+blowup  64, grinding 28, 35 queries, 2^12 rows: proof 306338 bytes, made in 5.28 s, checked in 12.3 ms (best of 3)
+
+Grinding alone (examples/grind.rs, 2 threads, fresh transcripts): 28 bits 22.86 s on average over 8 runs with the
+blake2s_simd batches, 17.11 s over 12 runs with the one-block AVX2 path; 24 bits 0.78 s over 12 runs. The time of
+one run varies a lot (it is the number of tries until a hit), so single proof times above are luck as much as speed.
+
+BLAKE2s on one thread, 36-byte messages: blake2 crate 4.7-5.2 M/s, blake2s_simd one at a time 7.4-8.2 M/s, eight
+at once (one-block AVX2) 17.2 M/s.
+
+Migration spend-key proof, laptop, 2 threads: 69 s before, 33 s with the new hasher (grinding 28), 34 s at grinding 24
+(5.71 MB), 30 s at grinding 20 (5.88 MB). Timing tree at grinding 20: prove 25.8 s, of which computing the quotients
+about 22 s (BLAKE2s table 7.5 s, field multiplication 4.4 s, migration 3.2 s, bytes 2.7 s, xor 2.8 s); inferring the
+constraint degrees 2.2 s in the prover and about 2 s of each check.

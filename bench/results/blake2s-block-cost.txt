@@ -1,0 +1,31 @@
+## blowup 16, 58 queries, all cores
+threads 61
+transaction proof: 426583 bytes, made in 0.68 s; checking it takes 9487 BLAKE2s compressions
+1 tx: 9487 compressions, 2^18 rows x 632 columns, blowup 2^4 q58 pow16: proof 528037 bytes, made in 93.10 s (93.10 s a transaction), checked in 8.3 ms
+2 tx: 18974 compressions, 2^19 rows x 632 columns, blowup 2^4 q58 pow16: proof 552647 bytes, made in 171.05 s (85.53 s a transaction), checked in 9.0 ms
+
+thread 'main' (7258) panicked at /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/p3-monty-31-0.9.0-rc.2/src/monty_31.rs:724:9:
+assertion failed: bits <= Self::TWO_ADICITY
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+Command exited with non-zero status 101
+peak memory 62478588 KB, wall 273.07 s
+## blowup 8, 77 queries, all cores
+threads 61
+transaction proof: 421653 bytes, made in 0.67 s; checking it takes 9311 BLAKE2s compressions
+1 tx: 9311 compressions, 2^18 rows x 632 columns, blowup 2^3 q77 pow16: proof 654805 bytes, made in 52.15 s (52.15 s a transaction), checked in 9.8 ms
+2 tx: 18622 compressions, 2^19 rows x 632 columns, blowup 2^3 q77 pow16: proof 676983 bytes, made in 88.93 s (44.46 s a transaction), checked in 9.4 ms
+4 tx: 37244 compressions, 2^20 rows x 632 columns, blowup 2^3 q77 pow16: proof 699958 bytes, made in 178.55 s (44.64 s a transaction), checked in 10.9 ms
+peak memory 62555024 KB, wall 331.69 s
+## blowup 4, 114 queries, all cores
+threads 61
+transaction proof: 421173 bytes, made in 0.66 s; checking it takes 9281 BLAKE2s compressions
+1 tx: 9281 compressions, 2^18 rows x 632 columns, blowup 2^2 q114 pow16: proof 878149 bytes, made in 24.79 s (24.79 s a transaction), checked in 13.0 ms
+2 tx: 18562 compressions, 2^19 rows x 632 columns, blowup 2^2 q114 pow16: proof 912039 bytes, made in 43.60 s (21.80 s a transaction), checked in 11.1 ms
+4 tx: 37124 compressions, 2^20 rows x 632 columns, blowup 2^2 q114 pow16: proof 967525 bytes, made in 102.46 s (25.61 s a transaction), checked in 13.0 ms
+8 tx: 74248 compressions, 2^21 rows x 632 columns, blowup 2^2 q114 pow16: proof 1010631 bytes, made in 184.27 s (23.03 s a transaction), checked in 13.4 ms
+peak memory 62664236 KB, wall 371.26 s
+## blowup 16, 58 queries, one thread
+threads 1
+transaction proof: 425431 bytes, made in 3.92 s; checking it takes 9447 BLAKE2s compressions
+1 tx: 9447 compressions, 2^18 rows x 632 columns, blowup 2^4 q58 pow16: proof 525957 bytes, made in 236.50 s (236.50 s a transaction), checked in 7.9 ms
+peak memory 31351124 KB, wall 249.74 s
