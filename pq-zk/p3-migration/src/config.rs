@@ -1,4 +1,4 @@
-//! The proof settings: BLAKE2s for every commitment and the transcript, 28 bits of grinding, challenges from the
+//! The proof settings: BLAKE2s for every commitment and the transcript, 24 bits of grinding, challenges from the
 //! degree-8 extension of KoalaBear, hiding. The prover picks the blowup, 16, 32 or 64, and writes it in the proof: a
 //! larger one gives a smaller proof and needs more memory. The queries follow from the blowup and the grinding, so
 //! every choice keeps the same security.
@@ -44,12 +44,13 @@ pub fn log_blowup() -> usize {
     env_in("PQM_LOG_BLOWUP", LOG_BLOWUPS, 4)
 }
 
-/// Grinding bits: 28; PQM_POW picks 16 to 30 for measurements (the verifier must use the same).
+/// Grinding bits: 24 (about a second on two threads; 28 took 17 s for 3% less proof); PQM_POW picks 16 to 30 for
+/// measurements (the verifier must use the same).
 pub fn pow_bits() -> usize {
-    env_in("PQM_POW", 16..=30, 28)
+    env_in("PQM_POW", 16..=30, 24)
 }
 
-/// The queries that keep `SECURITY_BITS` with this blowup and the grinding: 52, 42 and 35.
+/// The queries that keep `SECURITY_BITS` with this blowup and the grinding: 54, 43 and 36.
 pub fn queries_for(log_blowup: usize) -> usize {
     (2 * (SECURITY_BITS - pow_bits())).div_ceil(log_blowup)
 }

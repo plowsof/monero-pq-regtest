@@ -24,7 +24,7 @@ use crate::{public_values, Transfer, TransferAir, F};
 
 #[cfg(not(feature = "d8"))]
 type Challenge = BinomialExtensionField<F, 4>;
-/// Degree 8 (about 2^248): 131 bits with 52 queries and 28 bits of grinding (bench/soundness.py).
+/// Degree 8 (about 2^248): 131 bits with 54 queries and 24 bits of grinding (bench/soundness.py).
 #[cfg(feature = "d8")]
 type Challenge = BinomialExtensionField<F, 8>;
 
@@ -41,7 +41,7 @@ type Challenger = SerializingChallenger32<F, HashChallenger<u8, Blake2sHash, 32>
 pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
 
 pub const MAGIC: &[u8; 4] = b"PQP3";
-/// Settings: blowup 16, 52 queries, 28 bits of grinding, challenges from KoalaBear^8 (feature d8): 131 bits proven
+/// Settings: blowup 16, 54 queries, 24 bits of grinding, challenges from KoalaBear^8 (feature d8): 131 bits proven
 /// (BCIKS20, Johnson regime; bench/soundness.py). Without d8 the challenge field (about 2^124) is too small for that.
 #[cfg(not(any(feature = "blowup64", feature = "blowup256")))]
 pub const LOG_BLOWUP: usize = 4;
@@ -53,12 +53,12 @@ pub const LOG_BLOWUP: usize = 8;
 pub const QUERIES: usize = 56;
 // ceil(2 (131 - POW_BITS) / LOG_BLOWUP)
 #[cfg(all(feature = "d8", not(any(feature = "blowup64", feature = "blowup256"))))]
-pub const QUERIES: usize = 52;
+pub const QUERIES: usize = 54;
 #[cfg(feature = "blowup64")]
-pub const QUERIES: usize = 35;
+pub const QUERIES: usize = 36;
 #[cfg(all(feature = "blowup256", not(feature = "blowup64")))]
-pub const QUERIES: usize = 26;
-pub const POW_BITS: usize = 28;
+pub const QUERIES: usize = 27;
+pub const POW_BITS: usize = 24;
 /// Random codewords that hide the trace: at least the extension degree.
 #[cfg(not(feature = "d8"))]
 const RANDOM_CODEWORDS: usize = 4;
