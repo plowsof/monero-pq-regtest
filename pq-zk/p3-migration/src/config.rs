@@ -1,5 +1,6 @@
 //! The proof settings, as the transfer proof uses them: BLAKE2s for every commitment and the transcript, blowup 16,
-//! 58 queries, 16 bits of grinding, challenges from the degree-8 extension of KoalaBear, hiding.
+//! 58 queries, 16 bits of grinding, challenges from the degree-8 extension of KoalaBear, hiding. A larger blowup or
+//! more grinding can be picked for measurements; the queries always follow, so the security stays the same.
 
 use blake2::{Blake2s256, Digest as _};
 use p3_challenger::{HashChallenger, SerializingChallenger32};
@@ -41,9 +42,28 @@ type Mmcs = MerkleTreeHidingMmcs<F, u8, FieldHash, Compress, StdRng, 2, 32, 4>;
 type Challenger = SerializingChallenger32<F, HashChallenger<u8, Blake2sHash, 32>>;
 pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
 
-pub const LOG_BLOWUP: usize = 4;
-pub const QUERIES: usize = 58;
-pub const POW_BITS: usize = 16;
+/// Bits of security the queries and grinding give together: 2 bits a query at blowup 16 (log2(blowup) / 2 in the
+/// proven list-decoding regime), plus the grinding bits.
+pub const SECURITY_BITS: usize = 131;
+
+fn env_in(name: &str, range: core::ops::RangeInclusive<usize>, default: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).filter(|v| range.contains(v)).unwrap_or(default)
+}
+
+/// log2 of the blowup: 4 (16); PQM_LOG_BLOWUP picks 4 to 8 for measurements.
+pub fn log_blowup() -> usize {
+    env_in("PQM_LOG_BLOWUP", 4..=8, 4)
+}
+
+/// Grinding bits: 16; PQM_POW picks 16 to 30 for measurements.
+pub fn pow_bits() -> usize {
+    env_in("PQM_POW", 16..=30, 16)
+}
+
+/// The queries that keep `SECURITY_BITS` with this blowup and grinding: 58 by default.
+pub fn queries() -> usize {
+    (2 * (SECURITY_BITS - pow_bits())).div_ceil(log_blowup())
+}
 
 /// `queries` FRI queries; fewer only in tests that check constraints, never for a real proof.
 pub fn config_with(queries: usize) -> Config {
@@ -59,18 +79,18 @@ pub fn config_seeded(queries: usize, seed: Option<u64>) -> Config {
     };
     let mmcs = Mmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), 0, rng());
     let fri = FriParameters {
-        log_blowup: LOG_BLOWUP,
+        log_blowup: log_blowup(),
         log_final_poly_len: 4,
         max_log_arity: 2,
         num_queries: queries,
         batch_proof_of_work_bits: 0,
         commit_proof_of_work_bits: 0,
-        query_proof_of_work_bits: POW_BITS,
+        query_proof_of_work_bits: pow_bits(),
         mmcs: ExtensionMmcs::new(mmcs.clone()),
     };
     StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, 8, rng()), Challenger::from_hasher(Vec::new(), Blake2sHash))
 }
 
 pub fn config() -> Config {
-    config_with(QUERIES)
+    config_with(queries())
 }
