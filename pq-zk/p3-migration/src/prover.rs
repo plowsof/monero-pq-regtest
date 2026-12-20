@@ -1,6 +1,6 @@
 //! Proving and checking a migration with the multi-table STARK.
 //!
-//! A proof of 1 to 64 migrations. On the wire: "PQMA", which tables it has (2 bytes, little-endian, bit i for table
+//! A proof of 1 to 64 migrations. On the wire: "PQMA", which tables it has (4 bytes, little-endian, bit i for table
 //! i of `airs()`), log2 of each present table's height (one byte a table), the public values (the relation's
 //! `BatchPublic::to_bytes`: root, notes hash, count, then each migration's statement), then the batch STARK (bincode).
 //!
@@ -33,16 +33,20 @@ pub const MAGIC: &[u8; 4] = b"PQMA";
 /// Rows every table has at least: hiding needs more than 2 (8 x 2 opening points + 58 queries) = 148.
 pub const MIN_ROWS: usize = 256;
 const SEED: u64 = 0x5051_4d33;
-const TABLES: usize = 16;
+const TABLES: usize = 18;
+/// Magic and table set.
+const HEAD: usize = 8;
 /// SHA-256 tables, and the most rows a table may have: KoalaBear's FFTs stop at 2^24 points, and a hiding trace
 /// doubles before the blowup of 16. Polyseed needs about 20000 compressions, 8192 a table.
 const SHA_TABLES: usize = 3;
-const FIRST_SHA: usize = FIELDMUL + 1;
+const FIRST_SHA: usize = FIELDMUL + FIELDMUL_TABLES;
+/// Field multiplication tables: a full batch's scalar multiplications take about a million products.
+const FIELDMUL_TABLES: usize = 3;
 const FIELDMUL: usize = 8;
 const MAX_LOG_ROWS: usize = 19;
 /// Tables every proof has: bytes, xor, keccak-f, hasher, leaf, merkle, smul, blake2s, field multiplication,
 /// migration.
-const ALWAYS: u16 = 0x1ff | 1 << MIGRATION;
+const ALWAYS: u32 = 0x1ff | 1 << MIGRATION;
 const MIGRATION: usize = TABLES - 1;
 const PBKDF2: usize = TABLES - 2;
 const SECP: usize = TABLES - 3;
@@ -92,6 +96,8 @@ fn all_airs(s: &Settings, public: &BatchPublic) -> Vec<MigrationAir> {
         // one amount commitment a migration
         MigrationAir::Blake(Blake2s::new(public.items.len(), MIN_ROWS)),
         MigrationAir::FieldMul(FieldMul),
+        MigrationAir::FieldMul(FieldMul),
+        MigrationAir::FieldMul(FieldMul),
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha(Sha256::default()),
         MigrationAir::Sha(Sha256::default()),
@@ -103,11 +109,11 @@ fn all_airs(s: &Settings, public: &BatchPublic) -> Vec<MigrationAir> {
 }
 
 /// The tables in a proof with these tables present.
-pub fn airs(s: &Settings, present: u16, public: &BatchPublic) -> Vec<MigrationAir> {
+pub fn airs(s: &Settings, present: u32, public: &BatchPublic) -> Vec<MigrationAir> {
     all_airs(s, public).into_iter().enumerate().filter(|(i, _)| present >> i & 1 == 1).map(|(_, a)| a).collect()
 }
 
-fn indices(present: u16) -> Vec<usize> {
+fn indices(present: u32) -> Vec<usize> {
     (0..TABLES).filter(|i| present >> i & 1 == 1).collect()
 }
 
@@ -166,7 +172,7 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
 }
 
 /// Which tables a batch uses, their traces, and the public values.
-pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u16, Vec<RowMajorMatrix<F>>, BatchPublic), String> {
+pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajorMatrix<F>>, BatchPublic), String> {
     let mut counts = ByteCounts::default();
     let mut xors = XorCounts::default();
     let (_, mig_t, public, req) = migration::trace::<F>(batch, s.polyseed_rounds, &mut counts)?;
@@ -184,7 +190,8 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u16, Vec<RowMajor
         let (gx, gy) = crate::ed::generator();
         jobs.push(smul::Job { scalar: [0; 32], x: gx, y: gy, active: false });
     }
-    let (smul_t, _) = smul::trace::<F>(&jobs, &mut counts);
+    let mut muls = req.muls;
+    let (smul_t, _) = smul::trace::<F>(&jobs, &mut counts, &mut muls);
     let (blake_t, _) = blake::trace::<F>(&Blake2s::new(req.blake.len(), MIN_ROWS), &req.blake);
     // an unused table's padding rows would still count bytes, so it is not made at all
     let (pbkdf2_t, more_sha) = match &req.pbkdf2 {
@@ -213,8 +220,17 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u16, Vec<RowMajor
     if let Some(t) = pbkdf2_t {
         optional.push((PBKDF2, t));
     }
-    let fieldmul_t = fieldmul::trace::<F>(&req.muls, MIN_ROWS, &mut counts);
-    let mut all = vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t, fieldmul_t];
+    // as few field multiplication tables as hold the products, shared evenly; the first is always there
+    let used = muls.len().div_ceil(1 << MAX_LOG_ROWS).max(1);
+    if used > FIELDMUL_TABLES {
+        return Err("too many field products for the field multiplication tables".into());
+    }
+    let per = muls.len().div_ceil(used);
+    let mut fieldmul_ts: Vec<_> = (0..used).map(|i| fieldmul::trace::<F>(&muls[(i * per).min(muls.len())..((i + 1) * per).min(muls.len())], MIN_ROWS, &mut counts)).collect();
+    for (i, t) in fieldmul_ts.drain(1..).enumerate() {
+        optional.insert(i, (FIELDMUL + 1 + i, t));
+    }
+    let mut all = vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t, fieldmul_ts.remove(0)];
     for (i, t) in optional {
         present |= 1 << i;
         all.push(t);
@@ -229,11 +245,12 @@ fn lookup_budget() -> usize {
     std::env::var("PQM_LOOKUP_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(7)
 }
 
-fn prover_data(config: &Config, present: u16, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
+fn prover_data(config: &Config, present: u32, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
     // the tables that range-check many bytes: leaf, both scalar multiplications, field multiplication, PBKDF2,
     // migration
     let budgets: Vec<usize> =
-        indices(present).into_iter().map(|i| match i { 4 => 5, 6 | FIELDMUL | SECP | PBKDF2 | MIGRATION => lookup_budget(), _ => 0 }).collect();
+        indices(present).into_iter().map(|i| match i { 4 => 5, 6 | SECP | PBKDF2 | MIGRATION => lookup_budget(),
+            i if (FIELDMUL..FIRST_SHA).contains(&i) => lookup_budget(), _ => 0 }).collect();
     Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, crate::config::LOG_BLOWUP).map_err(|e| format!("{e:?}"))?)
 }
 
@@ -306,19 +323,19 @@ pub fn verify(bytes: &[u8]) -> Result<PublicValues, String> {
 /// Checks a proof of a batch, and returns what it makes public.
 pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, String> {
     let queries = s.queries;
-    if bytes.len() < MAGIC.len() + 2 || &bytes[..4] != MAGIC {
+    if bytes.len() < HEAD || &bytes[..4] != MAGIC {
         return Err("not a migration proof".into());
     }
-    let present = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if present & ALWAYS != ALWAYS || (present as u32) >> TABLES != 0 {
+    let present = u32::from_le_bytes(bytes[4..HEAD].try_into().unwrap());
+    if present & ALWAYS != ALWAYS || present >> TABLES != 0 {
         return Err("bad table set".into());
     }
     let n = present.count_ones() as usize;
-    let at = 6 + n;
+    let at = HEAD + n;
     if bytes.len() < at + pq_relation::BATCH_HEADER {
         return Err("not a migration proof".into());
     }
-    let logs = &bytes[6..at];
+    let logs = &bytes[HEAD..at];
     if logs.iter().any(|&l| !(8..=MAX_LOG_ROWS as u8).contains(&l)) {
         return Err("bad table height".into());
     }

@@ -372,7 +372,7 @@ fn prep<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize) -> Result<
         .map(|j| {
             if j.active {
                 let mut scratch = ByteCounts::default();
-                smul::trace::<F>(&[j.clone()], &mut scratch).1.remove(0)
+                smul::trace::<F>(&[j.clone()], &mut scratch, &mut vec![]).1.remove(0)
             } else {
                 ed::identity()
             }
@@ -550,7 +550,7 @@ fn hints<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize) -> Result
     let v = BigUint::from_bytes_le(&reduce(&w.view_secret_key));
     let v8 = crate::field25519::to_bytes::<32>(&(v * BigUint::from(8u8)));
     let mut scratch = ByteCounts::default();
-    h.smul_out = smul::trace::<F>(&[smul::Job { scalar: v8, x: rx, y: ry, active: true }], &mut scratch).1.remove(0);
+    h.smul_out = smul::trace::<F>(&[smul::Job { scalar: v8, x: rx, y: ry, active: true }], &mut scratch, &mut vec![]).1.remove(0);
     if h.p2 {
         h.s = w.address_secret_key;
         h.major_minor[..4].copy_from_slice(&w.subaddress_major.to_le_bytes());

@@ -66,6 +66,7 @@ enum Table {
     Mul(MulTest),
     Smul(ScalarMul<F>),
     Sink(Sink),
+    FieldMul(crate::fieldmul::FieldMul),
     Perm(KeccakPerm),
     Hasher(Hasher),
     Xor(XorTable),
@@ -86,6 +87,7 @@ impl BaseAir<F> for Table {
             Table::Mul(t) => <MulTest as BaseAir<F>>::width(t),
             Table::Smul(t) => <ScalarMul<F> as BaseAir<F>>::width(t),
             Table::Sink(t) => <Sink as BaseAir<F>>::width(t),
+            Table::FieldMul(t) => <crate::fieldmul::FieldMul as BaseAir<F>>::width(t),
             Table::Perm(t) => <KeccakPerm as BaseAir<F>>::width(t),
             Table::Hasher(t) => <Hasher as BaseAir<F>>::width(t),
             Table::Xor(t) => <XorTable as BaseAir<F>>::width(t),
@@ -156,6 +158,7 @@ impl<AB: AirBuilder<F = F> + PermutationAirBuilder + InteractionBuilder> Air<AB>
             Table::Mul(t) => t.eval(builder),
             Table::Smul(t) => t.eval(builder),
             Table::Sink(t) => t.eval(builder),
+            Table::FieldMul(t) => t.eval(builder),
             Table::Perm(t) => t.eval(builder),
             Table::Hasher(t) => t.eval(builder),
             Table::Xor(t) => t.eval(builder),
@@ -279,19 +282,21 @@ fn scalar_multiplications_match_dalek() {
     // x of P from the dalek point, via our formulas' own normalisation below
     let jobs0 = vec![Job { scalar: x, x: gx.clone(), y: gy.clone(), active: true }];
     let mut counts = ByteCounts::default();
-    let (_, res0) = smul::trace::<F>(&jobs0, &mut counts);
+    let (_, res0) = smul::trace::<F>(&jobs0, &mut counts, &mut vec![]);
     let (px, py_ours) = ed::affine(&res0[0]);
     assert_eq!(py_ours, py, "x G differs from dalek");
     assert_eq!((px.to_bytes_le()[0] & 1), px_sign, "sign of x differs from dalek");
     let jobs = vec![jobs0[0].clone(), Job { scalar: y, x: px, y: py_ours, active: true }];
     let mut counts = ByteCounts::default();
-    let (smul_trace, results) = smul::trace::<F>(&jobs, &mut counts);
+    let mut muls = vec![];
+    let (smul_trace, results) = smul::trace::<F>(&jobs, &mut counts, &mut muls);
+    let mul_t = crate::fieldmul::trace::<F>(&muls, 256, &mut counts);
     let (_, qy) = ed::affine(&results[1]);
     assert_eq!(qy, affine(&q_dalek).1, "y P differs from dalek");
     let msgs: Vec<Vec<F>> = jobs.iter().zip(&results).map(|(j, r)| smul::message::<F>(j, r)).collect();
     let (sink, sink_t) = sink_trace(&msgs);
-    let tables = vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink)];
-    let traces = vec![counts.trace::<F>(), smul_trace, sink_t];
+    let tables = vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink), Table::FieldMul(Default::default())];
+    let traces = vec![counts.trace::<F>(), smul_trace, sink_t, mul_t];
     let took = prove_tables(tables, traces, 4).unwrap();
     println!("2 scalar multiplications (512 rows x {} columns): proved in {took:?}", smul::WIDTH);
 }
@@ -301,16 +306,19 @@ fn a_wrong_scalar_multiplication_is_refused() {
     let (gx, gy) = ed::generator();
     let jobs = vec![Job { scalar: [7; 32], x: gx.clone(), y: gy.clone(), active: true }];
     let mut counts = ByteCounts::default();
-    let (smul_trace, results) = smul::trace::<F>(&jobs, &mut counts);
+    let mut muls = vec![];
+    let (smul_trace, results) = smul::trace::<F>(&jobs, &mut counts, &mut muls);
+    let mul_t = crate::fieldmul::trace::<F>(&muls, 256, &mut counts);
     // claim a different result: the sink's message no longer matches what the table sends
     let mut wrong = results[0].clone();
     wrong.y[0] ^= 1;
     let (sink, sink_t) = sink_trace(&[smul::message::<F>(&jobs[0], &results[0])]);
     // the honest trace proves, so the refusal below is the wrong result's doing
-    prove_tables(vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink)], vec![counts.trace::<F>(), smul_trace.clone(), sink_t], 4).unwrap();
+    let fm = || Table::FieldMul(Default::default());
+    prove_tables(vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink), fm()], vec![counts.trace::<F>(), smul_trace.clone(), sink_t, mul_t.clone()], 4).unwrap();
     let (sink, sink_t) = sink_trace(&[smul::message::<F>(&jobs[0], &wrong)]);
-    let tables = vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink)];
-    let traces = vec![counts.trace::<F>(), smul_trace, sink_t];
+    let tables = vec![Table::Bytes(ByteTable), Table::Smul(ScalarMul::default()), Table::Sink(sink), fm()];
+    let traces = vec![counts.trace::<F>(), smul_trace, sink_t, mul_t];
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prove_tables(tables, traces, 4)));
     assert!(!matches!(r, Ok(Ok(_))), "a wrong result verified");
 }
@@ -590,13 +598,13 @@ fn a_spend_key_migration_proves_and_verifies() {
 
     // another key image in the public values: refused
     // only the ten tables every proof has
-    assert_eq!(u16::from_le_bytes([proof[4], proof[5]]).count_ones(), 10);
+    assert_eq!(u32::from_le_bytes(proof[4..8].try_into().unwrap()).count_ones(), 10);
     let mut bad = proof.clone();
-    bad[6 + 10 + pq_relation::BATCH_HEADER] ^= 1;
+    bad[8 + 10 + pq_relation::BATCH_HEADER] ^= 1;
     assert!(crate::prover::verify(&bad).is_err(), "a changed key image verified");
 
     // a table set without the migration or field multiplication table, or with the secp256k1 table added: refused
-    for (byte, bit) in [(5, 7), (5, 0), (5, 5)] {
+    for (byte, bit) in [(6, 1), (5, 0), (5, 7)] {
         let mut bad = proof.clone();
         bad[byte] ^= 1 << bit;
         assert!(crate::prover::verify(&bad).is_err(), "a changed table set verified");
@@ -610,7 +618,7 @@ fn table_widths() {
     let n = std::env::var("PQM_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     let batch = batch_of((0..n).map(|_| path0_input()).collect());
     let (present, traces, _) = crate::prover::traces(&batch, &Default::default()).unwrap();
-    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "fieldmul", "sha256", "sha256", "sha256", "sha512", "secp", "pbkdf2", "migration"];
+    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "fieldmul", "fieldmul", "fieldmul", "sha256", "sha256", "sha256", "sha512", "secp", "pbkdf2", "migration"];
     let mut cells = 0;
     for (n, t) in (0..names.len()).filter(|i| present >> i & 1 == 1).map(|i| names[i]).zip(&traces) {
         let h = p3_matrix::Matrix::height(t);
@@ -990,8 +998,8 @@ fn a_batch_of_migrations_proves_and_verifies() {
     let batch = batch_of((0..3).map(|_| path0_input()).collect());
     let proof = prove_batch_and_check("batch", &batch);
     let s = crate::prover::Settings::default();
-    let n = u16::from_le_bytes([proof[4], proof[5]]).count_ones() as usize;
-    let at = 6 + n + pq_relation::BATCH_HEADER;
+    let n = u32::from_le_bytes(proof[4..8].try_into().unwrap()).count_ones() as usize;
+    let at = 8 + n + pq_relation::BATCH_HEADER;
     let item = pq_relation::BATCH_ITEM;
 
     // two statements swapped, a changed notes hash, one statement fewer: refused
@@ -1001,7 +1009,7 @@ fn a_batch_of_migrations_proves_and_verifies() {
     bad[at + item..at + 2 * item].copy_from_slice(&a);
     assert!(crate::prover::verify_migrations(&bad, &s).is_err(), "swapped statements verified");
     let mut bad = proof.clone();
-    bad[6 + n + 40] ^= 1;
+    bad[8 + n + 40] ^= 1;
     assert!(crate::prover::verify_migrations(&bad, &s).is_err(), "a changed notes hash verified");
     let mut bad = proof.clone();
     bad[at - 4] -= 1;
@@ -1035,6 +1043,16 @@ fn a_mixed_batch_proves_and_verifies() {
 #[ignore]
 fn a_full_batch_proves_and_verifies() {
     let n = std::env::var("PQM_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(pq_relation::MAX_BATCH);
-    let batch = batch_of((0..n).map(|_| path0_input()).collect());
+    // PQM_PATH=1: view key migrations, the most products a batch can ask for
+    let view_key = std::env::var("PQM_PATH").as_deref() == Ok("1");
+    let input = || {
+        if view_key {
+            let s = Scan { path: 1, scheme: pq_relation::kdf::LEDGER, aux: false, long: false, index: 1, sub: (0, 0), rounds: crate::pbkdf2::POLYSEED_ROUNDS };
+            scan_input(s)
+        } else {
+            path0_input()
+        }
+    };
+    let batch = batch_of((0..n).map(|_| input()).collect());
     prove_batch_and_check("full batch", &batch);
 }

@@ -4,6 +4,8 @@
 //!
 //! The bits are tied to the scalar's bytes: within each group of 8 rows, acc = 2 acc + bit, and on the eighth row
 //! acc equals the byte the row's position picks. Fixed (periodic) columns mark where blocks and bytes start and end.
+//!
+//! An active block asks the field multiplication table for its products; a row holds only their results.
 
 use std::borrow::Cow;
 
@@ -14,7 +16,8 @@ use p3_lookup::{Count, InteractionBuilder};
 use p3_matrix::dense::RowMajorMatrix;
 
 use crate::bytes::{self, ByteCounts};
-use crate::ed::{self, Base, Eval, Fe, Ops, Point, Witness, ADD_COLS, DOUBLE_COLS};
+use crate::ed::{self, Base, Eval, Fe, Ops, Point, Witness};
+use crate::fieldmul;
 use crate::field25519::LIMBS;
 
 pub const BUS: &str = "smul";
@@ -30,7 +33,9 @@ const ACTIVE: usize = ACC + 1;
 const FIRST: usize = ACTIVE + 1;
 const LAST: usize = FIRST + 1;
 const OPS: usize = LAST + 1;
-pub const WIDTH: usize = OPS + DOUBLE_COLS + ADD_COLS + 4 * LIMBS;
+/// Products a row asks for: 8 to double, 7 to add.
+const PRODUCTS: usize = 15;
+pub const WIDTH: usize = OPS + PRODUCTS * LIMBS + 4 * LIMBS;
 
 // periodic columns
 const BLOCK_FIRST: usize = 0;
@@ -65,6 +70,10 @@ impl<F: Field> BaseAir<F> for ScalarMul<F> {
     }
     fn periodic_columns(&self) -> Cow<'_, [Vec<F>]> {
         Cow::Borrowed(&self.periodic)
+    }
+    /// the next row's point, base, scalar, bit, accumulator and flag
+    fn main_next_row_columns(&self) -> Vec<usize> {
+        (0..FIRST).collect()
     }
 }
 
@@ -101,7 +110,7 @@ where
         let b = base(&e(&local[BASE..SCALAR]));
 
         let out = {
-            let mut o = Eval { builder: &mut *builder, cols: &local[OPS..], pos: 0, mul_gate: None };
+            let mut o = Eval { builder: &mut *builder, cols: &local[OPS..], pos: 0, mul_gate: Some(local[ACTIVE].into()) };
             let out = step(&mut o, &bit, &p_in, &b);
             debug_assert_eq!(o.pos, WIDTH - OPS);
             out
@@ -164,8 +173,8 @@ pub struct Job {
 }
 
 /// The trace for `jobs` (padded with inactive ones to a power of two), and each job's result in extended
-/// coordinates, as the bus carries it.
-pub fn trace<F: Field>(jobs: &[Job], counts: &mut ByteCounts) -> (RowMajorMatrix<F>, Vec<Point<i64>>) {
+/// coordinates, as the bus carries it. The active jobs' products go to `muls`.
+pub fn trace<F: Field>(jobs: &[Job], counts: &mut ByteCounts, muls: &mut Vec<fieldmul::Job>) -> (RowMajorMatrix<F>, Vec<Point<i64>>) {
     let mut jobs = jobs.to_vec();
     let (gx, gy) = ed::generator();
     while !jobs.len().is_power_of_two() || jobs.is_empty() {
@@ -196,8 +205,9 @@ pub fn trace<F: Field>(jobs: &[Job], counts: &mut ByteCounts) -> (RowMajorMatrix
             row[ACTIVE] = F::from_bool(job.active);
             row[FIRST] = F::from_bool(r == 0);
             row[LAST] = F::from_bool(r == BLOCK - 1);
-            let (ops, _) = (OPS, ());
-            let mut o = Witness { row: &mut row[ops..], pos: 0, counts, muls: None };
+            let mut unasked = vec![];
+            let asked = if job.active { &mut *muls } else { &mut unasked };
+            let mut o = Witness { row: &mut row[OPS..], pos: 0, counts, muls: Some(asked) };
             p = step(&mut o, &bit, &p, &b);
         }
         if job.active {
