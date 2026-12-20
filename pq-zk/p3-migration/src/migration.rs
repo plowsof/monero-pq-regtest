@@ -370,7 +370,9 @@ fn prep<F: Field>(input: &pq_relation::Input, polyseed_rounds: usize) -> Result<
     let outs: Vec<Point<i64>> = jobs
         .iter()
         .map(|j| {
-            if j.active {
+            if j.active && crate::fixedmul::base_index(j).is_some() {
+                crate::fixedmul::trace::<F>(&[j.clone()], 0, &mut vec![]).1.remove(0)
+            } else if j.active {
                 let mut scratch = ByteCounts::default();
                 smul::trace::<F>(&[j.clone()], &mut scratch, &mut vec![]).1.remove(0)
             } else {

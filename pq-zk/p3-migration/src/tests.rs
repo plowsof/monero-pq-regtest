@@ -302,6 +302,24 @@ fn scalar_multiplications_match_dalek() {
 }
 
 #[test]
+fn fixed_base_multiplications_match_the_general_table() {
+    let mut rng = rand::rng();
+    let (gx, gy) = ed::generator();
+    let (hx, hy) = ed::decompress(&crate::migration::H_BYTES).unwrap();
+    let mut jobs = vec![];
+    for (x, y) in [(gx, gy), (hx, hy)] {
+        for scalar in [[0u8; 32], [0xff; 32], rng.random(), rng.random()] {
+            jobs.push(Job { scalar, x: x.clone(), y: y.clone(), active: true });
+        }
+    }
+    let (_, fixed) = crate::fixedmul::trace::<F>(&jobs, 256, &mut vec![]);
+    let (_, general) = smul::trace::<F>(&jobs, &mut ByteCounts::default(), &mut vec![]);
+    for (a, b) in fixed.iter().zip(&general) {
+        assert_eq!(ed::affine(a), ed::affine(b));
+    }
+}
+
+#[test]
 fn a_wrong_scalar_multiplication_is_refused() {
     let (gx, gy) = ed::generator();
     let jobs = vec![Job { scalar: [7; 32], x: gx.clone(), y: gy.clone(), active: true }];
@@ -598,13 +616,14 @@ fn a_spend_key_migration_proves_and_verifies() {
 
     // another key image in the public values: refused
     // only the ten tables every proof has
-    assert_eq!(u32::from_le_bytes(proof[4..8].try_into().unwrap()).count_ones(), 10);
+    assert_eq!(u32::from_le_bytes(proof[4..8].try_into().unwrap()).count_ones(), 11);
     let mut bad = proof.clone();
-    bad[8 + 10 + pq_relation::BATCH_HEADER] ^= 1;
+    bad[8 + 11 + pq_relation::BATCH_HEADER] ^= 1;
     assert!(crate::prover::verify(&bad).is_err(), "a changed key image verified");
 
-    // a table set without the migration or field multiplication table, or with the secp256k1 table added: refused
-    for (byte, bit) in [(6, 1), (5, 0), (5, 7)] {
+    // a table set without the migration, field multiplication or fixed-base table, or with the secp256k1 table
+    // added: refused
+    for (byte, bit) in [(6, 2), (5, 1), (6, 0), (5, 0)] {
         let mut bad = proof.clone();
         bad[byte] ^= 1 << bit;
         assert!(crate::prover::verify(&bad).is_err(), "a changed table set verified");
@@ -618,7 +637,7 @@ fn table_widths() {
     let n = std::env::var("PQM_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     let batch = batch_of((0..n).map(|_| path0_input()).collect());
     let (present, traces, _) = crate::prover::traces(&batch, &Default::default()).unwrap();
-    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "fieldmul", "fieldmul", "fieldmul", "sha256", "sha256", "sha256", "sha512", "secp", "pbkdf2", "migration"];
+    let names = ["bytes", "xor", "keccak-f", "hasher", "leaf", "merkle", "smul", "blake2s", "fixedmul", "fieldmul", "fieldmul", "fieldmul", "sha256", "sha256", "sha256", "sha512", "secp", "pbkdf2", "migration"];
     let mut cells = 0;
     for (n, t) in (0..names.len()).filter(|i| present >> i & 1 == 1).map(|i| names[i]).zip(&traces) {
         let h = p3_matrix::Matrix::height(t);

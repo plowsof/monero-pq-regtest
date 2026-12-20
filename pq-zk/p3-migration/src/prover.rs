@@ -18,6 +18,7 @@ use pq_relation::{BatchPublic, MigrationBatch, PublicValues};
 use crate::blake::{self, Blake2s};
 use crate::bytes::{ByteCounts, ByteTable, XorCounts, XorTable};
 use crate::fieldmul::{self, FieldMul};
+use crate::fixedmul::{self, FixedMul};
 use crate::config::{config_seeded, Config, F, QUERIES};
 use crate::keccak::{self, Hasher, KeccakPerm};
 use crate::leaf::{self, LeafHash};
@@ -33,7 +34,7 @@ pub const MAGIC: &[u8; 4] = b"PQMA";
 /// Rows every table has at least: hiding needs more than 2 (8 x 2 opening points + 58 queries) = 148.
 pub const MIN_ROWS: usize = 256;
 const SEED: u64 = 0x5051_4d33;
-const TABLES: usize = 18;
+const TABLES: usize = 19;
 /// Magic and table set.
 const HEAD: usize = 8;
 /// SHA-256 tables, and the most rows a table may have: KoalaBear's FFTs stop at 2^24 points, and a hiding trace
@@ -42,11 +43,12 @@ const SHA_TABLES: usize = 3;
 const FIRST_SHA: usize = FIELDMUL + FIELDMUL_TABLES;
 /// Field multiplication tables: a full batch's scalar multiplications take about a million products.
 const FIELDMUL_TABLES: usize = 3;
-const FIELDMUL: usize = 8;
+const FIELDMUL: usize = FIXEDMUL + 1;
+const FIXEDMUL: usize = 8;
 const MAX_LOG_ROWS: usize = 19;
-/// Tables every proof has: bytes, xor, keccak-f, hasher, leaf, merkle, smul, blake2s, field multiplication,
-/// migration.
-const ALWAYS: u32 = 0x1ff | 1 << MIGRATION;
+/// Tables every proof has: bytes, xor, keccak-f, hasher, leaf, merkle, smul, blake2s, fixed-base smul, field
+/// multiplication, migration.
+const ALWAYS: u32 = 0x3ff | 1 << MIGRATION;
 const MIGRATION: usize = TABLES - 1;
 const PBKDF2: usize = TABLES - 2;
 const SECP: usize = TABLES - 3;
@@ -61,6 +63,7 @@ pub enum MigrationAir {
     Merkle(Merkle<F>),
     Smul(ScalarMul<F>),
     Blake(Blake2s),
+    Fixed(FixedMul<F>),
     FieldMul(FieldMul),
     Sha(Sha256),
     Sha512(Sha512),
@@ -95,6 +98,7 @@ fn all_airs(s: &Settings, public: &BatchPublic) -> Vec<MigrationAir> {
         MigrationAir::Smul(ScalarMul::default()),
         // one amount commitment a migration
         MigrationAir::Blake(Blake2s::new(public.items.len(), MIN_ROWS)),
+        MigrationAir::Fixed(FixedMul::default()),
         MigrationAir::FieldMul(FieldMul),
         MigrationAir::FieldMul(FieldMul),
         MigrationAir::FieldMul(FieldMul),
@@ -128,6 +132,7 @@ macro_rules! each {
             MigrationAir::Merkle($t) => $e,
             MigrationAir::Smul($t) => $e,
             MigrationAir::Blake($t) => $e,
+            MigrationAir::Fixed($t) => $e,
             MigrationAir::FieldMul($t) => $e,
             MigrationAir::Sha($t) => $e,
             MigrationAir::Sha512($t) => $e,
@@ -185,13 +190,15 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajor
     let (hasher_t, inputs, _) = keccak::hasher_trace::<F>(&blocks, MIN_ROWS, &mut counts);
     perms.extend(inputs);
     let perm_t = keccak::perm_trace::<F>(&perms, MIN_ROWS);
-    let mut jobs = req.smul.clone();
+    // G and H multiples go to the fixed-base table, the rest to the general one; nobody asks for inactive jobs
+    let (fixed, mut jobs): (Vec<smul::Job>, Vec<smul::Job>) = req.smul.iter().filter(|j| j.active).cloned().partition(|j| fixedmul::base_index(j).is_some());
     while jobs.len() * smul::BLOCK < MIN_ROWS {
         let (gx, gy) = crate::ed::generator();
         jobs.push(smul::Job { scalar: [0; 32], x: gx, y: gy, active: false });
     }
     let mut muls = req.muls;
     let (smul_t, _) = smul::trace::<F>(&jobs, &mut counts, &mut muls);
+    let (fixed_t, _) = fixedmul::trace::<F>(&fixed, MIN_ROWS, &mut muls);
     let (blake_t, _) = blake::trace::<F>(&Blake2s::new(req.blake.len(), MIN_ROWS), &req.blake);
     // an unused table's padding rows would still count bytes, so it is not made at all
     let (pbkdf2_t, more_sha) = match &req.pbkdf2 {
@@ -230,7 +237,7 @@ pub fn traces(batch: &MigrationBatch, s: &Settings) -> Result<(u32, Vec<RowMajor
     for (i, t) in fieldmul_ts.drain(1..).enumerate() {
         optional.insert(i, (FIELDMUL + 1 + i, t));
     }
-    let mut all = vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t, fieldmul_ts.remove(0)];
+    let mut all = vec![counts.trace::<F>(), xors.trace::<F>(), perm_t, hasher_t, leaf_t, merkle_t, smul_t, blake_t, fixed_t, fieldmul_ts.remove(0)];
     for (i, t) in optional {
         present |= 1 << i;
         all.push(t);
@@ -249,7 +256,7 @@ fn prover_data(config: &Config, present: u32, airs: &[MigrationAir], degrees: &[
     // the tables that range-check many bytes: leaf, both scalar multiplications, field multiplication, PBKDF2,
     // migration
     let budgets: Vec<usize> =
-        indices(present).into_iter().map(|i| match i { 4 => 5, 6 | SECP | PBKDF2 | MIGRATION => lookup_budget(),
+        indices(present).into_iter().map(|i| match i { 4 => 5, 6 | FIXEDMUL | SECP | PBKDF2 | MIGRATION => lookup_budget(),
             i if (FIELDMUL..FIRST_SHA).contains(&i) => lookup_budget(), _ => 0 }).collect();
     Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, crate::config::LOG_BLOWUP).map_err(|e| format!("{e:?}"))?)
 }
