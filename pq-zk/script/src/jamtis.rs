@@ -1,6 +1,7 @@
 //! The wallet side of the PQ payment protocol, laid out as in tevador's Jamtis-383 draft (the addressing protocol
 //! MRL chose over Carrot): its key tree and tiers, its hash (Blake2b with personalization "Monero"), its address
-//! (header, 128-bit checksum, encrypted 16-byte address index first, Monero base58), AES-128 address tags, view tags
+//! (header, 128-bit checksum, public keys, encrypted 16-byte address index last, Monero base58; a visual prefix of
+//! 30 characters), AES-128 address tags, view tags
 //! for a find-received server, mandatory change, and one key exchange per transaction.
 //!
 //! Where it differs, and why:
@@ -225,7 +226,13 @@ pub fn open_tag(sga: &[u8; 32], t: &[u8; TAG_LEN]) -> u128 {
     u128::from_le_bytes(block.into())
 }
 
-// --- address encoding: header, 128-bit checksum, payload; Monero base58 (8 bytes to 11 characters) ---
+// --- address encoding: header, 128-bit checksum, payload (keys, then the address tag, as in the 19 December
+// Jamtis-383 revision); Monero base58 (8 bytes to 11 characters) ---
+
+/// Characters wallets show of an address: header, checksum and the first 3 of the payload. The checksum covers the
+/// address tag, so it differs between addresses of one wallet; the 3 payload characters do not, since every address
+/// of a wallet has the same keys.
+pub const VISUAL_PREFIX: usize = 30;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Network {
@@ -306,10 +313,10 @@ fn checksum(header: &str, payload: &[u8]) -> String {
 pub fn encode_address(a: &Address, network: Network) -> String {
     let header = format!("xmrq{}", network.char());
     let mut payload = Vec::with_capacity(PAYLOAD_LEN);
-    payload.extend_from_slice(&a.tag);
     payload.extend_from_slice(&a.keys.apk);
     payload.extend_from_slice(&a.keys.dfr_pub);
     payload.extend_from_slice(&a.keys.ek);
+    payload.extend_from_slice(&a.tag);
     format!("{header}{}{}", checksum(&header, &payload), base58(&payload))
 }
 
@@ -328,11 +335,11 @@ pub fn decode_address(s: &str) -> Result<(Address, Network), String> {
         return Err("wrong address checksum (a typo?)".into());
     }
     let keys = PublicKeys {
-        apk: payload[TAG_LEN..TAG_LEN + APK_LEN].try_into().unwrap(),
-        dfr_pub: payload[TAG_LEN + APK_LEN..TAG_LEN + APK_LEN + 32].try_into().unwrap(),
-        ek: payload[TAG_LEN + APK_LEN + 32..].to_vec(),
+        apk: payload[..APK_LEN].try_into().unwrap(),
+        dfr_pub: payload[APK_LEN..APK_LEN + 32].try_into().unwrap(),
+        ek: payload[APK_LEN + 32..PAYLOAD_LEN - TAG_LEN].to_vec(),
     };
-    Ok((Address { tag: payload[..TAG_LEN].try_into().unwrap(), keys }, network))
+    Ok((Address { tag: payload[PAYLOAD_LEN - TAG_LEN..].try_into().unwrap(), keys }, network))
 }
 
 // --- notes ---
@@ -572,10 +579,11 @@ mod tests {
             b[pos] = if b[pos] == b'A' { b'B' } else { b'A' };
             assert!(decode_address(std::str::from_utf8(&b).unwrap()).is_err(), "position {pos}");
         }
-        // addresses of one wallet differ from the first characters after the header
+        // addresses of one wallet differ in the checksum, inside the visual prefix, and in the tag at the end
         let s2 = k.view.address_gen().address(j + 1, Network::Main);
         assert_ne!(s[5..27], s2[5..27]);
-        assert_ne!(s[27..49], s2[27..49]);
+        assert_eq!(s[27..VISUAL_PREFIX], s2[27..VISUAL_PREFIX]);
+        assert_ne!(s[s.len() - 22..], s2[s2.len() - 22..]);
         // another wallet's sga gives another index
         assert_ne!(open_tag(&Keys::from_master(&[2; 32]).view.sga, &a.tag), j);
     }
