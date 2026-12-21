@@ -42,7 +42,7 @@ the fold needs the peaks above. The wallet's default of 500 rounds (19 segments 
 BLAKE2s table at 2^23 rows and did not fit in 253 GB (the 19 segments alone were killed).
 
 The wallet's default, on a bigger box (2026-12-21, vast.ai box: Xeon Platinum 8273CL, run limited to 54 CPUs and
-2.17 TB; RAYON_NUM_THREADS=54; repository master 126b8d5e, fork 2a187aca), PQM_PIECE=500, ALU 32 lanes:
+2.17 TB; RAYON_NUM_THREADS=54; repository master 1945d0da, fork 2a187aca), PQM_PIECE=500, ALU 32 lanes:
 
 rounds a segment  proofs folded        inner         proved (all)  circuit build/run  compressions  outer blowup  queries  prepared  proved   checked  outer proof   peak
 500               19 segments + 1      24,613,668 B  165.4 s       334 s / 16.1 s     570,675       2             214      90.1 s    273.8 s  67 ms    5,275,196 B   276 GB
