@@ -26,6 +26,12 @@ rand = { version = "0.10.1", features = ["std_rng", "thread_rng"] }
 bincode = { version = "2", features = ["serde"] }
 zstd = "0.13"
 serde = "1"
+# block proofs (feature "block"): the BLAKE2s recursion circuit that checks transfer proofs (branch blake2s-recursion)
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "354fe668b260bbc3ced879b51287758fbaf8dbc1", optional = true }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "354fe668b260bbc3ced879b51287758fbaf8dbc1", optional = true }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "354fe668b260bbc3ced879b51287758fbaf8dbc1", optional = true }
+serde_json = { version = "1", optional = true }
+hex = { version = "0.4", optional = true }
 
 
 [profile.release]
@@ -36,12 +42,24 @@ d8 = []
 # a bigger blowup and fewer queries: still 128 proven bits at degree 8 (bench/soundness.py), smaller proofs
 blowup64 = ["d8"]
 blowup256 = ["d8"]
+# one proof for a block's transfers, and the pq-block-aggregate and pq-block-verify tools
+block = ["d8", "dep:p3-recursion", "dep:p3-circuit", "dep:p3-circuit-prover", "dep:serde_json", "dep:hex"]
+
+[[bin]]
+name = "pq-block-aggregate"
+path = "src/bin/pq-block-aggregate.rs"
+required-features = ["block"]
+
+[[bin]]
+name = "pq-block-verify"
+path = "src/bin/pq-block-verify.rs"
+required-features = ["block"]
 
 [dev-dependencies]
 # the recursion circuit that verifies transfer proofs (branch blake2s-recursion): block proofs
-p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5c9a57252f03bc4b60443f414264dbd1120330b8" }
-p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5c9a57252f03bc4b60443f414264dbd1120330b8" }
-p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5c9a57252f03bc4b60443f414264dbd1120330b8" }
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "354fe668b260bbc3ced879b51287758fbaf8dbc1" }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "354fe668b260bbc3ced879b51287758fbaf8dbc1" }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "354fe668b260bbc3ced879b51287758fbaf8dbc1" }
 p3-lookup = "0.9.0-rc.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 p3-blake3-air = "0.9.0-rc.2"

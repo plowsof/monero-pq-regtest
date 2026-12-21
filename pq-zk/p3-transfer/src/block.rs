@@ -1,0 +1,435 @@
+//! One proof for a block's transfers: every transfer proof checked in one BLAKE2s recursion circuit, and that
+//! circuit's run proved (BLAKE2s, degree 8, 131 bits, not hiding: the circuit takes in only the transfer proofs,
+//! which are hiding). The same circuit as tests/recursion.rs, where it is measured.
+//!
+//! The block proof's statement is a BLAKE2s digest of every transfer's public values, then each transfer proof's
+//! preprocessed commitment, so its verifier hashes the block's transfers itself: it checks which transfers the block
+//! proof covers and that each was proved in the transfer relation.
+//!
+//! A verifier depends only on the number of transfers (every transfer is proved in one canonical shape). A node makes
+//! it once for each number, ahead of time, from sample transfers ([`make_pin`]), and keeps it as a pin: the verifier's
+//! relation and preprocessed commitment ([`p3_circuit_prover::batch_stark_prover::VerifierPin`]). Checking a block
+//! never builds a circuit.
+
+use p3_circuit::ops::{bytes_to_limbs, ByteHash, DIGEST_LIMBS};
+use p3_circuit::{CircuitBuilder, StatementExport};
+use p3_circuit_prover::batch_stark_prover::{BatchStarkProof, CircuitVerifier, PreparedCircuitProver, VerifierPin};
+use p3_commit::ExtensionMmcs;
+use p3_field::{BasedVectorSpace, PrimeCharacteristicRing};
+use p3_fri::FriParameters;
+use p3_merkle_tree::MerkleTreeMmcs;
+use p3_recursion::pcs::fri::{
+    ByteCapTargets, FriVerifierParams, HidingFriProofTargets, InputProofTargets, RecByteHidingMmcs,
+    RecExtensionValMmcs, Witness,
+};
+use p3_recursion::pcs::restore_hiding_fri_query_paths_with;
+use p3_recursion::{
+    merge_hiding_random_openings, observe_opened_values, replay_uni_stark_transcript,
+    verify_p3_uni_proof_circuit_with_challenger, Blake2sFieldChallenger, ObservableCommitment, OpeningTranscript,
+    Poseidon2Config, Recursive, StarkVerifierInputsBuilder,
+};
+use p3_symmetric::CryptographicHasher;
+use pq_relation::transfer::TransferPublic;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+
+use crate::prover::{self, Blake2sHash, Challenge as EF, Compress, Config, FieldHash, Mmcs, Opened};
+use crate::{TransferAir, F};
+
+type E = String;
+fn err(e: impl core::fmt::Debug) -> E {
+    format!("{e:?}")
+}
+
+/// The block proof's blowup: 8, so 72 queries for 131 bits.
+pub const LOG_BLOWUP: usize = 3;
+/// The circuit's ALU packing.
+pub const ALU_LANES: usize = 14;
+/// The most transfers one block proof may hold.
+pub const MAX_BLOCK_TRANSFERS: usize = 256;
+/// The largest block proof file a verifier reads (a block of 42 transfers is about 5 MB).
+pub const MAX_BLOCK_FILE: usize = 16 << 20;
+
+type RecVal = RecByteHidingMmcs<F, 4, FieldHash, Compress, StdRng>;
+type InnerFri =
+    HidingFriProofTargets<F, EF, RecExtensionValMmcs<F, EF, 32, RecVal>, InputProofTargets<F, EF, RecVal>, Witness<F>>;
+
+type OuterMmcs = MerkleTreeMmcs<F, u8, FieldHash, Compress, 2, 32>;
+/// The block proof's configuration.
+pub type OuterConfig = p3_uni_stark::StarkConfig<
+    p3_fri::TwoAdicFriPcs<F, p3_dft::Radix2DitParallel<F>, OuterMmcs, ExtensionMmcs<F, EF, OuterMmcs>>,
+    EF,
+    pq_blake2s_hash::challenger::Blake2sChallenger<F>,
+>;
+pub type OuterProof = BatchStarkProof<OuterConfig>;
+
+fn outer_mmcs() -> OuterMmcs {
+    OuterMmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), 0)
+}
+
+/// The block proof's settings: the transfer proofs' hash, field and security, not hiding.
+pub fn outer_config(log_blowup: usize) -> OuterConfig {
+    let fri = FriParameters {
+        log_blowup,
+        log_final_poly_len: 4,
+        max_log_arity: 2,
+        // ceil(2 (131 - grinding) / log2(blowup)), as the transfer proofs
+        num_queries: (2 * (131 - prover::POW_BITS)).div_ceil(log_blowup),
+        batch_proof_of_work_bits: 0,
+        commit_proof_of_work_bits: 0,
+        query_proof_of_work_bits: prover::POW_BITS,
+        mmcs: ExtensionMmcs::new(outer_mmcs()),
+    };
+    p3_uni_stark::StarkConfig::new(
+        p3_fri::TwoAdicFriPcs::new(p3_dft::Radix2DitParallel::default(), outer_mmcs(), fri),
+        pq_blake2s_hash::challenger::Blake2sChallenger::new(Vec::new()),
+    )
+}
+
+fn inner_fri() -> FriParameters<ExtensionMmcs<F, EF, Mmcs>> {
+    let mmcs = Mmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), prover::CAP_HEIGHT, StdRng::seed_from_u64(0));
+    FriParameters {
+        log_blowup: prover::LOG_BLOWUP,
+        log_final_poly_len: prover::LOG_FINAL_POLY_LEN,
+        max_log_arity: prover::MAX_LOG_ARITY,
+        num_queries: prover::QUERIES,
+        batch_proof_of_work_bits: 0,
+        commit_proof_of_work_bits: 0,
+        query_proof_of_work_bits: prover::POW_BITS,
+        mmcs: ExtensionMmcs::new(mmcs),
+    }
+}
+
+/// The circuit that checks n transfer proofs, built from proofs of the canonical shape.
+pub struct BlockCircuit {
+    pub circuit: p3_circuit::Circuit<EF>,
+    pub schema: p3_circuit::StatementSchema,
+    inputs: Vec<StarkVerifierInputsBuilder<Config, ByteCapTargets<F>, InnerFri>>,
+}
+
+/// Builds the circuit for these proofs' shapes (their contents are not used).
+pub fn circuit(opened: &[Opened]) -> Result<BlockCircuit, E> {
+    let config = prover::config();
+    let air = TransferAir::new();
+    let fri = inner_fri();
+    let params = FriVerifierParams::with_mmcs(
+        fri.log_blowup,
+        fri.log_final_poly_len,
+        fri.max_log_arity,
+        fri.commit_proof_of_work_bits,
+        fri.query_proof_of_work_bits,
+        fri.num_queries,
+        // unused: the Merkle trees hash with BLAKE2s
+        Poseidon2Config::KOALA_BEAR_D4_W16,
+    )
+    .with_byte_hash(ByteHash::Blake2s);
+    let mut b = CircuitBuilder::<EF>::new();
+    b.enable_blake2s_compress::<F>();
+    b.enable_recompose::<F>(p3_circuit::ops::generate_recompose_trace::<F, EF>);
+    let mut inputs = Vec::new();
+    for o in opened {
+        let i = StarkVerifierInputsBuilder::<Config, ByteCapTargets<F>, InnerFri>::allocate(
+            &mut b,
+            &o.proof,
+            Some(&o.key.commitment),
+            o.public_values.len(),
+        );
+        let challenger = Blake2sFieldChallenger::new::<F, EF>(&mut b).map_err(err)?;
+        let ops = verify_p3_uni_proof_circuit_with_challenger::<_, Config, _, InputProofTargets<F, EF, RecVal>, _, _>(
+            &config,
+            &air,
+            &mut b,
+            &i.proof_targets,
+            &i.air_public_targets,
+            &i.preprocessed_commit,
+            &params,
+            challenger,
+        )
+        .map_err(err)?;
+        if !ops.is_empty() {
+            return Err("the transfer verifier left operations unchecked".into());
+        }
+        inputs.push(i);
+    }
+    let mut message: Vec<p3_circuit::ExprId> = Vec::new();
+    for i in &inputs {
+        message.extend(&i.air_public_targets);
+    }
+    for i in &inputs {
+        message.extend(i.preprocessed_commit.as_ref().ok_or("the transfer table has no preprocessed columns")?.to_observation_targets());
+    }
+    let digest = b.byte_hash_field_elements::<F>(ByteHash::Blake2s, &message).map_err(err)?;
+    let exports: Vec<_> = digest.iter().map(|&t| StatementExport::Base(t)).collect();
+    let schema = b.set_statement_exports::<F>(&exports).map_err(err)?;
+    let circuit = b.build().map_err(err)?;
+    Ok(BlockCircuit { circuit, schema, inputs })
+}
+
+/// The block statement for transfers with these public values, in order.
+pub fn statement<'a>(public_values: impl IntoIterator<Item = &'a [F]>) -> Result<Vec<F>, E> {
+    let key = prover::stored_key()?;
+    let commitment: Vec<F> = <ByteCapTargets<F> as Recursive<EF>>::get_values(&key.commitment)
+        .into_iter()
+        .map(|v: EF| <EF as BasedVectorSpace<F>>::as_basis_coefficients_slice(&v)[0])
+        .collect();
+    let mut values: Vec<F> = Vec::new();
+    let mut n = 0;
+    for pv in public_values {
+        values.extend(pv);
+        n += 1;
+    }
+    for _ in 0..n {
+        values.extend(&commitment);
+    }
+    Ok(FieldHash::new(Blake2sHash)
+        .hash_iter(values.iter().copied())
+        .chunks(2)
+        .map(|pair| F::from_u16(u16::from_le_bytes([pair[0], pair[1]])))
+        .collect())
+}
+
+/// The circuit's inputs for these proofs: public, then private (each proof's advice, then its Merkle siblings).
+fn inputs(bc: &BlockCircuit, opened: &[Opened]) -> Result<(Vec<EF>, Vec<EF>), E> {
+    let config = prover::config();
+    let air = TransferAir::new();
+    let fri = inner_fri();
+    let tree = outer_mmcs();
+    let mut public = Vec::new();
+    let mut private = Vec::new();
+    for (o, i) in opened.iter().zip(&bc.inputs) {
+        let commit = Some(o.key.commitment.clone());
+        let (p, s) = i.pack_values(&o.public_values, &o.proof, &commit);
+        public.extend(p);
+        private.extend(s);
+        let OpeningTranscript { mut challenger, mut commitments_with_opening_points } =
+            replay_uni_stark_transcript(&config, &air, &o.proof, &o.public_values, Some(&o.key.commitment)).map_err(err)?;
+        merge_hiding_random_openings::<Config>(&mut commitments_with_opening_points, &o.proof.opening_proof.0).map_err(err)?;
+        observe_opened_values::<Config>(&mut challenger, &commitments_with_opening_points, fri.batch_proof_of_work_bits);
+        let claims: Vec<_> = commitments_with_opening_points.iter().cloned().map(Into::into).collect();
+        let paths = restore_hiding_fri_query_paths_with(
+            &fri,
+            &Mmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), prover::CAP_HEIGHT, StdRng::seed_from_u64(1)),
+            &tree,
+            &tree,
+            &o.proof.opening_proof.1,
+            &mut challenger,
+            &claims,
+        )
+        .map_err(err)?;
+        for q in &paths {
+            for path in q.input.iter().chain(&q.commit_phase) {
+                for sibling in path {
+                    let limbs = bytes_to_limbs(sibling);
+                    debug_assert_eq!(limbs.len(), DIGEST_LIMBS);
+                    private.extend(limbs.into_iter().map(EF::from_u16));
+                }
+            }
+        }
+    }
+    Ok((public, private))
+}
+
+/// The block prover for this circuit: BLAKE2s, degree 8, not hiding.
+pub fn prepare(bc: &BlockCircuit, log_blowup: usize, alu_lanes: usize) -> Result<PreparedCircuitProver<OuterConfig>, E> {
+    use p3_circuit::ops::NpoTypeId;
+    use p3_circuit_prover::batch_stark_prover::{
+        recompose_air_builders, BatchStarkProver, Blake2sCompressAirBuilder, Blake2sCompressPreprocessor,
+        Blake2sCompressProver,
+    };
+    use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
+    use p3_circuit_prover::{
+        ConstraintProfile, RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver,
+        TablePacking,
+    };
+    let schema = &bc.schema;
+    let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
+        Box::new(Blake2sCompressPreprocessor),
+        Box::new(RecomposePreprocessor::new(true)),
+        Box::new(StatementPreprocessor::new(schema.clone())),
+    ];
+    // in the order the table provers are registered: BLAKE2s, recompose, statement
+    let mut air_builders: Vec<Box<dyn NpoAirBuilder<OuterConfig, 8>>> = vec![Box::new(Blake2sCompressAirBuilder::<8>)];
+    air_builders.extend(recompose_air_builders(1, true));
+    air_builders.push(Box::new(StatementAirBuilder::<8>::new(schema.clone())));
+    // the statement table has one row; FRI needs more than 2^log_final_poly_len
+    let packing = TablePacking::new(8, alu_lanes).with_npo_min_height(NpoTypeId::statement(), 32);
+    let mut p = BatchStarkProver::new(outer_config(log_blowup)).with_table_packing(packing);
+    p.register_table_prover(Box::new(Blake2sCompressProver::<8>));
+    p.register_recompose_table::<8>(true);
+    p.register_table_prover(Box::new(StatementProver::<8>::new(schema.clone())));
+    p.prepare_circuit::<EF, 8>(&bc.circuit, &preprocessors, &air_builders, ConstraintProfile::Standard).map_err(err)
+}
+
+fn encode<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, E> {
+    bincode::serde::encode_to_vec(v, bincode::config::standard()).map_err(err)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, E> {
+    let (v, used) = bincode::serde::decode_from_slice(b, bincode::config::standard()).map_err(err)?;
+    if used != b.len() {
+        return Err("trailing bytes".into());
+    }
+    Ok(v)
+}
+
+/// A block proof, made.
+pub struct Proved {
+    /// The transfers' statements, in order.
+    pub publics: Vec<TransferPublic>,
+    /// The block proof.
+    pub proof: Vec<u8>,
+    /// The block statement it proves.
+    pub statement: Vec<F>,
+}
+
+/// One block proof for these transfer proofs, each checked first. The proof is checked against its statement
+/// before it is returned.
+pub fn prove(proofs: &[Vec<u8>], log: &mut dyn FnMut(String)) -> Result<Proved, E> {
+    if proofs.is_empty() || proofs.len() > MAX_BLOCK_TRANSFERS {
+        return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
+    }
+    let mut publics = Vec::new();
+    let mut opened = Vec::new();
+    for (k, p) in proofs.iter().enumerate() {
+        publics.push(prover::verify(p).map_err(|e| format!("transfer {k}: {e}"))?);
+        opened.push(prover::open(p)?);
+    }
+    let t = std::time::Instant::now();
+    let bc = circuit(&opened)?;
+    log(format!("circuit for {} transfers built in {:?}", opened.len(), t.elapsed()));
+    let (public, private) = inputs(&bc, &opened)?;
+    let t = std::time::Instant::now();
+    let mut runner = bc.circuit.runner();
+    runner.set_public_inputs(&public).map_err(err)?;
+    runner.set_private_inputs(&private).map_err(err)?;
+    let traces = runner.run().map_err(|e| format!("a transfer proof does not verify in the circuit: {e:?}"))?;
+    log(format!("circuit ran in {:?}", t.elapsed()));
+    let t = std::time::Instant::now();
+    let prepared = prepare(&bc, LOG_BLOWUP, ALU_LANES)?;
+    log(format!("prover prepared in {:?}", t.elapsed()));
+    let t = std::time::Instant::now();
+    let outer = prepared.prove(&traces).map_err(err)?;
+    log(format!("block proof made in {:?}", t.elapsed()));
+    let pvs: Vec<Vec<F>> = opened.iter().map(|o| o.public_values.clone()).collect();
+    let statement = statement(pvs.iter().map(|v| &v[..]))?;
+    prepared.verifier().verify(&outer, &statement).map_err(|e| format!("the block proof does not check: {e:?}"))?;
+    Ok(Proved { publics, proof: encode(&outer)?, statement })
+}
+
+/// The pin (the verifier as bytes) for block proofs of `n` transfers, made from sample transfers.
+pub fn make_pin(n: usize) -> Result<Vec<u8>, E> {
+    if n == 0 || n > MAX_BLOCK_TRANSFERS {
+        return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
+    }
+    let opened: Vec<Opened> = (0..n)
+        .map(|i| prover::prove(&crate::sample::transfer(1, 2, 1000 + i as u64)).and_then(|p| prover::open(&p)))
+        .collect::<Result<_, _>>()?;
+    let bc = circuit(&opened)?;
+    let prepared = prepare(&bc, LOG_BLOWUP, ALU_LANES)?;
+    encode(&prepared.verifier().pin().map_err(err)?)
+}
+
+/// Checks a block proof against a pin and the block statement.
+pub fn check(pin: &[u8], proof: &[u8], statement: &[F]) -> Result<(), E> {
+    let pin: VerifierPin<OuterConfig> = decode(pin)?;
+    let verifier = CircuitVerifier::from_pin(outer_config(LOG_BLOWUP), pin).map_err(err)?;
+    let proof: OuterProof = decode(proof)?;
+    proof.validate().map_err(err)?;
+    verifier.verify(&proof, statement).map_err(err)
+}
+
+/// A block proof file: "PQB1", u16 count, then for each transfer a u32 length and its statement
+/// (TransferPublic::to_bytes), then the block proof.
+pub const BLOCK_MAGIC: &[u8; 4] = b"PQB1";
+
+pub fn is_block_proof(b: &[u8]) -> bool {
+    b.starts_with(BLOCK_MAGIC)
+}
+
+pub fn block_file(publics: &[TransferPublic], proof: &[u8]) -> Vec<u8> {
+    let mut out = BLOCK_MAGIC.to_vec();
+    out.extend((publics.len() as u16).to_le_bytes());
+    for p in publics {
+        let b = p.to_bytes();
+        out.extend((b.len() as u32).to_le_bytes());
+        out.extend(b);
+    }
+    out.extend(proof);
+    out
+}
+
+/// The transfers' statements and the proof bytes.
+pub fn parse_block_file(b: &[u8]) -> Result<(Vec<TransferPublic>, &[u8]), E> {
+    if !is_block_proof(b) || b.len() < 6 {
+        return Err("not a block proof".into());
+    }
+    let n = u16::from_le_bytes([b[4], b[5]]) as usize;
+    if n == 0 || n > MAX_BLOCK_TRANSFERS {
+        return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
+    }
+    let mut at = 6;
+    let mut publics = Vec::with_capacity(n);
+    for _ in 0..n {
+        let len = b.get(at..at + 4).ok_or("short file")?;
+        let len = u32::from_le_bytes(len.try_into().unwrap()) as usize;
+        at += 4;
+        let s = b.get(at..at + len).ok_or("short file")?;
+        publics.push(TransferPublic::from_bytes(s).ok_or("bad statement")?);
+        at += len;
+    }
+    Ok((publics, &b[at..]))
+}
+
+fn pin_path(dir: &std::path::Path, n: usize) -> std::path::PathBuf {
+    dir.join(format!("{n}.pin"))
+}
+
+/// The pin for block proofs of `n` transfers, from the pins folder. Pins are made ahead of time
+/// ([`store_pin`]), never while checking a block: making one costs as much as building a block's circuit.
+pub fn pinned(dir: &std::path::Path, n: usize) -> Result<Vec<u8>, E> {
+    if n == 0 || n > MAX_BLOCK_TRANSFERS {
+        return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
+    }
+    std::fs::read(pin_path(dir, n)).map_err(|_| format!("no verifier for {n} transfers: make it with --make-pin {n}"))
+}
+
+/// Makes the pin for block proofs of `n` transfers and stores it in `dir`.
+pub fn store_pin(dir: &std::path::Path, n: usize) -> Result<Vec<u8>, E> {
+    let pin = make_pin(n)?;
+    std::fs::create_dir_all(dir).map_err(err)?;
+    let path = pin_path(dir, n);
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, &pin).map_err(err)?;
+    std::fs::rename(&tmp, &path).map_err(err)?;
+    Ok(pin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two transfers in one block proof, checked with a pin made from other sample transfers; a changed statement,
+    /// another transfer's statement and the pin for another number of transfers are refused. Needs tens of GB.
+    #[test]
+    #[ignore = "needs tens of GB of memory"]
+    fn a_block_proof_checks_with_a_pin() {
+        let proofs: Vec<Vec<u8>> =
+            (0..2).map(|i| prover::prove(&crate::sample::transfer(1, 2, 7 + i)).unwrap()).collect();
+        let proved = prove(&proofs, &mut |s| println!("  {s}")).unwrap();
+        let pin = make_pin(2).unwrap();
+        println!("block proof {} bytes, pin {} bytes", proved.proof.len(), pin.len());
+        check(&pin, &proved.proof, &proved.statement).unwrap();
+        let mut wrong = proved.statement.clone();
+        wrong[0] += F::ONE;
+        assert!(check(&pin, &proved.proof, &wrong).is_err(), "a changed statement was accepted");
+        let other = prover::open(&prover::prove(&crate::sample::transfer(1, 2, 99)).unwrap()).unwrap();
+        let first = prover::open(&proofs[0]).unwrap();
+        let swapped = statement([&first.public_values[..], &other.public_values[..]]).unwrap();
+        assert!(check(&pin, &proved.proof, &swapped).is_err(), "another transfer's statement was accepted");
+        assert!(check(&make_pin(1).unwrap(), &proved.proof, &proved.statement).is_err(), "the pin for 1 transfer took 2");
+        let file = block_file(&proved.publics, &proved.proof);
+        let (publics, proof) = parse_block_file(&file).unwrap();
+        assert_eq!(publics, proved.publics);
+        assert_eq!(proof, &proved.proof[..]);
+    }
+}

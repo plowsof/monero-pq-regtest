@@ -175,7 +175,8 @@ pub fn all_keys_bytes() -> Result<Vec<u8>, String> {
     bincode::serde::encode_to_vec(&keys, bincode::config::standard()).map_err(|e| e.to_string())
 }
 
-fn stored_key() -> Result<PreprocessedVerifierKey<Config>, String> {
+/// The verifier's key of the canonical shape, as SCHEDULE_KEYS holds it.
+pub fn stored_key() -> Result<PreprocessedVerifierKey<Config>, String> {
     // the stored key is for blowup 16; the blowup benchmarks compute theirs
     if cfg!(any(feature = "blowup64", feature = "blowup256")) {
         return compute_key();

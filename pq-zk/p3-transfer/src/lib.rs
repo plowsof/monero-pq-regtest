@@ -23,6 +23,8 @@ use pq_relation::transfer::TransferPublic;
 
 pub mod air;
 pub mod blake2s_table;
+#[cfg(feature = "block")]
+pub mod block;
 pub mod prover;
 pub mod sample;
 
