@@ -1,0 +1,26 @@
+Polyseed segment proofs folded in the BLAKE2s recursion circuit, and that circuit's run proved (outer proof).
+2026-12-21, vast.ai box: 32 threads, 503 GB, of which a run gets about 253 GB (killed there). Plonky3-recursion
+fork plowsof/Plonky3-recursion 2a187aca.
+Test: pq-zk/p3-migration polyseed_segments_fold_in_a_recursion_circuit (--ignored), PQM_SEGMENTS=n PQM_PIECE=rounds
+PQM_PROVE_OUTER=1 PQM_OUTER=blake2s.
+
+Inner: segment proofs from round 1 of Polyseed's 10,000 PBKDF2 rounds, each opening the commitment the one before
+made (byte, XOR, SHA-256, PBKDF2 and BLAKE2s tables, 5 tables), blowup 16, 54 queries, 24 bits of grinding, made
+by the test. Outer: BLAKE2s, degree 8, not hiding, 24 bits of grinding, queries for 131 bits. Its statement is a
+16-limb BLAKE2s digest of every segment's public values (rounds, from, to, the two commitments) and preprocessed
+commitment; the test checks that a changed digest is refused. Its verifier recomputes the digest from the segment
+headers (rounds, from, to, commitments and table heights, about 90 bytes a segment) and checks the chain on them,
+as verify_with_segments does today, but checks one STARK instead of every segment's.
+
+segments x rounds  inner        circuit build/run  compressions  ALU lanes  outer blowup  queries  prepared  proved   checked  outer proof   peak
+1 x 500            960,280 B    6.5 s / 0.51 s     24,442        14         8             72       2.4 s     8.8 s    13 ms    1,523,594 B   30 GB
+9 x 1000           8,973,722 B  87.9 s / 5.22 s    229,238       28         2             214      26.4 s    73.9 s   33 ms    4,914,870 B   126 GB
+19 x 500           18,527,434 B 184 s / 11.2 s     465,550       28         2             214      killed at 253 GB while proving
+
+Segment proving (in the test, 32 threads): 7.0 s for one of 500 rounds, 95.8 s for nine of 1000, 130 s for 19 of 500.
+9 x 1000 tables (height x width): 2^11 x 8, 2^10 x 64, 2^20 x 920 (ALU), 2^22 x 1,968 (BLAKE2s), 2^16 x 8,
+2^5 x 16 (statement). 19 x 500 needs the BLAKE2s table at 2^23 rows, as 42 transfer proofs do, and did not fit.
+
+A whole Polyseed derivation at 1000 rounds a segment is 9 segments then the migration proof (rounds 9001-10000):
+15.1 MB of proofs (polyseed-segments.txt), or 4.9 MB for the folded segments plus the 6.1 MB migration proof.
+The migration proof is not folded with them here.
