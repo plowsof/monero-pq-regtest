@@ -93,7 +93,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    fn queries_at(&self, log_blowup: usize) -> usize {
+    pub fn queries_at(&self, log_blowup: usize) -> usize {
         self.queries.unwrap_or_else(|| queries_for(log_blowup))
     }
 }
@@ -395,8 +395,25 @@ pub fn verify_migrations(bytes: &[u8], s: &Settings) -> Result<BatchPublic, Stri
     Ok(public)
 }
 
-/// Checks a proof of a batch: what it makes public, and the round and commitment its PBKDF2 tail starts from.
-pub fn verify_migrations_tail(bytes: &[u8], s: &Settings) -> Result<(BatchPublic, Option<(usize, [u32; 8])>), String> {
+/// A migration proof taken apart: everything a verifier, native or in a recursion circuit, needs.
+pub struct OpenedProof {
+    /// What the proof makes public.
+    pub public: BatchPublic,
+    /// The round and commitment a PBKDF2 tail starts from, if the derivation was proved in segments.
+    pub tail: Option<(usize, [u32; 8])>,
+    /// The tables, in proof order.
+    pub airs: Vec<MigrationAir>,
+    pub proof: BatchProof<Config>,
+    /// Public values per table.
+    pub public_values: Vec<Vec<F>>,
+    /// The fixed tables' commitments and the lookup layout.
+    pub data: ProverData<Config>,
+    /// The verifier's settings: blowup, queries and grinding.
+    pub config: Config,
+}
+
+/// Reads a migration proof and rebuilds its tables, fixed commitments and settings, without checking the proof.
+pub fn open_proof(bytes: &[u8], s: &Settings) -> Result<OpenedProof, String> {
     if bytes.len() < HEAD || &bytes[..4] != MAGIC {
         return Err("not a migration proof".into());
     }
@@ -459,8 +476,15 @@ pub fn verify_migrations_tail(bytes: &[u8], s: &Settings) -> Result<(BatchPublic
     let degrees: Vec<usize> = logs.iter().map(|&l| l as usize + 1).collect();
     let data = prover_data(&fixed, lb, present, &airs, &degrees)?;
     let config = config_seeded(queries, lb, None);
-    verify_batch(&config, &airs, &proof, &public_values(&airs, public_bytes), &data.common).map_err(|e| format!("{e:?}"))?;
-    Ok((public, tail))
+    let public_values = public_values(&airs, public_bytes);
+    Ok(OpenedProof { public, tail, airs, proof, public_values, data, config })
+}
+
+/// Checks a proof of a batch: what it makes public, and the round and commitment its PBKDF2 tail starts from.
+pub fn verify_migrations_tail(bytes: &[u8], s: &Settings) -> Result<(BatchPublic, Option<(usize, [u32; 8])>), String> {
+    let o = open_proof(bytes, s)?;
+    verify_batch(&o.config, &o.airs, &o.proof, &o.public_values, &o.data.common).map_err(|e| format!("{e:?}"))?;
+    Ok((o.public, o.tail))
 }
 
 #[allow(dead_code)]

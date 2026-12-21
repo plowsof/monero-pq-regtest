@@ -21,10 +21,13 @@ pub type Challenge = BinomialExtensionField<F, 8>;
 /// BLAKE2s-256, eight messages at once with AVX2.
 pub use pq_blake2s_hash::Blake2sHash;
 
-type FieldHash = SerializingHasher<Blake2sHash>;
-type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
+pub type FieldHash = SerializingHasher<Blake2sHash>;
+pub type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
 type Dft = Radix2DitParallel<F>;
-type Mmcs = MerkleTreeHidingMmcs<F, u8, FieldHash, Compress, StdRng, 2, 32, 4>;
+/// Salt elements a hiding leaf appends to its row.
+pub const SALT_ELEMS: usize = 4;
+pub type Mmcs = MerkleTreeHidingMmcs<F, u8, FieldHash, Compress, StdRng, 2, 32, SALT_ELEMS>;
+pub type ChallengeMmcs = ExtensionMmcs<F, Challenge, Mmcs>;
 // field elements sampled as 24 bytes mod p, so a recursion circuit can follow the transcript
 type Challenger = Blake2sChallenger<F>;
 pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
@@ -73,8 +76,19 @@ pub fn config_seeded(queries: usize, log_blowup: usize, seed: Option<u64>) -> Co
         Some(s) => StdRng::seed_from_u64(s),
         None => rand::make_rng::<StdRng>(),
     };
-    let mmcs = Mmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), 0, rng());
-    let fri = FriParameters {
+    let mmcs = mmcs(rng());
+    let fri = fri_parameters(queries, log_blowup, mmcs.clone());
+    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, 8, rng()), Challenger::new(Vec::new()))
+}
+
+/// The hiding BLAKE2s tree every commitment uses, salted from `rng`.
+pub fn mmcs(rng: StdRng) -> Mmcs {
+    Mmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), 0, rng)
+}
+
+/// The FRI settings, with `mmcs` for the folding rounds.
+pub fn fri_parameters(queries: usize, log_blowup: usize, mmcs: Mmcs) -> FriParameters<ChallengeMmcs> {
+    FriParameters {
         log_blowup,
         log_final_poly_len: 4,
         max_log_arity: 2,
@@ -82,9 +96,8 @@ pub fn config_seeded(queries: usize, log_blowup: usize, seed: Option<u64>) -> Co
         batch_proof_of_work_bits: 0,
         commit_proof_of_work_bits: 0,
         query_proof_of_work_bits: pow_bits(),
-        mmcs: ExtensionMmcs::new(mmcs.clone()),
-    };
-    StarkConfig::new(HidingFriPcs::new(Dft::default(), mmcs, fri, 8, rng()), Challenger::new(Vec::new()))
+        mmcs: ExtensionMmcs::new(mmcs),
+    }
 }
 
 pub fn config() -> Config {

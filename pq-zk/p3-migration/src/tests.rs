@@ -1165,3 +1165,137 @@ fn a_full_batch_proves_and_verifies() {
     let batch = batch_of((0..n).map(|_| input()).collect());
     prove_batch_and_check("full batch", &batch);
 }
+
+/// A real migration proof checked inside the BLAKE2s recursion circuit: the batch-STARK verifier with the BLAKE2s
+/// transcript and BLAKE2s Merkle openings, siblings restored from the proof's pruned paths. A changed sibling fails.
+/// Needs about 74 GB and 12 minutes on 32 threads: `cargo test --release -- --ignored a_migration_proof`.
+#[test]
+#[ignore = "needs about 74 GB of memory"]
+fn a_migration_proof_verifies_in_a_recursion_circuit() {
+    use p3_circuit::ops::{bytes_to_limbs, ByteHash, NpoTypeId, DIGEST_LIMBS};
+    use p3_circuit::CircuitBuilder;
+    use p3_lookup::logup::LogUpGadget;
+    use p3_merkle_tree::MerkleTreeMmcs;
+    use p3_recursion::pcs::fri::{
+        ByteCapTargets, FriVerifierParams, HidingFriProofTargets, InputProofTargets, RecByteHidingMmcs,
+        RecExtensionValMmcs, Witness,
+    };
+    use p3_recursion::pcs::restore_hiding_fri_query_paths_with;
+    use p3_recursion::{
+        merge_hiding_random_openings, observe_opened_values, replay_batch_stark_transcript,
+        verify_batch_circuit_with_challenger, BatchStarkVerifierInputsBuilder, Blake2sFieldChallenger,
+        OpeningTranscript, Poseidon2Config,
+    };
+    use rand::SeedableRng;
+
+    use crate::config::{fri_parameters, mmcs, Challenge as EF, Compress, Config, FieldHash, SALT_ELEMS};
+
+    type RecVal = RecByteHidingMmcs<F, SALT_ELEMS, FieldHash, Compress, rand::rngs::StdRng>;
+    type InnerFri =
+        HidingFriProofTargets<F, EF, RecExtensionValMmcs<F, EF, 32, RecVal>, InputProofTargets<F, EF, RecVal>, Witness<F>>;
+
+    let input = path0_input();
+    let bytes = crate::prover::prove(&input).unwrap();
+    let s = crate::prover::Settings::default();
+    let o = crate::prover::open_proof(&bytes, &s).unwrap();
+    let lb = bytes[8] as usize;
+    let queries = s.queries_at(lb);
+    let common = &o.data.common;
+    let fri = fri_parameters(queries, lb, mmcs(rand::rngs::StdRng::seed_from_u64(0)));
+
+    let start = std::time::Instant::now();
+    let params = FriVerifierParams::with_mmcs(
+        fri.log_blowup,
+        fri.log_final_poly_len,
+        fri.max_log_arity,
+        fri.commit_proof_of_work_bits,
+        fri.query_proof_of_work_bits,
+        fri.num_queries,
+        // unused: the Merkle trees hash with BLAKE2s
+        Poseidon2Config::KOALA_BEAR_D4_W16,
+    )
+    .with_byte_hash(ByteHash::Blake2s);
+    let mut b = CircuitBuilder::<EF>::new();
+    b.enable_blake2s_compress::<F>();
+    b.enable_recompose::<F>(p3_circuit::ops::generate_recompose_trace::<F, EF>);
+    let lookup_gadget = LogUpGadget::new();
+    let counts: Vec<usize> = o.public_values.iter().map(Vec::len).collect();
+    let inputs =
+        BatchStarkVerifierInputsBuilder::<Config, ByteCapTargets<F>, InnerFri>::allocate(&mut b, &o.proof, common, &counts)
+            .unwrap();
+    let challenger = Blake2sFieldChallenger::new::<F, EF>(&mut b).unwrap();
+    let op_ids = verify_batch_circuit_with_challenger(
+        &o.config,
+        &o.airs,
+        &mut b,
+        &inputs.proof_targets,
+        &inputs.air_public_targets,
+        &params,
+        &inputs.common_data,
+        &lookup_gadget,
+        challenger,
+    )
+    .unwrap();
+    assert!(op_ids.is_empty());
+    let circuit = b.build().unwrap();
+    let built = start.elapsed();
+    let (public, mut private) = inputs.pack_values(&o.public_values, &o.proof, common);
+    let advice = private.len();
+
+    // the siblings: replay the native transcript, then restore every query's paths from the pruned proof
+    let OpeningTranscript { mut challenger, mut commitments_with_opening_points } =
+        replay_batch_stark_transcript(&o.airs, &o.config, &o.proof, &o.public_values, common, &lookup_gadget)
+            .expect("the transcript replays")
+            .0;
+    merge_hiding_random_openings::<Config>(&mut commitments_with_opening_points, &o.proof.opening_proof.0)
+        .expect("the random openings match");
+    observe_opened_values::<Config>(&mut challenger, &commitments_with_opening_points, fri.batch_proof_of_work_bits);
+    let claims: Vec<_> = commitments_with_opening_points.iter().cloned().map(Into::into).collect();
+    let tree = MerkleTreeMmcs::<F, u8, FieldHash, Compress, 2, 32>::new(
+        FieldHash::new(crate::config::Blake2sHash),
+        Compress::new(crate::config::Blake2sHash),
+        0,
+    );
+    let paths = restore_hiding_fri_query_paths_with(
+        &fri,
+        &mmcs(rand::rngs::StdRng::seed_from_u64(1)),
+        &tree,
+        &tree,
+        &o.proof.opening_proof.1,
+        &mut challenger,
+        &claims,
+    )
+    .expect("the salted paths restore");
+    for q in &paths {
+        for path in q.input.iter().chain(&q.commit_phase) {
+            for sibling in path {
+                private.extend(bytes_to_limbs(sibling).into_iter().map(EF::from_u16));
+            }
+        }
+    }
+    let siblings = (private.len() - advice) / DIGEST_LIMBS;
+
+    let run = |private: &[EF]| {
+        let mut runner = circuit.runner();
+        runner.set_public_inputs(&public).unwrap();
+        runner.set_private_inputs(private).map_err(|e| format!("{e:?}"))?;
+        runner.run().map_err(|e| format!("{e:?}"))
+    };
+    let start = std::time::Instant::now();
+    let traces = run(&private).expect("the migration proof verifies in the circuit");
+    let ran = start.elapsed();
+    let compressions = traces.non_primitive_traces.get(&NpoTypeId::blake2s_compress()).map_or(0, |t| t.rows());
+    println!(
+        "migration proof {} bytes, {} tables, {queries} queries at blowup 2^{lb}: circuit built in {built:?}, ran in \
+         {ran:?}; {siblings} sibling digests, {compressions} BLAKE2s compressions",
+        bytes.len(),
+        o.airs.len()
+    );
+    for (name, t) in traces.non_primitive_traces.iter() {
+        println!("  table {name:?}: {} rows", t.rows());
+    }
+
+    let mut bad = private.clone();
+    bad[advice] += EF::ONE;
+    assert!(run(&bad).is_err(), "a changed sibling verified");
+}
