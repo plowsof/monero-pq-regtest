@@ -104,7 +104,7 @@ fn transfer_notes(runs: usize) {
     let addr = recipient.view.address_gen().address(0, Network::Main);
     println!();
     println!("Notes as pq-wallet writes them (pq_zk_tools::jamtis): X-Wing (ML-KEM-768 + X25519) once per transfer,");
-    println!("a 16-byte encrypted address tag (AES-128 of the 16-byte index), then a 3-byte view tag and 8-byte amount an output");
+    println!("a 16-byte encrypted address tag (AES-192 of the 16-byte index), then a 3-byte view tag and 8-byte amount an output");
     println!("2-output transfer (payment + change): notes {:?} = {} bytes (one ML-KEM note an output: 2 x 1176 = 2352)", sizes, sizes.iter().sum::<usize>());
     println!("address: {} characters", addr.len());
     println!("make the notes: {made:.1} us");

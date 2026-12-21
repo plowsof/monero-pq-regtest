@@ -1,7 +1,7 @@
 //! The wallet side of the PQ payment protocol, laid out as in tevador's Jamtis-383 draft (the addressing protocol
 //! MRL chose over Carrot): its key tree and tiers, its hash (Blake2b with personalization "Monero"), its address
 //! (header, 128-bit checksum, public keys, encrypted 16-byte address index last, Monero base58; a visual prefix of
-//! 30 characters), AES-128 address tags, view tags
+//! 30 characters), AES-192 address tags, view tags
 //! for a find-received server, mandatory change, and one key exchange per transaction.
 //!
 //! Where it differs, and why:
@@ -41,7 +41,7 @@
 //! | sfr, find-received secret | svr | |
 //! | dfr, find-received (X25519) | sfr | the X25519 half of the X-Wing key |
 //! | sga, generate-address | svr | AddrGen: makes addresses, with the public keys |
-//! | sct, cipher-tag (16 bytes) | sga | AES-128 key of the address tags |
+//! | sct, cipher-tag (24 bytes) | sga | AES-192 key of the address tags |
 //!
 //! A transfer's notes: the first output's note is `ct_M (1,088) || ct_X (32) || encrypted address tag (16) ||
 //! view tag (3) || amount (8)`, every other output's `view tag (3) || amount (8)`. For output i with secret s (the
@@ -51,7 +51,7 @@
 //! i). The commitment check stands in for a MAC; the proof binds the notes' hash, so a relay cannot change them.
 
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
-use aes::Aes128;
+use aes::Aes192;
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use ml_kem::ml_kem_768::{Ciphertext, DecapsulationKey, EncapsulationKey};
 use ml_kem::{Decapsulate, KeyExport, Seed, B32};
@@ -194,10 +194,10 @@ pub struct PublicKeys {
     pub ek: Vec<u8>,
 }
 
-// --- address index: j' = AES-128(sct, j), j a 16-byte index ---
+// --- address index: j' = AES-192(sct, j), j a 16-byte index ---
 
-fn sct(sga: &[u8; 32]) -> Aes128 {
-    Aes128::new(&hn::<16>("cipher-tag secret", &[sga]).into())
+fn sct(sga: &[u8; 32]) -> Aes192 {
+    Aes192::new(&hn::<24>("cipher-tag secret", &[sga]).into())
 }
 
 /// The AddrGen tier: makes addresses, opens nothing.
@@ -689,7 +689,15 @@ mod tests {
         assert_eq!(svr, h("04d3ecedccb5066c324e815ba431f87de6bd26272cfdd982d94d4e8b6f982f54"));
         assert_eq!(hb::<32>("Jamtis find-received secret", &svr), h("7e1d35357a71433042224fc8c30fc3e367687a0c0dc7e734af647d9d3d87e179"));
         assert_eq!(sga, h("d10266ee2b5634c093aa78356ef59980c4e135ed86fb69e0888dccd49350dd4c"));
-        assert_eq!(hb::<16>("Jamtis cipher-tag secret", &sga), h("36aa3999d878b412b8c9ed440e39972a"));
+        assert_eq!(hb::<24>("Jamtis cipher-tag secret", &sga), h("a672633fd6bb07ad3c73d95daa409d51a1493ce020177438"));
+        // C.2.1: Alice's default address, j = the Nil UUID
+        {
+            use aes::cipher::{BlockEncrypt, KeyInit};
+            let sct = hb::<24>("Jamtis cipher-tag secret", &sga);
+            let mut block = 0u128.to_be_bytes().into();
+            aes::Aes192::new(sct.as_slice().into()).encrypt_block(&mut block);
+            assert_eq!(block.to_vec(), h("d9680bc1863c0a8fe1af8135b3bae304"));
+        }
     }
 
     /// No label is the start of another, as appendix A of the draft asks.
