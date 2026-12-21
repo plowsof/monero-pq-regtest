@@ -249,10 +249,17 @@ fn prepare(
         ConstraintProfile, RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver,
         TablePacking,
     };
-    // PQT_TRACE=1: also the time of every proving step (Plonky3's spans), not only the table sizes
-    let trace = std::env::var("PQT_TRACE").is_ok();
+    // PQT_TRACE=1: also the time of every proving step (Plonky3's spans), not only the table sizes; PQT_TRACE=debug
+    // (or any filter) for finer steps
+    let trace = std::env::var("PQT_TRACE").ok();
+    let filter = match trace.as_deref() {
+        None => "table_rows=info",
+        Some("1") => "info",
+        Some(f) => f,
+    };
+    let trace = trace.is_some();
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::new(if trace { "info" } else { "table_rows=info" }))
+        .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
         .with_span_events(if trace {
             tracing_subscriber::fmt::format::FmtSpan::CLOSE
         } else {
