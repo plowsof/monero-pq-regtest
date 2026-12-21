@@ -327,6 +327,11 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
     assert!(blk.run(&bad).is_err(), "a changed sibling verified");
 
     if std::env::var("PQT_PROVE_OUTER").is_ok() {
+        #[cfg(feature = "gpu")]
+        if std::env::var("PQT_GPU").is_ok() {
+            pq_gpu_lde::enable();
+            println!("LDEs through pq-gpu-lde, on the GPU: {}", pq_gpu_lde::is_gpu());
+        }
         let statement = &blk.statement;
         let start = std::time::Instant::now();
         let prepared = prepare(&blk.circuit, &blk.schema, env("PQT_OUTER_LOG_BLOWUP", 3));
@@ -346,6 +351,11 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
             size(&outer),
             statement.len()
         );
+        #[cfg(feature = "gpu")]
+        if std::env::var("PQT_GPU").is_ok() {
+            let (calls, fallbacks, seconds) = pq_gpu_lde::stats();
+            println!("pq-gpu-lde: {calls} LDEs, {fallbacks} handed back to the CPU, {seconds:.2} s in the hook (summed over threads)");
+        }
     }
 }
 
