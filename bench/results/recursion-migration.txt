@@ -17,3 +17,8 @@ outer blowup  queries  prepared  proved  checked  outer proof  peak memory (whol
 
 The circuit before the cheaper BLAKE2s leaves and transcript words (fork 56961e26): 185.6M ALU operations, built in
 527 s; its outer proof did not fit KoalaBear's 2^24 domain.
+
+Two migration proofs in one circuit (PQM_MIGRATIONS=2, ALU 28 lanes, outer blowup 4, 107 queries):
+inner proofs 2 x 5.71 MB; circuit 23,112 sibling digests, 197,492 BLAKE2s compressions, 27.9M ALU operations,
+built in 104 s, run in 6.8 s; outer proof prepared in 40.2 s, proved in 74.5 s, checked in 63 ms, 7,471,498 B
+(one proof alone at the same settings: 7,007,818 B); peak memory 156 GB.
