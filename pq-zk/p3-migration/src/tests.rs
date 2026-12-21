@@ -1226,6 +1226,47 @@ fn polyseed_segments_fold_in_a_recursion_circuit() {
     fold_in_a_recursion_circuit(&what, &inner, lb, s.queries_at(lb));
 }
 
+/// A Polyseed migration as the wallet makes it (segment proofs of PQM_PIECE rounds, default 1000, then the migration
+/// proof with the last rounds) folded into one proof: the circuit checks every segment and the migration proof, and
+/// its statement binds all their public values, so the folded proof stands for the whole bundle.
+#[test]
+#[ignore = "needs over 100 GB of memory"]
+fn a_polyseed_migration_folds_with_its_segments() {
+    use crate::segment::{prove_batch_in_segments, verify_with_segments};
+    use pq_relation::kdf;
+    let piece: usize = std::env::var("PQM_PIECE").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
+    let input = scan_input(Scan { path: 2, scheme: kdf::POLYSEED, aux: false, long: false, index: 9, sub: (0, 3), rounds: crate::pbkdf2::POLYSEED_ROUNDS });
+    let s = crate::prover::Settings::default();
+    let batch = pq_relation::MigrationBatch { inputs: vec![input], notes_hash: [0; 32] };
+    let start = std::time::Instant::now();
+    let (segs, proof) = prove_batch_in_segments(&batch, &s, piece).unwrap();
+    let proved = start.elapsed();
+    verify_with_segments(&proof, &segs, &s).unwrap();
+    let opened: Vec<_> = segs.iter().map(|bytes| crate::segment::open(bytes, &s).unwrap()).collect();
+    let migration = crate::prover::open_proof(&proof, &s).unwrap();
+    let lb = proof[8] as usize;
+    assert!(segs.iter().all(|b| b[4] as usize == lb), "one blowup for every proof");
+    let mut inner: Vec<Inner> = opened
+        .iter()
+        .map(|o| Inner { airs: &o.airs, proof: &o.proof, public_values: &o.public_values, common: &o.data.common, config: &o.config })
+        .collect();
+    inner.push(Inner {
+        airs: &migration.airs,
+        proof: &migration.proof,
+        public_values: &migration.public_values,
+        common: &migration.data.common,
+        config: &migration.config,
+    });
+    let bytes: usize = segs.iter().map(Vec::len).sum::<usize>() + proof.len();
+    let what = format!(
+        "a Polyseed migration: {} segment proof(s) of {piece} rounds and a migration proof of {} bytes, {bytes} bytes \
+         in all (proved in {proved:?})",
+        segs.len(),
+        proof.len()
+    );
+    fold_in_a_recursion_circuit(&what, &inner, lb, s.queries_at(lb));
+}
+
 /// One inner proof for a recursion circuit, taken apart: a migration proof or a polyseed segment proof.
 struct Inner<'a> {
     airs: &'a [crate::prover::MigrationAir],
@@ -1401,9 +1442,9 @@ fn fold_in_a_recursion_circuit(what: &str, inner: &[Inner], lb: usize, queries: 
     let ran = start.elapsed();
     let compressions = traces.non_primitive_traces.get(&NpoTypeId::blake2s_compress()).map_or(0, |t| t.rows());
     println!(
-        "{what}, {} tables, {queries} queries at blowup 2^{lb}: circuit built in {built:?}, ran in {ran:?}; \
+        "{what}, {} tables in all, {queries} queries at blowup 2^{lb}: circuit built in {built:?}, ran in {ran:?}; \
          {siblings} sibling digests, {compressions} BLAKE2s compressions",
-        inner[0].airs.len()
+        inner.iter().map(|o| o.airs.len()).sum::<usize>()
     );
     for (name, t) in traces.non_primitive_traces.iter() {
         println!("  table {name:?}: {} rows", t.rows());

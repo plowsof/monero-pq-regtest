@@ -23,4 +23,20 @@ Segment proving (in the test, 32 threads): 7.0 s for one of 500 rounds, 95.8 s f
 
 A whole Polyseed derivation at 1000 rounds a segment is 9 segments then the migration proof (rounds 9001-10000):
 15.1 MB of proofs (polyseed-segments.txt), or 4.9 MB for the folded segments plus the 6.1 MB migration proof.
-The migration proof is not folded with them here.
+The migration proof is not folded with them here; see below.
+
+A whole Polyseed migration folded into one proof: the segments and the migration proof the wallet makes
+(segment::prove_batch_in_segments, one path-2 Polyseed input, the real 10,000 rounds), checked natively with
+verify_with_segments, then all of them in one circuit whose statement binds every proof's public values and
+preprocessed commitment. Test: a_polyseed_migration_folds_with_its_segments (--ignored), PQM_PIECE=rounds.
+
+rounds a segment  proofs folded        inner         proved (all)  circuit build/run  compressions  outer blowup  queries  prepared  proved  checked  outer proof   peak
+1000              9 segments + 1       15,124,288 B  109.6 s       133 s / 8.17 s     336,151       2             214      44.2 s    83.2 s  32 ms    4,991,705 B   164 GB
+2500              3 segments + 1       9,306,368 B   130.5 s       72.7 s / 4.89 s    190,760       4             107      27.0 s    49.3 s  21 ms    2,652,147 B   137 GB
+
+Both with ALU 28 lanes. 1000 rounds: tables 2^18 x 8, 2^10 x 64, 2^21 x 920 (ALU), 2^22 x 1,968 (BLAKE2s), 2^17 x 8,
+2^5 x 16; 58 tables folded. 2500 rounds: 2^18 x 8, 2^9 x 64, 2^20 x 920, 2^21 x 1,968, 2^16 x 8, 2^5 x 16; 28
+tables folded. The BLAKE2s table at 2^21 rows left room for blowup 4 (107 queries); that and fewer proofs folded
+make the 2500-round fold the smaller one. Making the segments needs 64 GB at 2500 rounds and 21 GB at 1000 (polyseed-segments.txt);
+the fold needs the peaks above. The wallet's default of 500 rounds (19 segments + the migration proof) needs the
+BLAKE2s table at 2^23 rows and did not fit in 253 GB (the 19 segments alone were killed).
