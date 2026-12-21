@@ -131,7 +131,7 @@ The chart holds today's mainnet volume flat (30,347 transactions a day, about 42
 | design | per transaction | chain growth a year at today's volume | source |
 |---|---|---|---|
 | Monero today (CLSAG ring 16 + Bulletproofs+) | 1.5 KB | 28 GB | mainnet's real growth, with its real mix of shapes |
-| FCMP++ and Carrot (255-bit curves) | FCMP6_KB | FCMP6_YEAR | measured: a 1-in, 2-out transaction built and serialized by the stressnet release v0.19.0.0-beta.3.1's own test at 6 tree layers, as mainnet needs ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh), [fcmp-sizes.txt](bench/results/fcmp-sizes.txt)). Not post-quantum |
+| FCMP++ and Carrot (255-bit curves) | 7.3 KB (7,257 B) | 80 GB | measured: a 1-in, 2-out transaction built and serialized by the stressnet release v0.19.0.0-beta.3.1's own test at 6 tree layers, as mainnet needs ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh), [fcmp-sizes.txt](bench/results/fcmp-sizes.txt)). Not post-quantum |
 | FCMP-PQ, proof kept in every transaction | 400 KB | **4.4 TB** | measured: proofs of 398,460 and 399,804 B in the full regtest test at 24 bits of grinding ([e2e-polyseed-bundle.txt](bench/results/e2e-polyseed-bundle.txt)), plus the notes and statement monerod stores with them |
 | FCMP-PQ with block or day proofs | 400 KB relayed; kept: the notes and statement (1,390 B) plus a share of the block or day proof | not measured yet | needs BLAKE2s block and day proofs (recursion step 4). The Poseidon2 version, now removed, measured 728 KB a block proof and 723 KB a day proof |
 
@@ -152,8 +152,24 @@ Relay is the cost that stays: a 400 KB transaction is about 265 times today's. O
 `--tx-proxy ...,disable_noise`: monerod's default noise mode sends a transaction in at most 20 fixed 3 KiB fragments
 (`CRYPTONOTE_MAX_FRAGMENTS`, `CRYPTONOTE_NOISE_BYTES`), 60 KiB in all, and refuses anything larger. With
 `disable_noise` it goes as one ordinary message (levin allows 100 MB, a transaction 1 MB), without the fixed-size
-cover traffic. Not tried over Tor in this PoC yet. Transaction relay v2, now in Monero's master, is not simulated
-here.
+cover traffic. Not tried over Tor in this PoC yet.
+
+Transaction relay v2, now in Monero's master (4d9b845a2), sends a 32-byte hash to each peer and the transaction
+only to a peer that asks for it, so each node downloads a transaction once instead of about 23 times. Simulated with
+the measured 400,522-byte transaction and today's 30,347 transactions a day
+([bench/relaysim.py](bench/relaysim.py) `blake2s`, [relay-sim-blake2s.txt](bench/results/relay-sim-blake2s.txt)):
+
+| relay | an average node downloads a day | rate |
+|---|---|---|
+| Monero today (1.5 KB transactions, push) | 1.05 GB | 12 KB/s |
+| FCMP-PQ with today's push relay | 279 GB | 3.2 MB/s |
+| FCMP-PQ with transaction relay v2 | 12.2 GB | 141 KB/s |
+
+Every node holds a transaction about 14 s after the wallet sends it, most of it the Dandelion++ stem (about 13 s).
+Assumed in the simulation: 5,000 reachable nodes (the census counts about 5,900 a day) and as many unreachable ones,
+links of 20 Mbit/s with 20 to 150 ms latency. The v2 figure is close to transactions times size whatever those are;
+they move the push copy count and the times. Not simulated: v2's re-request after a 30 s timeout, and the extra load
+on reachable nodes, which have about three times the peers.
 
 ## Soundness and proving cost
 

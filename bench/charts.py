@@ -173,7 +173,7 @@ B2_STATEMENT = 6 * 32 + 8 + 32
 B2_TX = (398460 + 399804) / 2 + 1158 + B2_STATEMENT
 # FCMP++ and Carrot, 1 in -> 2 out, built and serialized at 6 tree layers by the stressnet release's own test
 # (fcmp-sizes.sh, fcmp-sizes.txt).
-FCMP6_TX = FCMP6_BLOB
+FCMP6_TX = 7257
 
 
 def chain_growth_blake2s():

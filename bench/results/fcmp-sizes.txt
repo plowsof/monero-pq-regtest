@@ -1,4 +1,5 @@
 FCMPSIZE inputs 1 outputs 2 tree_layers 4 blob 6233 weight 7650 fcmp_pp_bytes 5280 membership_proof 4800 prove_membership_ms 798.155
+FCMPSIZE inputs 1 outputs 2 tree_layers 6 blob 7257 weight 7650 fcmp_pp_bytes 6304 membership_proof 5824 prove_membership_ms 813.387
 FCMPLAYERS inputs 1 layers 1 membership_proof_size 3136
 FCMPLAYERS inputs 1 layers 2 membership_proof_size 3776
 FCMPLAYERS inputs 1 layers 3 membership_proof_size 4160

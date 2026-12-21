@@ -17,11 +17,18 @@ assumed as many. Every node opens 12 outgoing connections (P2P_DEFAULT_CONNECTIO
 with probability 20% a hop and flushes after 2.5 s on average (cryptonote_config.h). Links: 20-150 ms, 20 Mbit/s.
 Volume: 30,347 transactions a day (mainnet, 30 days to 2026-12-14).
 
+BLAKE2s run (python3 bench/relaysim.py blake2s): push and pull only, with the BLAKE2s transaction: proof 399,132 B
+(mean of 398,460 and 399,804, e2e-polyseed-bundle.txt), data 1,390 B (notes 1,158, statement 232). Pull is tx relay
+v2 (monero 4d9b845a2): fluff announces the hash (NOTIFY_TX_POOL_HASH) and a node requests the transaction from one
+peer (NOTIFY_REQUEST_TX_POOL_TXS), asking another only after a 30 s timeout, which is not simulated; the stem still
+carries the whole transaction. The bundle modes are left out: their inputs are Poseidon proofs.
+
 Run: python3 bench/relaysim.py   (writes bench/results/relay-sim.txt and bench/charts/relay-*.png)
 """
 import heapq
 import os
 import random
+import sys
 
 import numpy as np
 from scipy.sparse import csr_matrix
@@ -32,6 +39,10 @@ SEED = 7
 R_NODES, U_NODES, OUT_PEERS = 5000, 5000, 12
 TX_DAY, BLOCK_TIME = 30347, 120.0
 PROOF, DATA, BUNDLE, INV = 267519, 1507, 723000, 32
+TODAY_TX = 1507  # a Monero transaction today
+BLAKE2S = len(sys.argv) > 1 and sys.argv[1] == "blake2s"
+if BLAKE2S:
+    PROOF, DATA = (398460 + 399804) // 2, 1158 + 232
 FLUFF_P, FLUSH = 0.20, 2.5
 BW = 20e6 / 8  # bytes a second on a link
 CHECK = 0.014
@@ -160,10 +171,23 @@ def main():
     gb = 1e9
     inv_day = TX_DAY * INV * (deg.mean() - 1)
     bw = {
-        "today, push (Monero now, 1.5 KB transactions)": TX_DAY * DATA * copies,
-        "PQ, push (today's relay, 269 KB transactions)": TX_DAY * (DATA + PROOF) * copies,
+        "today, push (Monero now, 1.5 KB transactions)": TX_DAY * TODAY_TX * copies,
+        f"PQ, push (today's relay, {(DATA + PROOF) / 1000:.0f} KB transactions)": TX_DAY * (DATA + PROOF) * copies,
         "PQ, pull (announce, then fetch once)": TX_DAY * (DATA + PROOF) + inv_day,
     }
+    if BLAKE2S:
+        p(f"inputs: transaction {DATA + PROOF:,} B (proof {PROOF:,}, data {DATA:,}), {TX_DAY:,} a day")
+        p(f"pull (tx relay v2): a node holds the transaction {stem_delay + pull_t[0]:.0f} s after the wallet sends it "
+          f"(95% of nodes: {stem_delay + pull_t[1]:.0f} s)")
+        p("")
+        p("bandwidth a day, average node (download; upload about the same):")
+        for k, v in bw.items():
+            p(f"  {k:60s} {v / gb:8.2f} GB   {v / 86400 / 1000:8.1f} KB/s")
+        res = os.path.join(HERE, "results", "relay-sim-blake2s.txt")
+        with open(res, "w") as f:
+            f.write(__doc__.split("Run:")[0].strip() + "\n\n" + "\n".join(out) + "\n")
+        print("\n".join(out))
+        return
     stem_share = TX_DAY * stem * PROOF / n  # stem hops and the upload to a bundler, spread over all nodes
     bundle_inv = INV * (deg.mean() - 1)
 
