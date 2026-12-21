@@ -41,11 +41,16 @@ fn err(e: impl core::fmt::Debug) -> E {
     format!("{e:?}")
 }
 
-/// The block proof's blowup: 8, so 72 queries for 131 bits.
+/// The block proof's blowup: 8, so 72 queries for 131 bits. A block whose tables are too tall for it takes a smaller
+/// one ([`choose_log_blowup`]): 4 (108 queries) or 2 (214 queries).
 pub const LOG_BLOWUP: usize = 3;
+/// KoalaBear's largest two-adic subgroup: every table's low-degree extension (2^(height bits + blowup bits) points)
+/// must fit in it.
+pub const TWO_ADICITY: usize = 24;
 /// The circuit's ALU packing.
 pub const ALU_LANES: usize = 14;
-/// The most transfers one block proof may hold.
+/// The most transfers a block file may list. One proof holds fewer: as many as KoalaBear's two-adic subgroup leaves
+/// room for at a blowup of 2 ([`choose_log_blowup`] refuses more; tests block_sizes finds the number).
 pub const MAX_BLOCK_TRANSFERS: usize = 256;
 /// The largest block proof file a verifier reads (a block of 42 transfers is about 5 MB).
 pub const MAX_BLOCK_FILE: usize = 16 << 20;
@@ -231,6 +236,38 @@ fn inputs(bc: &BlockCircuit, opened: &[Opened]) -> Result<(Vec<EF>, Vec<EF>), E>
 
 /// The block prover for this circuit: BLAKE2s, degree 8, not hiding.
 pub fn prepare(bc: &BlockCircuit, log_blowup: usize, alu_lanes: usize) -> Result<PreparedCircuitProver<OuterConfig>, E> {
+    let (p, preprocessors, air_builders) = builder(bc, log_blowup, alu_lanes);
+    p.prepare_circuit::<EF, 8>(&bc.circuit, &preprocessors, &air_builders, p3_circuit_prover::ConstraintProfile::Standard)
+        .map_err(err)
+}
+
+/// The log2 heights of the tables the block prover commits for this circuit.
+pub fn table_bits(bc: &BlockCircuit, alu_lanes: usize) -> Result<Vec<usize>, E> {
+    let (p, preprocessors, air_builders) = builder(bc, LOG_BLOWUP, alu_lanes);
+    p.trace_degree_bits::<EF, 8>(&bc.circuit, &preprocessors, &air_builders, p3_circuit_prover::ConstraintProfile::Standard)
+        .map_err(err)
+}
+
+/// The largest blowup, up to [`LOG_BLOWUP`], that keeps every table's low-degree extension within KoalaBear's
+/// two-adic subgroup; Err when even a blowup of 2 does not fit (too many transfers for one block proof).
+pub fn choose_log_blowup(bc: &BlockCircuit, alu_lanes: usize) -> Result<usize, E> {
+    let tallest = table_bits(bc, alu_lanes)?.into_iter().max().unwrap_or(0);
+    if tallest + 1 > TWO_ADICITY {
+        return Err(format!(
+            "too many transfers for one block proof: its tallest table has 2^{tallest} rows, and 2^{TWO_ADICITY} is the most \
+             points a low-degree extension can have"
+        ));
+    }
+    Ok(LOG_BLOWUP.min(TWO_ADICITY - tallest))
+}
+
+type Builders = (
+    p3_circuit_prover::batch_stark_prover::BatchStarkProver<OuterConfig>,
+    Vec<Box<dyn p3_circuit_prover::common::NpoPreprocessor<F>>>,
+    Vec<Box<dyn p3_circuit_prover::common::NpoAirBuilder<OuterConfig, 8>>>,
+);
+
+fn builder(bc: &BlockCircuit, log_blowup: usize, alu_lanes: usize) -> Builders {
     use p3_circuit::ops::NpoTypeId;
     use p3_circuit_prover::batch_stark_prover::{
         recompose_air_builders, BatchStarkProver, Blake2sCompressAirBuilder, Blake2sCompressPreprocessor,
@@ -238,8 +275,7 @@ pub fn prepare(bc: &BlockCircuit, log_blowup: usize, alu_lanes: usize) -> Result
     };
     use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
     use p3_circuit_prover::{
-        ConstraintProfile, RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver,
-        TablePacking,
+        RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver, TablePacking,
     };
     let schema = &bc.schema;
     let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
@@ -257,7 +293,7 @@ pub fn prepare(bc: &BlockCircuit, log_blowup: usize, alu_lanes: usize) -> Result
     p.register_table_prover(Box::new(Blake2sCompressProver::<8>));
     p.register_recompose_table::<8>(true);
     p.register_table_prover(Box::new(StatementProver::<8>::new(schema.clone())));
-    p.prepare_circuit::<EF, 8>(&bc.circuit, &preprocessors, &air_builders, ConstraintProfile::Standard).map_err(err)
+    (p, preprocessors, air_builders)
 }
 
 fn encode<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, E> {
@@ -291,6 +327,7 @@ pub fn prove(proofs: &[Vec<u8>], log: &mut dyn FnMut(String)) -> Result<Proved, 
 /// The circuit and the prepared prover for one number of transfers.
 struct Ready {
     circuit: BlockCircuit,
+    log_blowup: usize,
     prepared: PreparedCircuitProver<OuterConfig>,
 }
 
@@ -325,9 +362,10 @@ impl BlockProver {
         let circuit = circuit(opened)?;
         log(format!("circuit for {n} transfers built in {:?}", t.elapsed()));
         let t = std::time::Instant::now();
-        let prepared = prepare(&circuit, LOG_BLOWUP, ALU_LANES)?;
-        log(format!("prover prepared in {:?}", t.elapsed()));
-        Ok(Ready { circuit, prepared })
+        let log_blowup = choose_log_blowup(&circuit, ALU_LANES)?;
+        let prepared = prepare(&circuit, log_blowup, ALU_LANES)?;
+        log(format!("prover prepared in {:?} (blowup {})", t.elapsed(), 1 << log_blowup));
+        Ok(Ready { circuit, log_blowup, prepared })
     }
 
     fn put(&mut self, n: usize, r: Ready) {
@@ -352,6 +390,15 @@ impl BlockProver {
         let r = self.take(&opened, log)?;
         self.put(n, r);
         Ok(())
+    }
+
+    /// The pin for block proofs of `n` transfers, from the kept prover (prepared first if it is not kept).
+    pub fn pin(&mut self, n: usize, log: &mut dyn FnMut(String)) -> Result<Vec<u8>, E> {
+        if !self.kept().contains(&n) {
+            self.warm(n, log)?;
+        }
+        let r = &self.ready.iter().find(|(m, _)| *m == n).ok_or("the prover was not kept")?.1;
+        encode_pin(r.log_blowup, &r.prepared)
     }
 
     /// One block proof for these transfer proofs, each checked first. The proof is checked against its statement
@@ -401,14 +448,27 @@ pub fn make_pin(n: usize) -> Result<Vec<u8>, E> {
         .map(|i| prover::prove(&crate::sample::transfer(1, 2, 1000 + i as u64)).and_then(|p| prover::open(&p)))
         .collect::<Result<_, _>>()?;
     let bc = circuit(&opened)?;
-    let prepared = prepare(&bc, LOG_BLOWUP, ALU_LANES)?;
-    encode(&prepared.verifier().pin().map_err(err)?)
+    let log_blowup = choose_log_blowup(&bc, ALU_LANES)?;
+    let prepared = prepare(&bc, log_blowup, ALU_LANES)?;
+    encode_pin(log_blowup, &prepared)
+}
+
+/// A pin: the blowup's log2 in one byte, then the verifier (VerifierPin).
+fn encode_pin(log_blowup: usize, prepared: &PreparedCircuitProver<OuterConfig>) -> Result<Vec<u8>, E> {
+    let mut out = vec![log_blowup as u8];
+    out.extend(encode(&prepared.verifier().pin().map_err(err)?)?);
+    Ok(out)
 }
 
 /// Checks a block proof against a pin and the block statement.
 pub fn check(pin: &[u8], proof: &[u8], statement: &[F]) -> Result<(), E> {
+    let (&log_blowup, pin) = pin.split_first().ok_or("empty pin")?;
+    let log_blowup = log_blowup as usize;
+    if !(1..=LOG_BLOWUP).contains(&log_blowup) {
+        return Err("not a block verifier pin".into());
+    }
     let pin: VerifierPin<OuterConfig> = decode(pin)?;
-    let verifier = CircuitVerifier::from_pin(outer_config(LOG_BLOWUP), pin).map_err(err)?;
+    let verifier = CircuitVerifier::from_pin(outer_config(log_blowup), pin).map_err(err)?;
     let proof: OuterProof = decode(proof)?;
     proof.validate().map_err(err)?;
     verifier.verify(&proof, statement).map_err(err)
@@ -540,6 +600,26 @@ mod tests {
         assert_eq!(bp.kept(), vec![2]);
     }
 
+    /// For each size in PQB_SIZES (default "16,42"), the tables' heights and the blowup a block proof of that many
+    /// transfers takes, or why none fits; nothing is proved.
+    #[test]
+    #[ignore = "a measurement: builds large circuits"]
+    fn block_sizes() {
+        let sizes = std::env::var("PQB_SIZES").unwrap_or_else(|_| "16,42".into());
+        for n in sizes.split(',').map(|v| v.trim().parse::<usize>().unwrap()) {
+            let opened: Vec<Opened> = (0..n)
+                .map(|i| prover::open(&prover::prove(&crate::sample::transfer(1, 2, 3000 + i as u64)).unwrap()).unwrap())
+                .collect();
+            let t = std::time::Instant::now();
+            let bc = circuit(&opened).unwrap();
+            let bits = table_bits(&bc, ALU_LANES).unwrap();
+            match choose_log_blowup(&bc, ALU_LANES) {
+                Ok(lb) => println!("{n} transfers: table heights 2^{bits:?}, blowup {} ({:?})", 1 << lb, t.elapsed()),
+                Err(e) => println!("{n} transfers: table heights 2^{bits:?}, {e} ({:?})", t.elapsed()),
+            }
+        }
+    }
+
     /// Times two blocks of PQB_TRANSFERS transfers (default 16) through one kept prover: the first builds and
     /// prepares, the second reuses them.
     #[test]
@@ -547,7 +627,9 @@ mod tests {
     fn kept_prover_timing() {
         let n: u64 = std::env::var("PQB_TRANSFERS").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
         let mut bp = BlockProver::new(1);
-        let pin = make_pin(n as usize).unwrap();
+        let t = std::time::Instant::now();
+        let pin = bp.pin(n as usize, &mut |s| println!("  {s}")).unwrap();
+        println!("prover prepared and pin made ahead of the first block: {:?}", t.elapsed());
         for round in 0..2u64 {
             let proofs: Vec<Vec<u8>> =
                 (0..n).map(|i| prover::prove(&crate::sample::transfer(1, 2, 5000 + round * 1000 + i)).unwrap()).collect();
