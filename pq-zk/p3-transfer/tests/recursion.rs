@@ -321,58 +321,65 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
     }
 }
 
-#[test]
-#[ignore = "needs tens of GB of memory"]
-fn block_proofs_fold_into_a_day_proof() {
-    use p3_recursion::pcs::fri::{FriProofTargets, RecByteMmcs};
-    use p3_recursion::pcs::restore_fri_query_paths_with;
-    use p3_recursion::verifier::trusted_batch_tables;
-    use p3_recursion::{replay_trusted_batch_layer_transcript, verify_trusted_p3_batch_proof_circuit_with_challenger};
-    type BlockVal = RecByteMmcs<F, FieldHash, Compress>;
-    type BlockFri = FriProofTargets<F, EF, RecExtensionValMmcs<F, EF, 32, BlockVal>, InputProofTargets<F, EF, BlockVal>, Witness<F>>;
+type BlockVal = p3_recursion::pcs::fri::RecByteMmcs<F, FieldHash, Compress>;
+type BlockFri = p3_recursion::pcs::fri::FriProofTargets<
+    F,
+    EF,
+    RecExtensionValMmcs<F, EF, 32, BlockVal>,
+    InputProofTargets<F, EF, BlockVal>,
+    Witness<F>,
+>;
+type OuterProof = p3_circuit_prover::batch_stark_prover::BatchStarkProof<OuterConfig>;
+type OuterVerifier = p3_circuit_prover::batch_stark_prover::CircuitVerifier<OuterConfig>;
+type Prepared = p3_circuit_prover::batch_stark_prover::PreparedCircuitProver<OuterConfig>;
 
-    let k = env("PQT_BLOCKS", 2);
-    let n = env("PQT_TRANSFERS", 1);
-    let block_lb = env("PQT_OUTER_LOG_BLOWUP", 3);
-    let day_lb = env("PQT_DAY_LOG_BLOWUP", 3);
+/// An outer proof to fold: which kind of circuit made it (an index into the kinds), its statement and the proof.
+struct Node {
+    kind: usize,
+    statement: Vec<F>,
+    proof: OuterProof,
+}
 
-    // k block proofs: the same circuit shape, other transfers
+/// A kind of outer proof: the retained verifier of the circuit that made it, and its blowup.
+struct Kind {
+    verifier: OuterVerifier,
+    log_blowup: usize,
+}
+
+/// A circuit verifying a group of outer proofs of given kinds, built and prepared once for that shape.
+struct FoldCircuit {
+    circuit: p3_circuit::Circuit<EF>,
+    inputs: Vec<p3_recursion::BatchStarkVerifierInputsBuilder<OuterConfig, ByteCapTargets<F>, BlockFri>>,
+    prepared: Prepared,
+    built: std::time::Duration,
+    prepared_in: std::time::Duration,
+}
+
+/// Every child checked against its statement, the relation taken from its kind's retained verifier (not from the
+/// proof); the circuit exports a BLAKE2s digest of every child's public values, then each one's preprocessed
+/// commitment.
+fn fold_circuit(kinds: &[Kind], children: &[&Node], log_blowup: usize) -> FoldCircuit {
     let start = std::time::Instant::now();
-    let mut blocks = Vec::new();
-    let mut prepared = None;
-    for j in 0..k {
-        let blk = block(n, 1000 * (j as u64 + 1));
-        let traces = blk.run(&blk.private).expect("the transfer proofs verify in the circuit");
-        let p = prepared.get_or_insert_with(|| prepare(&blk.circuit, &blk.schema, block_lb));
-        let outer = p.prove(&traces).unwrap();
-        p.verifier().verify(&outer, &blk.statement).unwrap();
-        println!("block {j}: {n} transfers, outer proof {} bytes", size(&outer));
-        blocks.push((blk.statement, outer));
-    }
-    let blocks_in = start.elapsed();
-    let verifier = prepared.expect("at least one block").verifier();
-    let block_fri = outer_fri(block_lb);
-
-    // the day circuit: every block proof checked against its statement, the relation from the retained verifier
-    let start = std::time::Instant::now();
-    let params = FriVerifierParams::with_mmcs(
-        block_fri.log_blowup,
-        block_fri.log_final_poly_len,
-        block_fri.max_log_arity,
-        block_fri.commit_proof_of_work_bits,
-        block_fri.query_proof_of_work_bits,
-        block_fri.num_queries,
-        // unused: the Merkle trees hash with BLAKE2s
-        Poseidon2Config::KOALA_BEAR_D4_W16,
-    )
-    .with_byte_hash(ByteHash::Blake2s);
     let mut b = CircuitBuilder::<EF>::new();
     b.enable_blake2s_compress::<F>();
     b.enable_recompose::<F>(p3_circuit::ops::generate_recompose_trace::<F, EF>);
-    let mut all_inputs = Vec::new();
-    for (statement, outer) in &blocks {
+    let mut inputs = Vec::new();
+    for c in children {
+        let kind = &kinds[c.kind];
+        let fri = outer_fri(kind.log_blowup);
+        let params = FriVerifierParams::with_mmcs(
+            fri.log_blowup,
+            fri.log_final_poly_len,
+            fri.max_log_arity,
+            fri.commit_proof_of_work_bits,
+            fri.query_proof_of_work_bits,
+            fri.num_queries,
+            // unused: the Merkle trees hash with BLAKE2s
+            Poseidon2Config::KOALA_BEAR_D4_W16,
+        )
+        .with_byte_hash(ByteHash::Blake2s);
         let challenger = Blake2sFieldChallenger::new::<F, EF>(&mut b).unwrap();
-        let (inputs, op_ids) = verify_trusted_p3_batch_proof_circuit_with_challenger::<
+        let (i, op_ids) = p3_recursion::verify_trusted_p3_batch_proof_circuit_with_challenger::<
             OuterConfig,
             ByteCapTargets<F>,
             InputProofTargets<F, EF, BlockVal>,
@@ -380,21 +387,34 @@ fn block_proofs_fold_into_a_day_proof() {
             LogUpGadget,
             _,
             8,
-        >(&verifier, &mut b, outer, statement, &params, &LogUpGadget::new(), challenger)
+        >(&kind.verifier, &mut b, &c.proof, &c.statement, &params, &LogUpGadget::new(), challenger)
         .unwrap();
         assert!(op_ids.is_empty());
-        all_inputs.push(inputs);
+        inputs.push(i);
     }
-    // the day statement: a digest of each block proof's public values, then each one's preprocessed commitment
     let mut message: Vec<p3_circuit::ExprId> = Vec::new();
-    let mut values: Vec<F> = Vec::new();
-    let mut block_publics = Vec::new();
-    for ((statement, _), inputs) in blocks.iter().zip(&all_inputs) {
-        let public_values = trusted_batch_tables::<OuterConfig, 8>(&verifier, statement).unwrap().public_values;
-        message.extend(inputs.air_public_targets.iter().flatten());
-        values.extend(public_values.iter().flatten());
-        let commitment = inputs.common_data.preprocessed_commitment().expect("the block circuit has preprocessed columns");
+    for i in &inputs {
+        message.extend(i.air_public_targets.iter().flatten());
+        let commitment = i.common_data.preprocessed_commitment().expect("the circuit has preprocessed columns");
         message.extend(ObservableCommitment::to_observation_targets(commitment));
+    }
+    let digest = b.byte_hash_field_elements::<F>(ByteHash::Blake2s, &message).unwrap();
+    let exports: Vec<_> = digest.iter().map(|&t| StatementExport::Base(t)).collect();
+    let schema = b.set_statement_exports::<F>(&exports).unwrap();
+    let circuit = b.build().unwrap();
+    let built = start.elapsed();
+    let start = std::time::Instant::now();
+    let prepared = prepare(&circuit, &schema, log_blowup);
+    FoldCircuit { circuit, inputs, prepared, built, prepared_in: start.elapsed() }
+}
+
+/// The host's digest of the children, as the fold circuit computes it.
+fn fold_statement(kinds: &[Kind], children: &[&Node]) -> Vec<F> {
+    let mut values: Vec<F> = Vec::new();
+    for c in children {
+        let verifier = &kinds[c.kind].verifier;
+        let tables = p3_recursion::verifier::trusted_batch_tables::<OuterConfig, 8>(verifier, &c.statement).unwrap();
+        values.extend(tables.public_values.iter().flatten());
         values.extend(
             <p3_recursion::CommonDataTargets<OuterConfig, ByteCapTargets<F>> as Recursive<EF>>::get_values(
                 verifier.common_data(),
@@ -402,37 +422,45 @@ fn block_proofs_fold_into_a_day_proof() {
             .into_iter()
             .map(|v| <EF as BasedVectorSpace<F>>::as_basis_coefficients_slice(&v)[0]),
         );
-        block_publics.push(public_values);
     }
-    let digest = b.byte_hash_field_elements::<F>(ByteHash::Blake2s, &message).unwrap();
-    let exports: Vec<_> = digest.iter().map(|&t| StatementExport::Base(t)).collect();
-    let schema = b.set_statement_exports::<F>(&exports).unwrap();
-    let day_statement: Vec<F> = FieldHash::new(Blake2sHash)
+    FieldHash::new(Blake2sHash)
         .hash_iter(values.iter().copied())
         .chunks(2)
         .map(|pair| F::from_u16(u16::from_le_bytes([pair[0], pair[1]])))
-        .collect();
-    let circuit = b.build().unwrap();
-    let built = start.elapsed();
+        .collect()
+}
 
+/// The fold circuit's public and private inputs for these children (each child's advice, then its siblings), and
+/// where the first child's siblings start.
+fn fold_inputs(kinds: &[Kind], fc: &FoldCircuit, children: &[&Node]) -> (Vec<EF>, Vec<EF>, usize) {
     let tree = outer_mmcs();
     let mut public = Vec::new();
     let mut private = Vec::new();
     let mut advice = 0;
-    for (j, (((statement, outer), inputs), public_values)) in blocks.iter().zip(&all_inputs).zip(&block_publics).enumerate() {
-        let (pub_j, priv_j) = inputs.pack_values(public_values, &outer.proof, verifier.common_data());
+    for (j, (c, inputs)) in children.iter().zip(&fc.inputs).enumerate() {
+        let kind = &kinds[c.kind];
+        let fri = outer_fri(kind.log_blowup);
+        let tables = p3_recursion::verifier::trusted_batch_tables::<OuterConfig, 8>(&kind.verifier, &c.statement).unwrap();
+        let (pub_j, priv_j) = inputs.pack_values(&tables.public_values, &c.proof.proof, kind.verifier.common_data());
         public.extend(pub_j);
         private.extend(priv_j);
         if j == 0 {
             advice = private.len();
         }
         let OpeningTranscript { mut challenger, commitments_with_opening_points } =
-            replay_trusted_batch_layer_transcript::<OuterConfig, 8>(&verifier, outer, statement)
+            p3_recursion::replay_trusted_batch_layer_transcript::<OuterConfig, 8>(&kind.verifier, &c.proof, &c.statement)
                 .expect("the transcript replays");
-        observe_opened_values::<OuterConfig>(&mut challenger, &commitments_with_opening_points, block_fri.batch_proof_of_work_bits);
+        observe_opened_values::<OuterConfig>(&mut challenger, &commitments_with_opening_points, fri.batch_proof_of_work_bits);
         let claims: Vec<_> = commitments_with_opening_points.iter().cloned().map(Into::into).collect();
-        let paths = restore_fri_query_paths_with(&block_fri, &tree, &tree, &outer.proof.opening_proof, &mut challenger, &claims)
-            .expect("the paths restore");
+        let paths = p3_recursion::pcs::restore_fri_query_paths_with(
+            &fri,
+            &tree,
+            &tree,
+            &c.proof.proof.opening_proof,
+            &mut challenger,
+            &claims,
+        )
+        .expect("the paths restore");
         for q in &paths {
             for path in q.input.iter().chain(&q.commit_phase) {
                 for sibling in path {
@@ -441,19 +469,57 @@ fn block_proofs_fold_into_a_day_proof() {
             }
         }
     }
-    let run = |private: &[EF]| {
-        let mut runner = circuit.runner();
-        runner.set_public_inputs(&public).unwrap();
-        runner.set_private_inputs(private).map_err(|e| format!("{e:?}"))?;
-        runner.run().map_err(|e| format!("{e:?}"))
-    };
+    (public, private, advice)
+}
+
+fn run_circuit(circuit: &p3_circuit::Circuit<EF>, public: &[EF], private: &[EF]) -> Result<p3_circuit::Traces<EF>, String> {
+    let mut runner = circuit.runner();
+    runner.set_public_inputs(public).unwrap();
+    runner.set_private_inputs(private).map_err(|e| format!("{e:?}"))?;
+    runner.run().map_err(|e| format!("{e:?}"))
+}
+
+fn compressions(traces: &p3_circuit::Traces<EF>) -> usize {
+    traces.non_primitive_traces.get(&NpoTypeId::blake2s_compress()).map_or(0, |t| t.rows())
+}
+
+#[test]
+#[ignore = "needs tens of GB of memory"]
+fn block_proofs_fold_into_a_day_proof() {
+    let k = env("PQT_BLOCKS", 2);
+    let n = env("PQT_TRANSFERS", 1);
+    let block_lb = env("PQT_OUTER_LOG_BLOWUP", 3);
+    let day_lb = env("PQT_DAY_LOG_BLOWUP", 3);
+
+    // k block proofs: the same circuit shape, other transfers
     let start = std::time::Instant::now();
-    let traces = run(&private).expect("the block proofs verify in the day circuit");
+    let mut blocks = Vec::new();
+    let mut prepared: Option<Prepared> = None;
+    for j in 0..k {
+        let blk = block(n, 1000 * (j as u64 + 1));
+        let traces = blk.run(&blk.private).expect("the transfer proofs verify in the circuit");
+        let p = prepared.get_or_insert_with(|| prepare(&blk.circuit, &blk.schema, block_lb));
+        let proof = p.prove(&traces).unwrap();
+        p.verifier().verify(&proof, &blk.statement).unwrap();
+        println!("block {j}: {n} transfers, outer proof {} bytes", size(&proof));
+        blocks.push(Node { kind: 0, statement: blk.statement, proof });
+    }
+    let blocks_in = start.elapsed();
+    let kinds = vec![Kind { verifier: prepared.expect("at least one block").verifier(), log_blowup: block_lb }];
+
+    // the day circuit
+    let children: Vec<&Node> = blocks.iter().collect();
+    let fc = fold_circuit(&kinds, &children, day_lb);
+    let day_statement = fold_statement(&kinds, &children);
+    let (public, private, advice) = fold_inputs(&kinds, &fc, &children);
+    let start = std::time::Instant::now();
+    let traces = run_circuit(&fc.circuit, &public, &private).expect("the block proofs verify in the day circuit");
     let ran = start.elapsed();
-    let compressions = traces.non_primitive_traces.get(&NpoTypeId::blake2s_compress()).map_or(0, |t| t.rows());
     println!(
-        "day circuit, {k} blocks of {n} transfers (blocks made in {blocks_in:?}): built in {built:?}, ran in {ran:?}; \
-         {compressions} BLAKE2s compressions; alu {} ops, witness {}",
+        "day circuit, {k} blocks of {n} transfers (blocks made in {blocks_in:?}): built in {:?}, ran in {ran:?}; \
+         {} BLAKE2s compressions; alu {} ops, witness {}",
+        fc.built,
+        compressions(&traces),
         traces.alu_trace.values.len(),
         traces.witness_trace.index.len()
     );
@@ -463,26 +529,155 @@ fn block_proofs_fold_into_a_day_proof() {
     assert_eq!(exported.values, day_statement, "the day circuit's statement is the host's digest");
     let mut bad = private.clone();
     bad[advice] += EF::ONE;
-    assert!(run(&bad).is_err(), "a changed sibling verified");
+    assert!(run_circuit(&fc.circuit, &public, &bad).is_err(), "a changed sibling verified");
 
     if std::env::var("PQT_PROVE_OUTER").is_ok() {
         let start = std::time::Instant::now();
-        let day = prepare(&circuit, &schema, day_lb);
-        let prepared_in = start.elapsed();
-        let start = std::time::Instant::now();
-        let proof = day.prove(&traces).unwrap();
+        let proof = fc.prepared.prove(&traces).unwrap();
         let proved_in = start.elapsed();
         let start = std::time::Instant::now();
-        day.verifier().verify(&proof, &day_statement).unwrap();
+        fc.prepared.verifier().verify(&proof, &day_statement).unwrap();
         let checked_in = start.elapsed();
         let mut wrong = day_statement.clone();
         wrong[0] += F::ONE;
-        assert!(day.verifier().verify(&proof, &wrong).is_err(), "a changed day statement verified");
-        let inputs: usize = blocks.iter().map(|(_, o)| size(o)).sum();
+        assert!(fc.prepared.verifier().verify(&proof, &wrong).is_err(), "a changed day statement verified");
+        let inputs: usize = blocks.iter().map(|b| size(&b.proof)).sum();
         println!(
-            "day proof (blake2s, {k} blocks of {n} transfers, blowup 2^{day_lb}): prepared in {prepared_in:?}, \
+            "day proof (blake2s, {k} blocks of {n} transfers, blowup 2^{day_lb}): prepared in {:?}, \
              proved in {proved_in:?}, checked in {checked_in:?}, {} bytes (block proofs {inputs} bytes in all)",
+            fc.prepared_in,
             size(&proof)
         );
     }
+}
+
+/// Run `f` on every item, `par` at a time, keeping the order.
+fn in_parallel<T: Send, R: Send>(items: Vec<T>, par: usize, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut items = items.into_iter().peekable();
+    while items.peek().is_some() {
+        let chunk: Vec<T> = items.by_ref().take(par.max(1)).collect();
+        let f = &f;
+        out.extend(std::thread::scope(|s| {
+            let handles: Vec<_> = chunk.into_iter().map(|t| s.spawn(move || f(t))).collect();
+            handles.into_iter().map(|h| h.join().expect("a fold panicked")).collect::<Vec<R>>()
+        }));
+    }
+    out
+}
+
+/// PQT_TRANSFERS transfer proofs (default 42) folded as a tree: groups of PQT_ARITY (default 2) transfer proofs
+/// into leaf proofs (blowup PQT_OUTER_LOG_BLOWUP), then groups of PQT_ARITY proofs into one, level by level (blowup
+/// PQT_FOLD_LOG_BLOWUP, default 3), until one is left. A proof left over at a level goes up unchanged. Each circuit
+/// shape is built and prepared once and kept; the folds of a level run PQT_PARALLEL at a time (default 1). Every
+/// fold is checked against its statement, natively, as it is made.
+#[test]
+#[ignore = "needs tens of GB of memory"]
+fn transfer_proofs_fold_as_a_tree() {
+    let n = env("PQT_TRANSFERS", 42);
+    let arity = env("PQT_ARITY", 2).max(2);
+    let leaf_lb = env("PQT_OUTER_LOG_BLOWUP", 3);
+    let fold_lb = env("PQT_FOLD_LOG_BLOWUP", 3);
+    let par = env("PQT_PARALLEL", 1).max(1);
+    let total = std::time::Instant::now();
+
+    // leaves: groups of transfer proofs; a prover is prepared, from the first group of each size, and kept
+    let start = std::time::Instant::now();
+    let mut kinds: Vec<Kind> = Vec::new();
+    let mut leaf_kinds: std::collections::HashMap<usize, (Prepared, usize)> = std::collections::HashMap::new();
+    let mut groups = Vec::new();
+    let (mut seed, mut left) = (5000u64, n);
+    while left > 0 {
+        let g = left.min(arity);
+        groups.push((g, seed));
+        seed += g as u64;
+        left -= g;
+    }
+    for &(g, seed) in &groups {
+        if !leaf_kinds.contains_key(&g) {
+            let blk = block(g, seed);
+            let p = prepare(&blk.circuit, &blk.schema, leaf_lb);
+            kinds.push(Kind { verifier: p.verifier(), log_blowup: leaf_lb });
+            leaf_kinds.insert(g, (p, kinds.len() - 1));
+        }
+    }
+    let prepared_leaves = start.elapsed();
+    let leaf_kinds = &leaf_kinds;
+    let mut level: Vec<Node> = in_parallel(groups, par, |(g, seed)| {
+        let blk = block(g, seed);
+        let traces = blk.run(&blk.private).expect("the transfer proofs verify in the circuit");
+        let (p, kind) = &leaf_kinds[&g];
+        let proof = p.prove(&traces).unwrap();
+        p.verifier().verify(&proof, &blk.statement).unwrap();
+        Node { kind: *kind, statement: blk.statement, proof }
+    });
+    println!(
+        "leaves: {n} transfer proofs in {} leaf proofs of up to {arity}, {:?} ({prepared_leaves:?} preparing), leaf proof {} bytes",
+        level.len(),
+        start.elapsed(),
+        size(&level[0].proof)
+    );
+
+    // folds, level by level; a circuit built, prepared and kept for each shape (the kinds of its children)
+    let mut circuits: std::collections::HashMap<Vec<usize>, (FoldCircuit, usize)> = std::collections::HashMap::new();
+    let mut depth = 0;
+    while level.len() > 1 {
+        depth += 1;
+        let start = std::time::Instant::now();
+        let mut groups: Vec<Vec<Node>> = Vec::new();
+        let mut it = level.into_iter().peekable();
+        while it.peek().is_some() {
+            groups.push(it.by_ref().take(arity).collect());
+        }
+        let mut build = std::time::Duration::ZERO;
+        for group in groups.iter().filter(|g| g.len() > 1) {
+            let shape: Vec<usize> = group.iter().map(|c| c.kind).collect();
+            if !circuits.contains_key(&shape) {
+                let children: Vec<&Node> = group.iter().collect();
+                let fc = fold_circuit(&kinds, &children, fold_lb);
+                build += fc.built + fc.prepared_in;
+                kinds.push(Kind { verifier: fc.prepared.verifier(), log_blowup: fold_lb });
+                circuits.insert(shape, (fc, kinds.len() - 1));
+            }
+        }
+        let folds = groups.iter().filter(|g| g.len() > 1).count();
+        let (kinds_ref, circuits_ref) = (&kinds, &circuits);
+        let results: Vec<(Node, (usize, usize))> = in_parallel(groups, par, |mut group| {
+            if group.len() == 1 {
+                return (group.pop().unwrap(), (0, 0));
+            }
+            let children: Vec<&Node> = group.iter().collect();
+            let shape: Vec<usize> = children.iter().map(|c| c.kind).collect();
+            let (fc, kind) = &circuits_ref[&shape];
+            let statement = fold_statement(kinds_ref, &children);
+            let (public, private, _) = fold_inputs(kinds_ref, fc, &children);
+            let traces = run_circuit(&fc.circuit, &public, &private).expect("the children verify in the fold circuit");
+            let cost = (compressions(&traces), traces.alu_trace.values.len());
+            let proof = fc.prepared.prove(&traces).unwrap();
+            fc.prepared.verifier().verify(&proof, &statement).unwrap();
+            (Node { kind: *kind, statement, proof }, cost)
+        });
+        let most = results.iter().map(|r| r.1).max().unwrap_or((0, 0));
+        level = results.into_iter().map(|r| r.0).collect();
+        println!(
+            "level {depth}: {folds} folds to {} proofs in {:?} (new circuits built and prepared {build:?}); \
+             largest fold {} BLAKE2s compressions, alu {} ops, proof {} bytes",
+            level.len(),
+            start.elapsed(),
+            most.0,
+            most.1,
+            level.iter().map(|l| size(&l.proof)).max().unwrap_or(0)
+        );
+    }
+    let root = &level[0];
+    let mut wrong = root.statement.clone();
+    wrong[0] += F::ONE;
+    assert!(kinds[root.kind].verifier.verify(&root.proof, &wrong).is_err(), "a changed statement verified");
+    println!(
+        "tree of {n} transfer proofs, arity {arity}, leaf blowup 2^{leaf_lb}, fold blowup 2^{fold_lb}, {par} at a time: \
+         {depth} fold levels, {} circuit shapes; root proof {} bytes; {:?} in all",
+        circuits.len() + leaf_kinds.len(),
+        size(&root.proof),
+        total.elapsed()
+    );
 }
