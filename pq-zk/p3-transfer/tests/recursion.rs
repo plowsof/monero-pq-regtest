@@ -2,7 +2,8 @@
 //!
 //! PQT_TRANSFERS=n verifies n transfer proofs in one circuit (default 1). PQT_PROVE_OUTER=1 also proves the run
 //! (BLAKE2s, degree 8, 128 bits, not hiding: the circuit takes in only the transfer proofs, which are hiding);
-//! PQT_OUTER_LOG_BLOWUP picks its blowup (default 3), PQT_ALU_LANES its ALU packing (default 14).
+//! PQT_OUTER_LOG_BLOWUP picks its blowup (default 3), PQT_ALU_LANES its ALU packing (default 14). PQT_TRACE=1
+//! prints the time of each proving step.
 //!
 //! PQT_BLOCKS=k (day proof, default 2) makes k such block proofs of PQT_TRANSFERS transfers each and verifies them
 //! in one more circuit, whose run is proved too (PQT_DAY_LOG_BLOWUP, default 3): a day proof.
@@ -248,7 +249,16 @@ fn prepare(
         ConstraintProfile, RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver,
         TablePacking,
     };
-    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("table_rows=info")).try_init();
+    // PQT_TRACE=1: also the time of every proving step (Plonky3's spans), not only the table sizes
+    let trace = std::env::var("PQT_TRACE").is_ok();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new(if trace { "info" } else { "table_rows=info" }))
+        .with_span_events(if trace {
+            tracing_subscriber::fmt::format::FmtSpan::CLOSE
+        } else {
+            tracing_subscriber::fmt::format::FmtSpan::NONE
+        })
+        .try_init();
     let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
         Box::new(Blake2sCompressPreprocessor),
         Box::new(RecomposePreprocessor::new(true)),
