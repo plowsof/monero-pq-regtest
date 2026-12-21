@@ -664,7 +664,7 @@ from it. It also takes the post-quantum ideas of the older Jamtis-PQ draft
 | encrypted address tag in every enote, 16 bytes | once per transaction, 16 bytes | **differs**: one KEM ciphertext has one recipient, so once is enough |
 | encrypted amount, 8 bytes | the same | like for like |
 | no payment ID | none | like for like |
-| 16-byte address index, encrypted with AES-128 under sct | the same | like for like |
+| 16-byte address index, encrypted with AES-192 under a 24-byte sct | the same | like for like |
 | address: `xmr1` + network, 128-bit checksum (22 characters), payload in Monero base58 (8 bytes to 11 characters); 247 characters | `xmrq` + network, the same checksum and base58; **1,787 characters** | like for like, but `q` instead of version `1` so a Jamtis wallet refuses it; the 1,184-byte ML-KEM key makes it long |
 | unlinkable addresses (rerandomized keys), Janus protection | no: a KEM key cannot be rerandomized, so a wallet's addresses share keys and can be linked; Janus protection then has nothing to keep apart | **cannot with a KEM**. tevador's stage-3 sketch ([#167](https://github.com/monero-project/research-lab/issues/167)) has the same limit |
 | an address generator that cannot decrypt | yes: AddrGen holds sga and the public keys only | like for like |

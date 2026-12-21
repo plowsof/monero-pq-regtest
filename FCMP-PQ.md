@@ -40,7 +40,7 @@ The proof side follows the sketch closely. The key exchange and spend authorizat
 | spend authorization: SPHINCS+ signatures proven in the STARK, t-of-n multisig | knowledge of the spend key kps inside the STARK; no SPHINCS+, no multisig | **not yet** |
 | key exchange: X448 + MIKE, one ephemeral pair for all outputs, 136 B a transaction | X-Wing (X25519 + ML-KEM-768), one ciphertext per recipient, 1,120 B | **differs** |
 | no view tags; scan by recomputing `C`, about 5 ms a transaction | 3-byte view tags from the whole X-Wing secret (X25519 and ML-KEM), so solving X25519 does not find outputs; 65 µs to scan a transaction that is not yours ([notes.txt](bench/results/notes.txt)) | differs |
-| encrypted payment ID (Twofish), addresses of 250-300 characters | Jamtis-383 layout: AES-128 address index (a UUID, as in its appendix B), 1,765 characters (the ML-KEM key is 1,184 B) | differs |
+| encrypted payment ID (Twofish), addresses of 250-300 characters | Jamtis-383 layout: AES-192 address index (a UUID, as in its appendix B), 1,765 characters (the ML-KEM key is 1,184 B) | differs |
 | one recursive proof that trails the chain tip, folding each new block into the last | block proofs over BLAKE2s built and measured (up to 42 transaction proofs, a whole block at today's volume, in one); folding block proofs into one trailing proof not built | **not yet** |
 
 **Hash:** BLAKE2s for everything inside the transaction and migration proofs (tree, commitments, key images, FRI
@@ -67,7 +67,8 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 - **A transcript a circuit can replay.** The proofs' Fiat-Shamir transcript (BLAKE2s, `HashChallenger`) now makes a
   field element from 24 bytes reduced mod p, with no rejection loop, so the recursive verifier has a fixed shape. The
   bias is about 2^-160.
-- **Jamtis-383 revision cc11a517 checked** (20 December): the wallet reproduces its Polyseed and hash test vectors.
+- **Jamtis-383 revision 9364581b checked** (21 December): the wallet reproduces its Polyseed and hash test vectors
+  and the address tag of its appendix C.2.1 (AES-192 under a 24-byte s<sub>ct</sub>, new in that revision).
   It uses the draft's UUID address indices, and its hash labels are prefix-free as appendix A asks (see
   [below](#where-the-wallet-departs-from-jamtis-383)).
 - **Recursion over BLAKE2s proofs works** (21 December), on Plonky3-recursion: migration and transaction proofs are
@@ -82,13 +83,14 @@ follows from it. It was checked against the 17 December revision: the one gap, a
 zero (a small-order point), is fixed on sender and receiver, with a test. After tevador's review on 18 December, the
 key image no longer binds the leaf position, and view tags no longer come from X25519 alone.
 
-Against revision cc11a517 (20 December), with its test vectors:
+Against revision 9364581b (21 December), with its test vectors:
 
 - **Polyseed:** Alice's mnemonic decodes with the jamtis flag set, and `polyseed_keygen` gives
   s<sub>m</sub> = `40be31fe…`, as in appendix C.1. The PBKDF2 that the migration STARK proves gives the same bytes
   (a test in [pq-zk/relation/src/kdf.rs](pq-zk/relation/src/kdf.rs)).
 - **Hash-only keys:** s<sub>vb</sub>, s<sub>gp</sub>, s<sub>vr</sub>, s<sub>fr</sub>, s<sub>ga</sub>, s<sub>ct</sub>
-  all match the vectors (a test in jamtis.rs). The keys and addresses on 383-bit curves are not ours to check: this
+  all match the vectors (a test in jamtis.rs), s<sub>ct</sub> at its new 24 bytes; so does Alice's default-address tag
+  j' = `d9680bc1…`, AES-192 of the Nil UUID under that s<sub>ct</sub>. The keys and addresses on 383-bit curves are not ours to check: this
   wallet has no curve keys.
 - **Address indices (appendix B):** default (Nil UUID), named, random (v4) and accounted indices, with the draft's
   "donations" example; `pq-wallet address --index` takes a UUID, `name:TEXT`, `random` or `account:N`.
@@ -102,7 +104,7 @@ The same as Jamtis-383:
 - Key tiers Master, ViewAll, ViewReceived, AddrGen, with the same tree (kps, svb, sgp, kgi, svr, sfr, dfr, sga, sct).
   There is no separate FindReceived tier: the view tags need the ML-KEM secret too (see below).
 - Blake2b with personalization, output length per use; kps and kgi are the same 48 bytes from H48.
-- Mandatory change, 3-byte view tags, 8-byte encrypted amount, 16-byte address index under AES-128, no payment ID.
+- Mandatory change, 3-byte view tags, 8-byte encrypted amount, 16-byte address index under AES-192, no payment ID.
 - Address header, 128-bit checksum and base58, with `xmrq` instead of `xmr1` so a Jamtis wallet refuses it.
 
 Different, and why:
