@@ -551,10 +551,26 @@ fn block_proofs_fold_into_a_day_proof() {
     }
 }
 
+/// Run `f` on every item, `par` at a time, keeping the order.
+fn in_parallel<T: Send, R: Send>(items: Vec<T>, par: usize, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut items = items.into_iter().peekable();
+    while items.peek().is_some() {
+        let chunk: Vec<T> = items.by_ref().take(par.max(1)).collect();
+        let f = &f;
+        out.extend(std::thread::scope(|s| {
+            let handles: Vec<_> = chunk.into_iter().map(|t| s.spawn(move || f(t))).collect();
+            handles.into_iter().map(|h| h.join().expect("a fold panicked")).collect::<Vec<R>>()
+        }));
+    }
+    out
+}
+
 /// PQT_TRANSFERS transfer proofs (default 42) folded as a tree: groups of PQT_ARITY (default 2) transfer proofs
 /// into leaf proofs (blowup PQT_OUTER_LOG_BLOWUP), then groups of PQT_ARITY proofs into one, level by level (blowup
 /// PQT_FOLD_LOG_BLOWUP, default 3), until one is left. A proof left over at a level goes up unchanged. Each circuit
-/// shape is built and prepared once and kept. Every fold is checked against its statement, natively, as it is made.
+/// shape is built and prepared once and kept; the folds of a level run PQT_PARALLEL at a time (default 1). Every
+/// fold is checked against its statement, natively, as it is made.
 #[test]
 #[ignore = "needs tens of GB of memory"]
 fn transfer_proofs_fold_as_a_tree() {
@@ -562,93 +578,104 @@ fn transfer_proofs_fold_as_a_tree() {
     let arity = env("PQT_ARITY", 2).max(2);
     let leaf_lb = env("PQT_OUTER_LOG_BLOWUP", 3);
     let fold_lb = env("PQT_FOLD_LOG_BLOWUP", 3);
+    let par = env("PQT_PARALLEL", 1).max(1);
     let total = std::time::Instant::now();
 
-    // leaves: groups of transfer proofs, a prover kept for each group size
+    // leaves: groups of transfer proofs; a prover is prepared, from the first group of each size, and kept
     let start = std::time::Instant::now();
     let mut kinds: Vec<Kind> = Vec::new();
     let mut leaf_kinds: std::collections::HashMap<usize, (Prepared, usize)> = std::collections::HashMap::new();
-    let mut level: Vec<Node> = Vec::new();
-    let mut seed = 5000;
-    let mut left = n;
+    let mut groups = Vec::new();
+    let (mut seed, mut left) = (5000u64, n);
     while left > 0 {
         let g = left.min(arity);
-        let blk = block(g, seed);
+        groups.push((g, seed));
         seed += g as u64;
         left -= g;
-        let traces = blk.run(&blk.private).expect("the transfer proofs verify in the circuit");
-        let (p, kind) = leaf_kinds.entry(g).or_insert_with(|| {
+    }
+    for &(g, seed) in &groups {
+        if !leaf_kinds.contains_key(&g) {
+            let blk = block(g, seed);
             let p = prepare(&blk.circuit, &blk.schema, leaf_lb);
             kinds.push(Kind { verifier: p.verifier(), log_blowup: leaf_lb });
-            (p, kinds.len() - 1)
-        });
+            leaf_kinds.insert(g, (p, kinds.len() - 1));
+        }
+    }
+    let prepared_leaves = start.elapsed();
+    let leaf_kinds = &leaf_kinds;
+    let mut level: Vec<Node> = in_parallel(groups, par, |(g, seed)| {
+        let blk = block(g, seed);
+        let traces = blk.run(&blk.private).expect("the transfer proofs verify in the circuit");
+        let (p, kind) = &leaf_kinds[&g];
         let proof = p.prove(&traces).unwrap();
         p.verifier().verify(&proof, &blk.statement).unwrap();
-        level.push(Node { kind: *kind, statement: blk.statement, proof });
-    }
+        Node { kind: *kind, statement: blk.statement, proof }
+    });
     println!(
-        "leaves: {n} transfer proofs in {} leaf proofs of up to {arity}, {:?}, leaf proof {} bytes",
+        "leaves: {n} transfer proofs in {} leaf proofs of up to {arity}, {:?} ({prepared_leaves:?} preparing), leaf proof {} bytes",
         level.len(),
         start.elapsed(),
         size(&level[0].proof)
     );
 
-    // folds, level by level; a circuit kept for each shape (the kinds of its children)
+    // folds, level by level; a circuit built, prepared and kept for each shape (the kinds of its children)
     let mut circuits: std::collections::HashMap<Vec<usize>, (FoldCircuit, usize)> = std::collections::HashMap::new();
     let mut depth = 0;
     while level.len() > 1 {
         depth += 1;
         let start = std::time::Instant::now();
-        let (mut build, mut prove, mut folds) = (std::time::Duration::ZERO, std::time::Duration::ZERO, 0);
-        let mut most = (0, 0);
-        let mut next = Vec::new();
+        let mut groups: Vec<Vec<Node>> = Vec::new();
         let mut it = level.into_iter().peekable();
         while it.peek().is_some() {
-            let group: Vec<Node> = it.by_ref().take(arity).collect();
-            if group.len() == 1 {
-                next.extend(group);
-                continue;
-            }
-            let children: Vec<&Node> = group.iter().collect();
-            let shape: Vec<usize> = children.iter().map(|c| c.kind).collect();
+            groups.push(it.by_ref().take(arity).collect());
+        }
+        let mut build = std::time::Duration::ZERO;
+        for group in groups.iter().filter(|g| g.len() > 1) {
+            let shape: Vec<usize> = group.iter().map(|c| c.kind).collect();
             if !circuits.contains_key(&shape) {
+                let children: Vec<&Node> = group.iter().collect();
                 let fc = fold_circuit(&kinds, &children, fold_lb);
                 build += fc.built + fc.prepared_in;
                 kinds.push(Kind { verifier: fc.prepared.verifier(), log_blowup: fold_lb });
-                circuits.insert(shape.clone(), (fc, kinds.len() - 1));
+                circuits.insert(shape, (fc, kinds.len() - 1));
             }
-            let (fc, kind) = &circuits[&shape];
-            let statement = fold_statement(&kinds, &children);
-            let (public, private, _) = fold_inputs(&kinds, fc, &children);
-            let traces = run_circuit(&fc.circuit, &public, &private).expect("the children verify in the fold circuit");
-            most = most.max((compressions(&traces), traces.alu_trace.values.len()));
-            let t = std::time::Instant::now();
-            let proof = fc.prepared.prove(&traces).unwrap();
-            prove += t.elapsed();
-            fc.prepared.verifier().verify(&proof, &statement).unwrap();
-            folds += 1;
-            next.push(Node { kind: *kind, statement, proof });
         }
+        let folds = groups.iter().filter(|g| g.len() > 1).count();
+        let (kinds_ref, circuits_ref) = (&kinds, &circuits);
+        let results: Vec<(Node, (usize, usize))> = in_parallel(groups, par, |mut group| {
+            if group.len() == 1 {
+                return (group.pop().unwrap(), (0, 0));
+            }
+            let children: Vec<&Node> = group.iter().collect();
+            let shape: Vec<usize> = children.iter().map(|c| c.kind).collect();
+            let (fc, kind) = &circuits_ref[&shape];
+            let statement = fold_statement(kinds_ref, &children);
+            let (public, private, _) = fold_inputs(kinds_ref, fc, &children);
+            let traces = run_circuit(&fc.circuit, &public, &private).expect("the children verify in the fold circuit");
+            let cost = (compressions(&traces), traces.alu_trace.values.len());
+            let proof = fc.prepared.prove(&traces).unwrap();
+            fc.prepared.verifier().verify(&proof, &statement).unwrap();
+            (Node { kind: *kind, statement, proof }, cost)
+        });
+        let most = results.iter().map(|r| r.1).max().unwrap_or((0, 0));
+        level = results.into_iter().map(|r| r.0).collect();
         println!(
-            "level {depth}: {folds} folds to {} proofs in {:?} (new circuits built and prepared {build:?}, proving {prove:?}); \
-             largest fold {} BLAKE2s compressions, alu {} ops",
-            next.len(),
+            "level {depth}: {folds} folds to {} proofs in {:?} (new circuits built and prepared {build:?}); \
+             largest fold {} BLAKE2s compressions, alu {} ops, proof {} bytes",
+            level.len(),
             start.elapsed(),
             most.0,
-            most.1
+            most.1,
+            level.iter().map(|l| size(&l.proof)).max().unwrap_or(0)
         );
-        level = next;
     }
     let root = &level[0];
-    let wrong = {
-        let mut w = root.statement.clone();
-        w[0] += F::ONE;
-        w
-    };
+    let mut wrong = root.statement.clone();
+    wrong[0] += F::ONE;
     assert!(kinds[root.kind].verifier.verify(&root.proof, &wrong).is_err(), "a changed statement verified");
     println!(
-        "tree of {n} transfer proofs, arity {arity}, leaf blowup 2^{leaf_lb}, fold blowup 2^{fold_lb}: {depth} fold levels, \
-         {} circuit shapes; root proof {} bytes; {:?} in all",
+        "tree of {n} transfer proofs, arity {arity}, leaf blowup 2^{leaf_lb}, fold blowup 2^{fold_lb}, {par} at a time: \
+         {depth} fold levels, {} circuit shapes; root proof {} bytes; {:?} in all",
         circuits.len() + leaf_kinds.len(),
         size(&root.proof),
         total.elapsed()
