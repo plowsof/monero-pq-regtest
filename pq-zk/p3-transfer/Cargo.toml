@@ -38,4 +38,10 @@ blowup64 = ["d8"]
 blowup256 = ["d8"]
 
 [dev-dependencies]
+# the recursion circuit that verifies transfer proofs (branch blake2s-recursion): block proofs
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "8d0c7294e0a53862c4b168730414832b6862831d" }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "8d0c7294e0a53862c4b168730414832b6862831d" }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "8d0c7294e0a53862c4b168730414832b6862831d" }
+p3-lookup = "0.9.0-rc.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 p3-blake3-air = "0.9.0-rc.2"
