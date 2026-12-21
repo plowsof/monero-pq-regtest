@@ -29,6 +29,7 @@ curl -sL https://sp1up.succinct.xyz | bash >/dev/null
 /root/.sp1/bin/sp1up -v 6.10.0 >/dev/null 2>&1
 export PATH="/root/.sp1/bin:$PATH"
 cd /root && git clone -q https://github.com/plowsof/monero-pq-regtest && cd monero-pq-regtest && git checkout -q "$REF"
+git submodule update -q --init --force
 echo "commit $(git log --oneline -1)"
 R=/root/monero-pq-regtest
 
