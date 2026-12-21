@@ -1,0 +1,19 @@
+Migration proof verified in the BLAKE2s recursion circuit, and that circuit's run proved (outer proof).
+2026-12-21, vast.ai box: 32 threads, 503 GB (242 GB usable). Plonky3-recursion fork plowsof/Plonky3-recursion 193b4231.
+Test: pq-zk/p3-migration a_migration_proof_verifies_in_a_recursion_circuit (--ignored), PQM_PROVE_OUTER=1 PQM_OUTER=blake2s.
+
+Inner: migration proof, path 0, 5.71 MB, 11 tables, 54 queries at blowup 16, BLAKE2s hiding, degree 8, 24 bits of grinding.
+Circuit: 11,556 sibling digests, 98,746 BLAKE2s compressions, 13.9M ALU operations, 18.2M witness values;
+built in 42 s, run in 2.8 s.
+
+Outer: BLAKE2s, degree 8, not hiding (it takes in only the inner proof), 24 bits of grinding, queries for 131 bits;
+ALU 14 lanes, public inputs 8 lanes. Tables (height x width): 2^18 x 8, 2^7 x 64, 2^20 x 472 (ALU),
+2^17 x 12,504 (BLAKE2s), 2^15 x 8.
+
+outer blowup  queries  prepared  proved  checked  outer proof  peak memory (whole test)
+4             107      17.2 s    28.3 s  76 ms    7,007,818 B  61 GB
+8             72       18.0 s    39.9 s  63 ms    4,911,287 B  104 GB
+16            54       18.4 s    66.2 s  60 ms    3,844,293 B  191 GB
+
+The circuit before the cheaper BLAKE2s leaves and transcript words (fork 56961e26): 185.6M ALU operations, built in
+527 s; its outer proof did not fit KoalaBear's 2^24 domain.
