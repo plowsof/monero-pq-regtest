@@ -1,5 +1,6 @@
 Block proofs: transfer proofs verified in the BLAKE2s recursion circuit, and that circuit's run proved (outer proof).
-2026-12-21, vast.ai box: 32 threads, 503 GB (242 GB usable). Plonky3-recursion fork plowsof/Plonky3-recursion 8d0c7294.
+2026-12-21, vast.ai box: 32 threads, 503 GB (a run was killed at 253 GB). Plonky3-recursion fork plowsof/Plonky3-recursion 8d0c7294,
+then 094fea60 for the narrow BLAKE2s table below.
 Test: pq-zk/p3-transfer tests/recursion.rs (--features d8 --ignored), PQT_TRANSFERS=n PQT_PROVE_OUTER=1.
 
 Inner: transfer proofs (1 in -> 2 out), about 400 KB each: BLAKE2s hiding, degree 8, blowup 16, 54 queries, 24 bits
@@ -15,3 +16,16 @@ transfers  inner      circuit build/run  ALU ops  outer blowup  queries  prepare
 42 transfers at outer blowup 4 ran out of memory (killed at 253 GB). Per sample, a transfer adds 6,696 sibling digests
 and 11,671 BLAKE2s compressions to the circuit. The outer proof's size is set by its queries times the width of the
 rows each query opens; the BLAKE2s table is 12,504 columns wide (one compression a row).
+
+With the BLAKE2s table at one round a row (fork 094fea60: 10 rows a compression, 1,968 columns, 16 bus lookups a
+row; before: one compression a row, 12,504 columns, 72 lookups a row):
+
+transfers  inner     circuit build/run  ALU lanes  outer blowup  queries  prepared  proved   checked  outer proof   peak    before (wide table)
+1          396 KB    1.8 s / 0.25 s     14         8             72       1.1 s     4.7 s    15 ms    1,428,401 B   15 GB   4,847,379 B, 13 GB
+16         6.4 MB    50.1 s / 4.13 s    20         4             107      20.6 s    53.3 s   25 ms    2,348,209 B   123 GB  7,188,328 B, 103 GB
+32         12.8 MB   105 s / 8.20 s     20         2             214      51.9 s    89.1 s   47 ms    4,365,791 B   152 GB  not run
+42         16.7 MB   152 s / 11.0 s     28         2             214      59.7 s    165.8 s  40 ms    4,836,417 B   251 GB  16,224,951 B, 202 GB
+
+42 transfers: tables 2^10 x 8, 2^13 x 64, 2^21 x 920 (ALU), 2^23 x 1,968 (BLAKE2s), 2^17 x 8. A whole block's
+transfers (42) now fold into a proof 3.5 times smaller than the transfer proofs it replaces. Peak memory is the whole
+test (/usr/bin/time maximum resident set, in kB / 1e6).

@@ -1,6 +1,6 @@
 # FCMP-PQ: a regtest proof of concept of the #167 sketch
 
-20 December 2026. Latest changes: [What changed since 19 December](#what-changed-since-19-december); next steps: [Roadmap](#roadmap).
+21 December 2026. Latest changes: [What changed since 19 December](#what-changed-since-19-december); next steps: [Roadmap](#roadmap).
 
 ## In short
 
@@ -14,9 +14,9 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
 - **Notes:** X-Wing (ML-KEM-768 + X25519), laid out as in Jamtis-383 wherever a KEM allows.
 - **Migration:** our own BLAKE2s STARK proves that a legacy output is yours (every seed scheme, view and spend keys)
   and moves it into the PQ tree. It replaced SP1 on 20 December, so no proof monerod checks has Poseidon in it.
-- **Chain bloat:** folding a block's transaction proofs into one recursive STARK, then pruning them, was built and
-  measured on the earlier Poseidon2 version. Rebuilding it on BLAKE2s is under way (see [Recursion](#recursion-with-blake2s)); until then
-  every transaction keeps its proof.
+- **Chain bloat:** a block's transaction proofs fold into one recursive STARK, BLAKE2s inside and out: a
+  block's 42 transaction proofs (16.7 MB) become one 4.84 MB proof (see [Recursion](#recursion-with-blake2s)). Monerod does not
+  use block proofs yet and day proofs are not built, so every transaction still keeps its proof.
 - **Security:** STARKs only (no pairings, no trusted setup), 131 bits *proven* on every layer, not conjectured
   (128 bits with the 256-bit digests).
 - **Status:** the full regtest test passes with real proofs: migrations of every seed scheme (Polyseed included),
@@ -29,7 +29,7 @@ The proof side follows the sketch closely. The key exchange and spend authorizat
 
 | #167 sketch | FCMP-PQ | same? |
 |---|---|---|
-| FRI zk-STARK with recursion, Poseidon on KoalaBear, or alternatively Blake2s | Plonky3 FRI STARK on KoalaBear with BLAKE2s, degree-8 extension for challenges; recursion over BLAKE2s proofs being built | yes, with the alternative hash; recursion **not yet** |
+| FRI zk-STARK with recursion, Poseidon on KoalaBear, or alternatively Blake2s | Plonky3 FRI STARK on KoalaBear with BLAKE2s, degree-8 extension for challenges; transaction and migration proofs verified inside a BLAKE2s recursion circuit, proved with BLAKE2s again | yes, with the alternative hash |
 | hash output 8 × 31 = 248 bits | BLAKE2s-256 digests (256 bits), carried as 16 limbs of 16 bits | about the same |
 | output = hash commitment `C = H(S_ps ‖ a ‖ r)`, a leaf of the output tree | owner commitment `H(owner key, rho)` and amount commitment `H(AMOUNT; r, a)`, leaves of a BLAKE2s Merkle tree of all outputs | yes, in shape |
 | key image `H(s_gi ‖ C)`, not bound to the position, so transactions can be chained | `H(kgi, leaf)`, kgi = Jamtis generate-image key, leaf = H(owner commitment, amount commitment) | yes. The output secrets are bound to the input context, so a sender cannot repeat a leaf |
@@ -40,12 +40,12 @@ The proof side follows the sketch closely. The key exchange and spend authorizat
 | key exchange: X448 + MIKE, one ephemeral pair for all outputs, 136 B a transaction | X-Wing (X25519 + ML-KEM-768), one ciphertext per recipient, 1,120 B | **differs** |
 | no view tags; scan by recomputing `C`, about 5 ms a transaction | 3-byte view tags from the whole X-Wing secret (X25519 and ML-KEM), so solving X25519 does not find outputs; 65 µs to scan a transaction that is not yours ([notes.txt](bench/results/notes.txt)) | differs |
 | encrypted payment ID (Twofish), addresses of 250-300 characters | Jamtis-383 layout: AES-128 address index (a UUID, as in its appendix B), 1,765 characters (the ML-KEM key is 1,184 B) | differs |
-| one recursive proof that trails the chain tip, folding each new block into the last | block and day proofs were built on the Poseidon2 version; the BLAKE2s recursion is being built | **not yet** |
+| one recursive proof that trails the chain tip, folding each new block into the last | block proofs over BLAKE2s built and measured (up to 42 transaction proofs, a whole block at today's volume, in one); folding block proofs into one trailing proof not built | **not yet** |
 
 **Hash:** BLAKE2s for everything inside the transaction and migration proofs (tree, commitments, key images, FRI
 and Merkle commitments, transcript). Blake2b only for the wallet's own derivations outside the proofs, as in Jamtis.
 The one place Poseidon is left is an optional step: SP1 can still fold several proofs into one for the tests
-(`pq-aggregate`). Monerod does not need it, and the BLAKE2s recursion replaces it. What BLAKE2s costs against
+(`pq-aggregate`). Monerod does not need it, and the BLAKE2s recursion (below) folds proofs without it. What BLAKE2s costs against
 Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 
 ## What changed since 19 December
@@ -67,7 +67,9 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 - **Jamtis-383 revision cc11a517 checked** (20 December): the wallet reproduces its Polyseed and hash test vectors.
   It uses the draft's UUID address indices, and its hash labels are prefix-free as appendix A asks (see
   [below](#where-the-wallet-departs-from-jamtis-383)).
-- **Recursion over BLAKE2s proofs started**, on Plonky3-recursion: see [Recursion with BLAKE2s](#recursion-with-blake2s).
+- **Recursion over BLAKE2s proofs works** (21 December), on Plonky3-recursion: migration and transaction proofs are
+  verified inside a circuit whose own proof is BLAKE2s too. A BLAKE2s table at one round a row made those proofs a
+  third of their first size. See [Recursion with BLAKE2s](#recursion-with-blake2s).
 
 ## Where the wallet departs from Jamtis-383
 
@@ -117,8 +119,9 @@ tried here yet.
 
 ## Sizes and chain growth
 
-Only measured figures are shown here. Block and day proofs over BLAKE2s are not built yet, so the chain growth with
-folding is left out until they are; it comes with [recursion step 4](#recursion-with-blake2s).
+Only measured figures are shown here. Block proofs over BLAKE2s are built and measured, but monerod does not use
+them yet and day proofs are not built, so the chart keeps every transaction's proof; the table adds the block-proof
+case from the measured proof sizes.
 
 With BLAKE2s everywhere, a transaction is about 400 KB: a 398-400 KB proof, 1,158 B of notes and a 232 B
 statement. Kept in every transaction, that grows the chain by 4.4 TB a year at today's volume.
@@ -133,7 +136,7 @@ The chart holds today's mainnet volume flat (30,347 transactions a day, about 42
 | Monero today (CLSAG ring 16 + Bulletproofs+) | 1.5 KB | 28 GB | mainnet's real growth, with its real mix of shapes |
 | FCMP++ and Carrot (255-bit curves) | 7.3 KB (7,257 B) | 80 GB | measured: a 1-in, 2-out transaction built and serialized by the stressnet release v0.19.0.0-beta.3.1's own test at 6 tree layers, as mainnet needs ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh), [fcmp-sizes.txt](bench/results/fcmp-sizes.txt)). Not post-quantum |
 | FCMP-PQ, proof kept in every transaction | 400 KB | **4.4 TB** | measured: proofs of 398,460 and 399,804 B in the full regtest test at 24 bits of grinding ([e2e-polyseed-bundle.txt](bench/results/e2e-polyseed-bundle.txt)), plus the notes and statement monerod stores with them |
-| FCMP-PQ with block or day proofs | 400 KB relayed; kept: the notes and statement (1,390 B) plus a share of the block or day proof | not measured yet | needs BLAKE2s block and day proofs (recursion step 4). The Poseidon2 version, now removed, measured 728 KB a block proof and 723 KB a day proof |
+| FCMP-PQ with block proofs | 400 KB relayed; 116.5 KB kept: the notes and statement (1,390 B) and a 42nd of a block proof | **1.3 TB** | measured: 42 transaction proofs folded into one 4,836,417 B block proof ([recursion-block.txt](bench/results/recursion-block.txt)); counts monerod keeping the block proof in place of the transaction proofs, which it does not do yet |
 
 FCMP++ on 383-bit curves, as Jamtis-383 assumes, is built only as far as its membership proof
 ([bench/fcmp383](bench/fcmp383)): the Helios-383 and Selene-383 cycle from tevador's curve gist, plugged into
@@ -211,7 +214,7 @@ proof itself sets the peak.
 | piece | what it is | role here |
 |---|---|---|
 | [Plonky3](https://github.com/Plonky3/Plonky3) 0.9 | Polygon's STARK library in Rust (AIR tables, FRI, Merkle commitments) | the transaction proof: a hand-written AIR of 691 columns by 4,096 rows |
-| [Plonky3-recursion](https://github.com/Plonky3/Plonky3-recursion) | a circuit that verifies a Plonky3 proof inside another Plonky3 proof | folded transaction proofs into a block proof in the Poseidon2 version (patched: degree-8 configurations, statements carried from child to parent). Removed with Poseidon2; not rebuilt yet |
+| [Plonky3-recursion](https://github.com/Plonky3/Plonky3-recursion) | a circuit that verifies a Plonky3 proof inside another Plonky3 proof | verifies transaction and migration proofs for block proofs, extended on [a public branch](https://github.com/plowsof/Plonky3-recursion/tree/blake2s-recursion): a BLAKE2s compression table (one round a row), BLAKE2s Merkle checks and transcript in the circuit, a single-table verifier with any transcript |
 | KoalaBear field | the prime 2^31 − 2^24 + 1, fast on CPUs and GPUs | all arithmetic. Challenges come from its degree-8 extension (about 2^248), which is what makes the FRI bound provable at 128 bits |
 | BLAKE2s | a standard 32-bit hash (RFC 7693), with no algebraic structure | Merkle trees, commitments, key images, the transcript; 256-bit digests; half a round a row in the AIR, 22 rows a hash |
 | FRI | the low-degree test behind the STARK; soundness rests only on the hash | settings below |
@@ -228,11 +231,14 @@ the figure. The 256-bit BLAKE2s digests cap every layer at 128 bits against coll
 |---|---|---|---|---|
 | transaction proof | 16 | 54 | 24 bits | 131 bits |
 | migration proof and Polyseed segments | 16 | 54 | 24 bits | 131 bits |
-| each fold of the block proof (Poseidon2 version) | 8 | 76 | 16 bits | 129.1 bits |
-| block proof root (Poseidon2 version) | 16 | 58 | 16 bits | 131 bits |
+| block proof (outer layer), 2^20 rows | 8 | 72 | 24 bits | 131.2 bits |
+| block proof (outer layer), 2^21 rows | 4 | 107 | 24 bits | 129.8 bits |
+| block proof (outer layer), 2^22-2^23 rows | 2 | 214 | 24 bits | 128.6 bits |
 
-A larger blowup needs fewer queries for the same bits, but every table grows with it. Measured on the GPU, blowup 8
-was fastest for the folds: 0.70 of the time of blowup 16 at the same 128 bits.
+A larger blowup needs fewer queries for the same bits, but every table grows with it. The block proof's outer layer
+uses the largest blowup that fits the box's memory: 8 for one proof, 4 for 16 transaction proofs, 2 above that.
+At blowup 4 and 2 the query formula leaves a little less than 131 bits (the bound's per-query term is weaker at a
+low blowup); every layer stays at or above the 128 bits the digests allow.
 
 ### Times
 
@@ -246,16 +252,18 @@ that time. CPU: AMD EPYC 9654, 32 threads. GPU: RTX 4090.
 
 - With BLAKE2s, a wallet makes a transaction proof in 1.7 s on a 2019 laptop (2 threads, best of 3, at the current
   settings: [transfer-pow28.txt](bench/results/transfer-pow28.txt)), and a node checks it in 11-14 ms.
-- Folding with BLAKE2s, measured without the recursion around it: checking one transaction proof takes about 9,400
-  BLAKE2s compressions, which prove in 23-93 s a transaction on 61 threads depending on the blowup
-  ([blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt)). The Poseidon2 fold took about 0.9 s a transaction on 32 threads, so this is 25 to 100 times that.
+- Block proofs with BLAKE2s, 32 threads: 16 transaction proofs take 50 s to build the circuit, 4.1 s to run it and
+  74 s to prove it; a block's 42 take 152 s, 11 s and 226 s
+  ([recursion-block.txt](bench/results/recursion-block.txt)).
+  Building the circuit depends only on the block's shape, so a prover can keep it. The Poseidon2 fold took about
+  0.9 s a transaction on 32 threads; with BLAKE2s, proving a block takes about 5.4 s a transaction.
 
 ## BLAKE2s against Poseidon2
 
 The transaction proof the PoC now uses has no Poseidon at all, BLAKE2s in the relation and in the proof's own
 commitments and transcript. It was 424 KB at 16 bits of grinding: 1.6 times the Poseidon2 proof it replaced, and 10 times its
 proving time. With 24 bits of grinding and 54 queries (used since 20 December) it is 398-400 KB.
-Recursion over BLAKE2s proofs is not built yet.
+Recursion over BLAKE2s proofs: see [Recursion with BLAKE2s](#recursion-with-blake2s).
 
 [pq-zk/p3-transfer](pq-zk/p3-transfer) is the same relation as the old Poseidon2
 one (same inputs, outputs, tree depth 32, balance, key image `H(kgi, leaf)`) with every hash a BLAKE2s-256
@@ -290,8 +298,8 @@ digest is 32 bytes and a path about 16 levels), 72 KB of FRI folding, 49 KB of v
 What this does not cover:
 
 - Recursion is where BLAKE2s costs most: a block proof must check each transaction proof's Merkle paths and
-  transcript. Measured: about 9,400 BLAKE2s compressions per transaction proof, 23-93 s a transaction to prove
-  ([blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt)). The recursion around them is not built.
+  transcript, 11,671 BLAKE2s compressions a transaction proof in the circuit
+  ([recursion-block.txt](bench/results/recursion-block.txt)).
 - A BLAKE2s AIR with 32-bit limbs and lookup tables in place of bits would be narrower again. Not built.
 
 The Ethereum Foundation's Poseidon bounties broke the first reduced-round Poseidon2 instances on KoalaBear
@@ -310,28 +318,46 @@ Poseidon2 and BLAKE3-style binary transcripts. The work is on the branch
 | step | what | state |
 |---|---|---|
 | 1 | a BLAKE2s compression table in the recursion circuit, and a BLAKE2s Merkle opening check | **done**: checked against the native hash and real openings |
-| 2a | the native transcript in the circuit: the same bytes absorbed, the same field elements and query bits drawn, the same grinding check | **done**: matches the native transcript; a changed observation or grinding witness is refused |
-| 2b | the verifier and the PCS take any transcript, not only Poseidon2 | **done**; the library's own test suite passes (one failure is upstream's, a list of suites it did not update) |
-| 2c | BLAKE2s Merkle checks inside the recursive FRI verifier, and a real migration proof verified in the circuit | in progress |
-| 3 | recurse a real migration proof; fold the Polyseed segments into it | next |
-| 4 | a BLAKE2s outer layer; block and day proofs; SP1 aggregation replaced | after |
+| 2 | the native transcript in the circuit; the verifier and the PCS take any transcript; BLAKE2s Merkle checks in the recursive FRI verifier | **done**: a changed observation, grinding witness, sibling or salt is refused |
+| 3 | a real migration proof verified in the circuit; several in one circuit | **done**; folding the Polyseed segments is next |
+| 4 | a BLAKE2s outer layer (the circuit's own proof); block proofs of transaction proofs | **done**; day proofs (folding block proofs) and monerod using them are not built |
 
-What it costs is measured only without the recursion around it: checking one transaction proof is about 9,400
-BLAKE2s compressions ([blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt)). Real block and day proof
-figures come with step 4.
+The outer layer is BLAKE2s with no Poseidon: Merkle trees, transcript and challenges as in the transaction proofs,
+24 bits of grinding, not hiding (it takes in only the inner proofs, which are). Two changes made it practical:
+Merkle leaves and transcript words reach the BLAKE2s table as 16-bit limbs the table range-checks, instead of being
+split into bits by the circuit (13.9 million ALU operations for a migration proof instead of 185.6 million), and the
+BLAKE2s table proves one round a row (1,968 columns, 10 rows a compression) instead of a compression a row (12,504
+columns). A proof opens every column at each query, so the narrow table made the outer proofs about a third of their
+size, for 15-25% more memory; proving time stayed about the same up to 16 proofs and grew by a third at 42.
+
+Measured on 32 threads ([recursion-migration.txt](bench/results/recursion-migration.txt),
+[recursion-block.txt](bench/results/recursion-block.txt)):
+
+| what is folded | inner proofs | outer blowup | proved in | checked in | outer proof | peak memory | with a compression a row |
+|---|---|---|---|---|---|---|---|
+| 1 migration proof | 5.71 MB | 8 | 14.7 + 33.8 s | 15 ms | 1,515,014 B | 121 GB | 4,911,287 B, 104 GB |
+| 1 transaction proof | 396 KB | 8 | 1.1 + 4.7 s | 15 ms | 1,428,401 B | 15 GB | 4,847,379 B, 13 GB |
+| 16 transaction proofs | 6.4 MB | 4 | 20.6 + 53.3 s | 25 ms | 2,348,209 B | 123 GB | 7,188,328 B, 103 GB |
+| 32 transaction proofs | 12.8 MB | 2 | 51.9 + 89.1 s | 47 ms | 4,365,791 B | 152 GB | not run |
+| 42 transaction proofs (a block) | 16.7 MB | 2 | 59.7 + 165.8 s | 40 ms | 4,836,417 B | 251 GB | 16,224,951 B, 202 GB |
+
+"Proved in" is preparing the outer prover, then proving; the circuit itself is built once for a shape. With a
+compression a row, a block proof of 42 transaction proofs was no smaller than the proofs it folds; now it is 3.5
+times smaller.
 
 ## Roadmap
 
 In order:
 
-1. **Recursion step 2c:** BLAKE2s Merkle checks in the recursive FRI verifier, then a real migration proof
-   verified in the circuit.
-2. **Steps 3 and 4:** one proof per Polyseed migration; block and day proofs with BLAKE2s, with measured sizes and
-   times for the chain growth that is left out above. SP1 then goes from the repository.
+1. **Recursion:** fold the Polyseed segments into one proof; day proofs (block proofs folded into one), which need
+   the multi-table verifier with a BLAKE2s transcript; monerod keeping block proofs in place of transaction proofs,
+   for the chain growth that is left out above. SP1 then goes from the repository.
+2. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
+   second, smaller outer layer is not tried.
 3. **Benchmarks by role** (wallet user, node, miner and prover, relay) on one machine, all from one run.
 4. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
    spend authorization and multisig in the STARK; a bridge from FCMP++ on 383-bit curves (for the case where it forks
-   first; see question 6); a narrower BLAKE2s table (32-bit limbs and lookups in place of bits).
+   first; see question 6).
 
 ## Decisions and the data behind them
 
@@ -370,11 +396,11 @@ Each question lists the data the PoC has for it so far.
    proof?
    *Data:* none yet; SPHINCS+ is not built in the STARK.
 4. **Hash.** The PoC now uses BLAKE2s, with no Poseidon in any proof monerod checks: 398-400 KB a transaction
-   proof against 261 KB for Poseidon2. Folding costs about 9,400 BLAKE2s compressions a transaction. Is
-   BLAKE3 (7 rounds instead of 10, and already in Plonky3-recursion) acceptable in its place for the folds?
-   *Data:* checking one BLAKE2s transaction proof is about 9,400 BLAKE2s compressions, 23 to 93 s a transaction to
-   prove on 61 threads without the recursion around it ([blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt)).
-   BLAKE3 in the same place is not measured.
+   proof against 261 KB for Poseidon2. Is BLAKE3 (7 rounds instead of 10, and already in Plonky3-recursion)
+   acceptable in its place for the folds?
+   *Data:* a transaction proof costs the block-proof circuit 11,671 BLAKE2s compressions; a block's 42 fold into
+   a 4.84 MB proof in 226 s on 32 threads ([recursion-block.txt](bench/results/recursion-block.txt)). BLAKE3 in the same place
+   is not measured.
 5. **Hash width.** The sketch has 248-bit digests; the PoC now uses 256-bit BLAKE2s digests, 128 bits of
    classical collision resistance. Is that enough, or should digests be wider?
    *Data:* 256-bit digests give 128 bits against collisions, which caps every layer at 128 bits. Wider digests are
