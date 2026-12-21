@@ -1,0 +1,288 @@
+Benchmarks by role, one machine, one run: bench/roles.sh. 2026-12-21, vast.ai box: AMD EPYC 7443 (24 cores, 48
+threads, up to 4.0 GHz), container cap 1 TB. Repository bench-roles 9e5e4fa (master 8424101 + the tree folds and this
+script), Plonky3-recursion fork 5c9a5725. Package installation output is left out; everything else is the log as it ran.
+The first monerod build failed (submodules not fetched, fixed in 3e2023c); the steps that need monerod ran again after
+the recursion steps, in the same container ("submodules fetched" below).
+The monerod block-proof step of the regtest test is skipped: its tools came from the Poseidon2 block prover, removed
+on 20 December, and monerod has no BLAKE2s block proofs yet.
+
+
+=== 15:01:16 machine
+CPU(s):                                  48
+Model name:                              AMD EPYC 7443 24-Core Processor
+CPU max MHz:                             4037.5000
+CPU min MHz:                             411.6670
+               total        used        free      shared  buff/cache   available
+Mem:             995          13         973           0           8         977
+cgroup memory limit: 1026194145280
+
+commit 9e5e4fa Benchmarks by role: one script, one machine
+
+=== 15:03:23 build: monerod, wallets, pq-bench
+CMake Error at CMakeLists.txt:367 (message):
+  Submodule 'external/rapidjson' is not up-to-date.  Please update all
+  submodules with
+
+  git submodule update --init --force
+
+  or run cmake with -DMANUAL_SUBMODULES=1
+
+Call Stack (most recent call first):
+  CMakeLists.txt:372 (check_submodule)
+
+
+  monerod build 9 s
+
+=== 15:03:32 build: PQ tools and tests
+  PQ build 477 s
+
+=== 15:11:29 wallet: legacy transaction (Monero today), one thread
+/root/roles.sh: line 48: build/bin/pq-bench: No such file or directory
+
+=== 15:11:29 wallet: scanning PQ notes, one thread
+ML-KEM-512       1       800       768       856         836        8.4        9.7        7.4          7.4
+ML-KEM-768       3      1184      1088      1176        1220       12.7       14.4        8.8          8.8
+ML-KEM-1024      5      1568      1568      1656        1604       18.5       19.8       10.9         10.9
+
+Notes as pq-wallet writes them (pq_zk_tools::jamtis): X-Wing (ML-KEM-768 + X25519) once per transfer,
+a 16-byte encrypted address tag (AES-192 of the 16-byte index), then a 3-byte view tag and 8-byte amount an output
+2-output transfer (payment + change): notes [1147, 11] = 1158 bytes (one ML-KEM note an output: 2 x 1176 = 2352)
+address: 1765 characters
+make the notes: 83.4 us
+find-received check of a transfer (X-Wing decapsulation + view tags): 58.7 us
+scan a transfer that is not ours (view tags + self view tags): 61.0 us
+scan a transfer that pays us (decapsulate, open, decrypt the address tag): 62.1 us
+
+=== 15:11:30 wallet: transfer proof (1 in, 2 out) at the default settings, all threads and 2 threads
+-- RAYON_NUM_THREADS=48
+blowup  16, grinding 24, 54 queries, 2^12 rows: proof 403625 bytes, made in 0.30 s, checked in 6.7 ms (best of 3)
+  wall 1.27 s, peak 559800 KB
+blowup  16, grinding 24, 54 queries, 2^12 rows: proof 403881 bytes, made in 0.28 s, checked in 6.5 ms (best of 3)
+  wall 1.24 s, peak 561552 KB
+blowup  16, grinding 24, 54 queries, 2^12 rows: proof 400649 bytes, made in 0.27 s, checked in 6.3 ms (best of 3)
+  wall 1.22 s, peak 561012 KB
+-- RAYON_NUM_THREADS=2
+blowup  16, grinding 24, 54 queries, 2^12 rows: proof 399721 bytes, made in 1.05 s, checked in 6.4 ms (best of 3)
+  wall 3.64 s, peak 546680 KB
+blowup  16, grinding 24, 54 queries, 2^12 rows: proof 397481 bytes, made in 0.91 s, checked in 6.4 ms (best of 3)
+  wall 3.28 s, peak 549024 KB
+blowup  16, grinding 24, 54 queries, 2^12 rows: proof 402761 bytes, made in 0.91 s, checked in 5.8 ms (best of 3)
+  wall 3.88 s, peak 548564 KB
+
+=== 15:11:45 wallet and node: the whole regtest test with real proofs (every seed scheme, transfers, rollback, restart)
+  zk-e2e exit 1
+  wall 0.00 s, peak 2012 KB
+cat: /root/out/zk-results.txt: No such file or directory
+
+=== 15:11:45 prover: a migration proof folded (recursion, BLAKE2s outer proof)
+running 1 test
+1 migration proof(s) of 5712206 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 33.550113191s, ran in 2.202130915s; 11556 sibling digests, 98759 BLAKE2s compressions
+  table NpoTypeId(recompose/coeff): 29896 rows
+  table NpoTypeId(statement): 1 rows
+  table NpoTypeId(blake2s_compress): 98759 rows
+circuit tables: witness 18219402, const 189186, public 617, alu 13957839 rows
+outer proof (blake2s): prepared in 11.801060522s, proved in 41.120906637s, checked in 11.399042ms, 1575856 bytes; statement 16 values
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 98.62s
+  wall 99.06 s, peak 121054500 KB
+
+=== 15:13:24 prover: a Polyseed migration folded whole (19 segments of 500 rounds, the wallet's default)
+running 1 test
+a Polyseed migration: 19 segment proof(s) of 500 rounds and a migration proof of 6109084 bytes, 24601158 bytes in all (proved in 111.561709336s), 108 tables in all, 54 queries at blowup 2^4: circuit built in 202.977014482s, ran in 10.591028964s; 227880 sibling digests, 570675 BLAKE2s compressions
+  table NpoTypeId(recompose/coeff): 111471 rows
+  table NpoTypeId(statement): 1 rows
+  table NpoTypeId(blake2s_compress): 570675 rows
+circuit tables: witness 87206638, const 189761, public 9701, alu 65845784 rows
+outer proof (blake2s): prepared in 59.303403467s, proved in 159.866886928s, checked in 30.039262ms, 5266556 bytes; statement 16 values
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 606.72s
+  wall 607.77 s, peak 275566740 KB
+
+=== 15:23:32 prover: a block of 42 transactions in one circuit
+running 1 test
+42 transfer proof(s) of 403196 bytes (proved in 12.475230184s): circuit built in 134.18210354s, ran in 9.049745637s; 281232 sibling digests, 491925 BLAKE2s compressions; alu 55959506 ops, witness 73192458
+outer proof (blake2s, 42 transfers): prepared in 49.230208386s, proved in 156.533695409s, checked in 29.066801ms, 4987579 bytes; statement 16 values
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 367.04s
+  wall 367.87 s, peak 252808100 KB
+
+=== 15:29:39 prover: a block of 42 transactions folded as a tree (fours, one fold at a time)
+running 1 test
+leaves: 42 transfer proofs in 11 leaf proofs of up to 4, 323.235608746s (19.711249673s preparing), leaf proof 1550092 bytes
+level 1: 3 folds to 3 proofs in 351.730402337s (new circuits built and prepared 84.671982296s); largest fold 147672 BLAKE2s compressions, alu 16390711 ops, proof 1633872 bytes
+level 2: 1 folds to 1 proofs in 119.437386862s (new circuits built and prepared 37.427392448s); largest fold 118845 BLAKE2s compressions, alu 12831492 ops, proof 1625328 bytes
+tree of 42 transfer proofs, arity 4, leaf blowup 2^3, fold blowup 2^3, 1 at a time: 2 fold levels, 5 circuit shapes; root proof 1625328 bytes; 794.425020603s in all
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 798.75s
+  wall 799.37 s, peak 252337816 KB
+
+=== 15:42:59 prover: a block of 42 transactions folded as a tree (pairs at blowup 16, one fold at a time)
+running 1 test
+leaves: 42 transfer proofs in 21 leaf proofs of up to 2, 382.68336641s (6.485811853s preparing), leaf proof 1214215 bytes
+level 1: 10 folds to 11 proofs in 670.275316194s (new circuits built and prepared 19.103630327s); largest fold 55818 BLAKE2s compressions, alu 7186387 ops, proof 1289989 bytes
+level 2: 5 folds to 6 proofs in 381.889961398s (new circuits built and prepared 20.904860907s); largest fold 62324 BLAKE2s compressions, alu 7608515 ops, proof 1263462 bytes
+level 3: 3 folds to 3 proofs in 238.447601818s (new circuits built and prepared 39.084112393s); largest fold 59610 BLAKE2s compressions, alu 7448187 ops, proof 1289669 bytes
+level 4: 1 folds to 2 proofs in 92.298410783s (new circuits built and prepared 20.932013056s); largest fold 62324 BLAKE2s compressions, alu 7608515 ops, proof 1289669 bytes
+level 5: 1 folds to 1 proofs in 92.353971709s (new circuits built and prepared 20.694637199s); largest fold 60967 BLAKE2s compressions, alu 7528351 ops, proof 1260166 bytes
+tree of 42 transfer proofs, arity 2, leaf blowup 2^4, fold blowup 2^4, 1 at a time: 5 fold levels, 7 circuit shapes; root proof 1260166 bytes; 1858.014827135s in all
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 1865.30s
+  wall 1865.96 s, peak 295091024 KB
+
+=== 16:14:05 prover and node: block proofs folded into a day proof (2 and 8 blocks of 1 transaction)
+running 1 test
+block 0: 1 transfers, outer proof 1493371 bytes
+block 1: 1 transfers, outer proof 1489819 bytes
+day circuit, 2 blocks of 1 transfers (blocks made in 13.114430167s): built in 14.201367734s, ran in 1.220368851s; 69360 BLAKE2s compressions; alu 7888271 ops, witness 10478095
+day proof (blake2s, 2 blocks of 1 transfers, blowup 2^3): prepared in 6.895955864s, proved in 41.328135331s, checked in 11.314692ms, 1571854 bytes (block proofs 2983190 bytes in all)
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 78.39s
+  wall 78.79 s, peak 115157940 KB
+running 1 test
+block 0: 1 transfers, outer proof 1488603 bytes
+block 1: 1 transfers, outer proof 1496539 bytes
+block 2: 1 transfers, outer proof 1489243 bytes
+block 3: 1 transfers, outer proof 1487995 bytes
+block 4: 1 transfers, outer proof 1492603 bytes
+block 5: 1 transfers, outer proof 1488923 bytes
+block 6: 1 transfers, outer proof 1488795 bytes
+block 7: 1 transfers, outer proof 1482171 bytes
+day circuit, 8 blocks of 1 transfers (blocks made in 48.406460333s): built in 73.03125344s, ran in 4.942515059s; 277440 BLAKE2s compressions; alu 31553063 ops, witness 41908729
+day proof (blake2s, 8 blocks of 1 transfers, blowup 2^2): prepared in 30.688948093s, proved in 121.025057722s, checked in 15.46455ms, 2245939 bytes (block proofs 11914872 bytes in all)
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 282.36s
+  wall 282.95 s, peak 255538568 KB
+
+=== 16:20:07 DONE
+
+=== 16:20:18 build: monerod, wallets, pq-bench (submodules fetched)
+Wallet crypto is using amd64-64-24k backend
+Doxygen: graphviz not found - graphs disabled
+[ 23%] Building CXX object src/net/CMakeFiles/obj_net.dir/error.cpp.o
+[ 57%] Building CXX object src/common/CMakeFiles/obj_common.dir/error.cpp.o
+  monerod build 351 s
+
+=== 16:26:16 wallet: legacy transaction (Monero today), one thread
+standard tx 1 in -> 2 out (CLSAG16 + BP+)           41.015       9.003      1507 B *
+PQ migration, path 1 (spend key)                     0.389       0.202         209 B
+    tampered migrations refused: 6/6
+PQ migration, path 2 (spend + view key)              0.483       0.295         242 B
+    tampered migrations refused: 7/7
+PQ migration, path 3 (seed)                          0.482       0.296         347 B
+    tampered migrations refused: 9/9
+scan a 2-output tx that is not ours (derivation + 2 view tags): 92.6 us
+
+* measured on regtest: the full serialized 1 in -> 2 out tx (prefix + RingCT), not computed here.
+PQ sizes: statement + the witness fields the path checks. The PQ proof is the witness in the clear,
+so these PQ numbers are not those of a real post-quantum proof.
+
+=== 16:26:19 wallet and node: the whole regtest test with real proofs (every seed scheme, transfers, rollback, restart)
+  zk-e2e exit 0
+ok: regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme
+ok: transparent pq_migrate refused (--pq-require-zk)
+ok: every seed scheme of equation 8 holds in the guest
+ok: path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK
+ok: path 3: polyseed (PBKDF2-HMAC-SHA256) and cake (secp256k1) seeds migrated by STARK
+ok: paths 2 and 1: waiting, then migrated after the delay
+ok: 8 legacy outputs migrated by one STARK
+ok: legacy spend of migrated outputs rejected
+ok: PQ transfer 1: Alice paid Bob 4 XMR; both wallets found their outputs by the notes
+ok: PQ transfer 2: Bob paid Alice 1 XMR
+ok: the same transfer again: refused (a key image is used already: 4c2ba855e13...)
+ok: rollback of the last PQ merge: transfer 2 undone, the wallet rescans
+ok: the transfer with a changed note: refused
+ok: transfer 2 submitted again after the rollback: accepted
+ok: one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs
+ok: the aggregate again: refused; after a rollback, a changed note refuses only that transfer; the rest stands
+skip: block proof (pq-block-aggregate and pq-block-verify not in /root/monero-pq-regtest/pq-zk/target/release)
+ok: restart: 16 migrations, 4 transfers (0 of them covered by a block proof), an aggregate and rollbacks replayed; every proof verified again in 29286 ms
+  wall 630.80 s, peak 27972580 KB
+PQ proof of concept, migration proofs: dedicated, 2026-12-21, 48 CPUs, 995 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB proof (zstd)    raw bytes
+path 3 seed, polyseed, coinbase (execute only)   14424303     11867         -        -            -            -
+path 3 seed, cake, coinbase (execute only)       658126     11334         -        -            -            -
+path 3 seed, trezor, coinbase (execute only)     632155     11404         -        -            -            -
+path 3 seed, mymonero, coinbase (execute only)     619336     11335         -        -            -            -
+path 3 seed, ledger, coinbase (execute only)     619057     11388         -        -            -            -
+path 3 seed (default wallet), RingCT, 2 in one proof          0         -       6.5      8.8      5725531      5725531
+path 3 seed, polyseed, coinbase, 1 in one proof          0         -     107.5     13.3     24604410     24604410
+path 3 seed, cake, coinbase, 1 in one proof           0         -       5.5      6.7      7779472      7779472
+path 2 spend + view key, 1 in one proof               0         -       5.6      6.4      5703566      5703566
+path 1 spend key, 1 in one proof                      0         -       5.1      5.4      5707822      5707822
+path 2 spend + view key, 8 in one proof               0         -      14.5     23.1      5760589      5760589
+PQ transfer, 1 in -> 2 out                            0         -       0.3      0.5       402524       402524
+PQ transfer, 1 in -> 2 out                            0         -       0.4      0.5       400060       400060
+aggregate: 2 transfers + 1 migration proof      1456577         -      72.8     24.9       783684      1273351
+
+Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path
+(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key
+images and the amount balance. A transfer carries one X-Wing ciphertext and 11 bytes per output (1,158 bytes for 2 outputs);
+a migration output has a 40-byte self-note (the default wallet's two: 80 bytes), bound by the proof.
+monerod checks a proof by running pq-verify (program start and check, verifying key cached): 1544 ms.
+Restart with 16 migrations and 4 transfers in the log, all proofs checked again: 29286 ms.
+Aggregate: one proof checks 3 proofs (2 transfers, 1 migration of 2 outputs) inside SP1. The 3 proofs were
+2370942 bytes together; the aggregate is 783684 bytes. monerod checks it in 12561 ms.
+For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms
+to make and 10-13 ms to check (pq-bench, one thread).
+
+=== 16:36:50 DONE2
+
+=== the regtest test's own log (zk-e2e.log)
+ok: regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme
+ok: transparent pq_migrate refused (--pq-require-zk)
+ok: every seed scheme of equation 8 holds in the guest
+proving the seed-path migrations of the default wallet...
+ok: path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK
+proving the polyseed migration...
+proving the cake migration...
+ok: path 3: polyseed (PBKDF2-HMAC-SHA256) and cake (secp256k1) seeds migrated by STARK
+proving the key-path migrations...
+ok: paths 2 and 1: waiting, then migrated after the delay
+proving 8 migrations in one proof...
+ok: 8 legacy outputs migrated by one STARK
+ok: legacy spend of migrated outputs rejected
+proving PQ transfer 1...
+ok: PQ transfer 1: Alice paid Bob 4 XMR; both wallets found their outputs by the notes
+proving PQ transfer 2...
+ok: PQ transfer 2: Bob paid Alice 1 XMR
+ok: the same transfer again: refused (a key image is used already: 4c2ba855e13...)
+ok: rollback of the last PQ merge: transfer 2 undone, the wallet rescans
+ok: the transfer with a changed note: refused
+ok: transfer 2 submitted again after the rollback: accepted
+proving 3 proofs for one aggregate...
+proving the aggregate...
+ok: one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs
+ok: the aggregate again: refused; after a rollback, a changed note refuses only that transfer; the rest stands
+skip: block proof (pq-block-aggregate and pq-block-verify not in /root/monero-pq-regtest/pq-zk/target/release)
+ok: restart: 16 migrations, 4 transfers (0 of them covered by a block proof), an aggregate and rollbacks replayed; every proof verified again in 29286 ms
+PQ proof of concept, migration proofs: dedicated, 2026-12-21, 48 CPUs, 995 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB proof (zstd)    raw bytes
+path 3 seed, polyseed, coinbase (execute only)   14424303     11867         -        -            -            -
+path 3 seed, cake, coinbase (execute only)       658126     11334         -        -            -            -
+path 3 seed, trezor, coinbase (execute only)     632155     11404         -        -            -            -
+path 3 seed, mymonero, coinbase (execute only)     619336     11335         -        -            -            -
+path 3 seed, ledger, coinbase (execute only)     619057     11388         -        -            -            -
+path 3 seed (default wallet), RingCT, 2 in one proof          0         -       6.5      8.8      5725531      5725531
+path 3 seed, polyseed, coinbase, 1 in one proof          0         -     107.5     13.3     24604410     24604410
+path 3 seed, cake, coinbase, 1 in one proof           0         -       5.5      6.7      7779472      7779472
+path 2 spend + view key, 1 in one proof               0         -       5.6      6.4      5703566      5703566
+path 1 spend key, 1 in one proof                      0         -       5.1      5.4      5707822      5707822
+path 2 spend + view key, 8 in one proof               0         -      14.5     23.1      5760589      5760589
+PQ transfer, 1 in -> 2 out                            0         -       0.3      0.5       402524       402524
+PQ transfer, 1 in -> 2 out                            0         -       0.4      0.5       400060       400060
+aggregate: 2 transfers + 1 migration proof      1456577         -      72.8     24.9       783684      1273351
+
+Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path
+(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key
+images and the amount balance. A transfer carries one X-Wing ciphertext and 11 bytes per output (1,158 bytes for 2 outputs);
+a migration output has a 40-byte self-note (the default wallet's two: 80 bytes), bound by the proof.
+monerod checks a proof by running pq-verify (program start and check, verifying key cached): 1544 ms.
+Restart with 16 migrations and 4 transfers in the log, all proofs checked again: 29286 ms.
+Aggregate: one proof checks 3 proofs (2 transfers, 1 migration of 2 outputs) inside SP1. The 3 proofs were
+2370942 bytes together; the aggregate is 783684 bytes. monerod checks it in 12561 ms.
+For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms
+to make and 10-13 ms to check (pq-bench, one thread).
+all PQ STARK tests passed
+  wall 630.80 s, peak 27972580 KB
