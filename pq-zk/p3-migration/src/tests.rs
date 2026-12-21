@@ -1237,6 +1237,12 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     )
     .unwrap();
     assert!(op_ids.is_empty());
+    // PQM_PROFILE=1 with --features p3-recursion/profiling: circuit ops by scope
+    if std::env::var("PQM_PROFILE").is_ok() {
+        let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("info")).try_init();
+        b.profile();
+        return;
+    }
     let circuit = b.build().unwrap();
     let built = start.elapsed();
     let (public, mut private) = inputs.pack_values(&o.public_values, &o.proof, common);
@@ -1298,4 +1304,46 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     let mut bad = private.clone();
     bad[advice] += EF::ONE;
     assert!(run(&bad).is_err(), "a changed sibling verified");
+
+    // PQM_PROVE_OUTER=1: prove the circuit's run too, and check that proof
+    if std::env::var("PQM_PROVE_OUTER").is_ok() {
+        use p3_circuit_prover::batch_stark_prover::{
+            recompose_air_builders, BatchStarkProver, Blake2sCompressAirBuilder, Blake2sCompressPreprocessor,
+            Blake2sCompressProver,
+        };
+        use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
+        use p3_circuit_prover::{config, ConstraintProfile, RecomposePreprocessor};
+        let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> =
+            vec![Box::new(Blake2sCompressPreprocessor), Box::new(RecomposePreprocessor::new(true))];
+        let mut air_builders: Vec<Box<dyn NpoAirBuilder<config::KoalaBearConfig, 8>>> =
+            vec![Box::new(Blake2sCompressAirBuilder::<8>)];
+        air_builders.extend(recompose_air_builders(1, true));
+        println!(
+            "circuit tables: witness {}, const {}, public {}, alu {} rows",
+            traces.witness_trace.index.len(),
+            traces.const_trace.values.len(),
+            traces.public_trace.values.len(),
+            traces.alu_trace.values.len()
+        );
+        // PQM_ALU_LANES / PQM_PUBLIC_LANES: operations packed in one row of those tables
+        let lanes = |name: &str, default: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+        let packing = p3_circuit_prover::TablePacking::new(lanes("PQM_PUBLIC_LANES", 1), lanes("PQM_ALU_LANES", 1));
+        let mut prover = BatchStarkProver::new(config::koala_bear()).with_table_packing(packing);
+        prover.register_table_prover(Box::new(Blake2sCompressProver::<8>));
+        prover.register_recompose_table::<8>(true);
+        let start = std::time::Instant::now();
+        let prepared =
+            prover.prepare_circuit::<EF, 8>(&circuit, &preprocessors, &air_builders, ConstraintProfile::Standard).unwrap();
+        let prepared_in = start.elapsed();
+        let start = std::time::Instant::now();
+        let outer = prepared.prove(&traces).unwrap();
+        let proved_in = start.elapsed();
+        let start = std::time::Instant::now();
+        prepared.verifier().verify(&outer, &[]).unwrap();
+        let size = bincode::serde::encode_to_vec(&outer, bincode::config::standard()).map(|v| v.len()).unwrap_or(0);
+        println!(
+            "outer proof: prepared in {prepared_in:?}, proved in {proved_in:?}, checked in {:?}, {size} bytes",
+            start.elapsed()
+        );
+    }
 }
