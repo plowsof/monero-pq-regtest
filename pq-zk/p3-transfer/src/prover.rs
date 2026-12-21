@@ -23,20 +23,20 @@ use rand::SeedableRng;
 use crate::{public_values, Transfer, TransferAir, F};
 
 #[cfg(not(feature = "d8"))]
-type Challenge = BinomialExtensionField<F, 4>;
+pub type Challenge = BinomialExtensionField<F, 4>;
 /// Degree 8 (about 2^248): 131 bits with 54 queries and 24 bits of grinding (bench/soundness.py).
 #[cfg(feature = "d8")]
-type Challenge = BinomialExtensionField<F, 8>;
+pub type Challenge = BinomialExtensionField<F, 8>;
 
 /// BLAKE2s-256 over bytes (unkeyed, no salt or personalization): hashes the Merkle leaves, compresses two digests
 /// into one (64 bytes, a single compression) and runs the Fiat-Shamir transcript. 32-byte digests give 128 bits
 /// against collisions. Eight messages are hashed at once with AVX2; `COUNTING` turns on the compression count.
 pub use pq_blake2s_hash::{Blake2sHash, COMPRESSIONS, COUNTING};
 
-type FieldHash = SerializingHasher<Blake2sHash>;
-type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
+pub type FieldHash = SerializingHasher<Blake2sHash>;
+pub type Compress = CompressionFunctionFromHasher<Blake2sHash, 2, 32>;
 type Dft = Radix2DitParallel<F>;
-type Mmcs = MerkleTreeHidingMmcs<F, u8, FieldHash, Compress, StdRng, 2, 32, 4>;
+pub type Mmcs = MerkleTreeHidingMmcs<F, u8, FieldHash, Compress, StdRng, 2, 32, 4>;
 // field elements sampled as 24 bytes mod p, so a recursion circuit can follow the transcript
 type Challenger = Blake2sChallenger<F>;
 pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
@@ -190,8 +190,17 @@ fn stored_key() -> Result<PreprocessedVerifierKey<Config>, String> {
     Ok(PreprocessedVerifierKey { width: width as usize, degree_bits: degree_bits as usize, commitment })
 }
 
-/// Checks a proof; returns the statement it proves.
-pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
+/// A proof read from its bytes, not checked: the statement, the AIR's public values, the STARK and the schedule's
+/// key. For a verifier that checks it elsewhere, such as a recursion circuit.
+pub struct Opened {
+    pub public: TransferPublic,
+    pub public_values: Vec<F>,
+    pub proof: Proof<Config>,
+    pub key: PreprocessedVerifierKey<Config>,
+}
+
+/// Reads a proof without checking it.
+pub fn open(bytes: &[u8]) -> Result<Opened, String> {
     if !is_proof(bytes) || bytes.len() < 9 || bytes.len() > MAX_PROOF {
         return Err("not a dedicated transfer proof".into());
     }
@@ -209,8 +218,13 @@ pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
     if 9 + n + used != bytes.len() {
         return Err("trailing bytes".into());
     }
-    let config = config();
-    let vk = stored_key()?;
-    verify_with_preprocessed(&config, &air, &proof, &pv, Some(&vk)).map_err(|e| format!("{e:?}"))?;
+    Ok(Opened { public, public_values: pv, proof, key: stored_key()? })
+}
+
+/// Checks a proof; returns the statement it proves.
+pub fn verify(bytes: &[u8]) -> Result<TransferPublic, String> {
+    let Opened { public, public_values, proof, key } = open(bytes)?;
+    let air = TransferAir::new();
+    verify_with_preprocessed(&config(), &air, &proof, &public_values, Some(&key)).map_err(|e| format!("{e:?}"))?;
     Ok(public)
 }

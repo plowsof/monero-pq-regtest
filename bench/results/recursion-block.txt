@@ -1,0 +1,17 @@
+Block proofs: transfer proofs verified in the BLAKE2s recursion circuit, and that circuit's run proved (outer proof).
+2026-12-21, vast.ai box: 32 threads, 503 GB (242 GB usable). Plonky3-recursion fork plowsof/Plonky3-recursion 8d0c7294.
+Test: pq-zk/p3-transfer tests/recursion.rs (--features d8 --ignored), PQT_TRANSFERS=n PQT_PROVE_OUTER=1.
+
+Inner: transfer proofs (1 in -> 2 out), about 400 KB each: BLAKE2s hiding, degree 8, blowup 16, 54 queries, 24 bits
+of grinding. Outer: BLAKE2s, degree 8, not hiding, 24 bits of grinding, queries for 131 bits.
+
+transfers  inner      circuit build/run  ALU ops  outer blowup  queries  prepared  proved   checked  outer proof    peak
+1          401 KB     2.4 s / 0.31 s     1.26M    8             72       1.4 s     4.7 s    58 ms    4,847,379 B    13 GB
+4          1.6 MB     11.8 s / 1.25 s    5.05M    4             107      5.9 s     13.0 s   75 ms    6,985,658 B    29 GB
+8          3.2 MB     28.1 s / 2.57 s    10.1M    4             107      12.4 s    26.9 s   71 ms    7,015,530 B    58 GB
+16         6.4 MB     60.7 s / 4.91 s    20.2M    4             107      25.5 s    52.6 s   76 ms    7,188,328 B    103 GB
+42         16.8 MB    182 s / 13.2 s     53.0M    2             214      77.4 s    126.6 s  141 ms   16,224,951 B   202 GB
+
+42 transfers at outer blowup 4 ran out of memory (killed at 253 GB). Per sample, a transfer adds 6,696 sibling digests
+and 11,671 BLAKE2s compressions to the circuit. The outer proof's size is set by its queries times the width of the
+rows each query opens; the BLAKE2s table is 12,504 columns wide (one compression a row).
