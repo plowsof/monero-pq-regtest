@@ -28,3 +28,6 @@ Migration spend-key proof, laptop, 2 threads: 69 s before, 33 s with the new has
 (5.71 MB), 30 s at grinding 20 (5.88 MB). Timing tree at grinding 20: prove 25.8 s, of which computing the quotients
 about 22 s (BLAKE2s table 7.5 s, field multiplication 4.4 s, migration 3.2 s, bytes 2.7 s, xor 2.8 s); inferring the
 constraint degrees 2.2 s in the prover and about 2 s of each check.
+
+Current settings (blowup 16, grinding 24, 54 queries), same laptop and threads, 2026-12-20, one run of the example:
+blowup  16, grinding 24, 54 queries, 2^12 rows: proof 396681 bytes, made in 1.70 s, checked in 13.5 ms (best of 3)

@@ -38,7 +38,7 @@ The proof side follows the sketch closely. The key exchange and spend authorizat
 | one proof per transaction, a couple hundred KB | one proof per transaction, 398-400 KB (1 in, 2 out; one canonical shape, 4 in, 16 out) | larger |
 | spend authorization: SPHINCS+ signatures proven in the STARK, t-of-n multisig | knowledge of the spend key kps inside the STARK; no SPHINCS+, no multisig | **not yet** |
 | key exchange: X448 + MIKE, one ephemeral pair for all outputs, 136 B a transaction | X-Wing (X25519 + ML-KEM-768), one ciphertext per recipient, 1,120 B | **differs** |
-| no view tags; scan by recomputing `C`, about 5 ms a transaction | 3-byte view tags from the whole X-Wing secret (X25519 and ML-KEM), so solving X25519 does not find outputs; 75 µs to scan a transaction that is not yours | differs |
+| no view tags; scan by recomputing `C`, about 5 ms a transaction | 3-byte view tags from the whole X-Wing secret (X25519 and ML-KEM), so solving X25519 does not find outputs; 65 µs to scan a transaction that is not yours ([notes.txt](bench/results/notes.txt)) | differs |
 | encrypted payment ID (Twofish), addresses of 250-300 characters | Jamtis-383 layout: AES-128 address index (a UUID, as in its appendix B), 1,765 characters (the ML-KEM key is 1,184 B) | differs |
 | one recursive proof that trails the chain tip, folding each new block into the last | block and day proofs were built on the Poseidon2 version; the BLAKE2s recursion is being built | **not yet** |
 
@@ -59,7 +59,7 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
   now split into segment proofs chained by BLAKE2s commitments: 13.8 GB at 500 rounds a segment, 25 MB of proofs.
   Folding the segments into one proof is a job for the recursion.
 - **24 bits of grinding** on transaction and migration proofs, with fewer queries for the same 131 bits: a
-  transaction proof is 398-400 KB instead of 427 KB, for about 0.8 s more in the wallet. An AVX2 BLAKE2s that hashes
+  transaction proof is 397-400 KB instead of 427 KB, made in 1.7 s on a 2019 laptop instead of 1.4 s. An AVX2 BLAKE2s that hashes
   eight leaves at once made the prover about 1.5 times faster.
 - **A transcript a circuit can replay.** The proofs' Fiat-Shamir transcript (BLAKE2s, `HashChallenger`) now makes a
   field element from 24 bytes reduced mod p, with no rejection loop, so the recursive verifier has a fixed shape. The
@@ -111,58 +111,65 @@ Different, and why:
 | output secrets and j' mask bound to `input_context` | the same: a hash of the transaction's key images, which the daemon now lists with each output | |
 | unlinkable addresses, Janus protection | addresses of one wallet share keys and can be linked | a KEM key cannot be rerandomized; #167 has the same limit |
 
-The X448 + MIKE pair from #167 would remove most of the size cost: it is non-interactive, so one 136-byte
+By the figures in #167, the X448 + MIKE pair would remove most of the size cost: it is non-interactive, so one 136-byte
 ephemeral pair serves every output, and addresses drop to about 300 characters. MIKE (ePrint 2026/2377) has not been
 tried here yet.
 
 ## Sizes and chain growth
 
+Only measured figures are shown here. Block and day proofs over BLAKE2s are not built yet, so the chain growth with
+folding is left out until they are; it comes with [recursion step 4](#recursion-with-blake2s).
+
 With BLAKE2s everywhere, a transaction is about 400 KB: a 398-400 KB proof, 1,158 B of notes and a 232 B
-statement. Kept in every transaction, that grows the chain by 4.4 TB a year. Folding the proofs into one proof a day
-would bring it to about 16 GB a year, under today's 28 GB, but BLAKE2s block and day proofs are not built yet, so
-those rows are estimates.
+statement. Kept in every transaction, that grows the chain by 4.4 TB a year at today's volume.
 
 ![Full node size with BLAKE2s proofs](bench/charts/chain-growth-blake2s.png)
 
-Volume is today's mainnet held flat: 30,347 transactions a day, about 42 a block. A transaction is 1 in, 2 out.
+The chart holds today's mainnet volume flat (30,347 transactions a day, about 42 a block), with every transaction
+1 in, 2 out. That is a scenario, not a forecast: the sizes in it are measured, the volume and the shape are fixed.
 
-| design | relayed per transaction | kept per transaction | chain growth a year | source |
-|---|---|---|---|---|
-| Monero today (CLSAG ring 16 + Bulletproofs+) | 1.5 KB | 1.5 KB | 28 GB | measured |
-| FCMP++ and Carrot (255-bit curves) | 7.3 KB | 7.3 KB | about 80 GB | measured on the stressnet release v0.19.0.0-beta.3.1 with its own transaction-building test ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh)): 6,233 B at 4 tree layers, plus 1,024 B of membership proof for the 6 layers mainnet needs. Not post-quantum |
-| FCMP++ on 383-bit curves, as Jamtis-383 assumes | 13.3 KB | 13.3 KB | about 148 GB | built: FCMP++'s membership proof on Helios-383 and Selene-383 proves and verifies, 11,232 B at 6 layers; the rest counted from the transaction's writers at 48 B an element ([fcmp383.txt](bench/results/fcmp383.txt)) |
-| FCMP-PQ, proof kept in every transaction (no block or day proofs) | 400 KB | 400 KB | **4.4 TB** | measured: proofs of 398,460 and 399,804 B in the full regtest test at 24 bits of grinding ([e2e-polyseed-bundle.txt](bench/results/e2e-polyseed-bundle.txt)), plus notes and statement |
-| FCMP-PQ, one proof per block | 400 KB | about 15.6 KB | about 173 GB | estimate: notes and statement measured (1,390 B), block proof assumed 600 KB |
-| FCMP-PQ, one proof per day | 400 KB | about 1.4 KB | **about 16 GB** | estimate: notes and statement measured, day proof assumed 1 MB |
-| #167 notes (X448 + MIKE) in place of X-Wing, one proof per day | about 399 KB | about 0.5 KB | about 6 GB | estimate: 136 B a transaction + 55 B an output, instead of 1,158 B |
+| design | per transaction | chain growth a year at today's volume | source |
+|---|---|---|---|
+| Monero today (CLSAG ring 16 + Bulletproofs+) | 1.5 KB | 28 GB | mainnet's real growth, with its real mix of shapes |
+| FCMP++ and Carrot (255-bit curves) | 7.3 KB (7,257 B) | 80 GB | measured: a 1-in, 2-out transaction built and serialized by the stressnet release v0.19.0.0-beta.3.1's own test at 6 tree layers, as mainnet needs ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh), [fcmp-sizes.txt](bench/results/fcmp-sizes.txt)). Not post-quantum |
+| FCMP-PQ, proof kept in every transaction | 400 KB | **4.4 TB** | measured: proofs of 398,460 and 399,804 B in the full regtest test at 24 bits of grinding ([e2e-polyseed-bundle.txt](bench/results/e2e-polyseed-bundle.txt)), plus the notes and statement monerod stores with them |
+| FCMP-PQ with block or day proofs | 400 KB relayed; kept: the notes and statement (1,390 B) plus a share of the block or day proof | not measured yet | needs BLAKE2s block and day proofs (recursion step 4). The Poseidon2 version, now removed, measured 728 KB a block proof and 723 KB a day proof |
 
-FCMP++ with Jamtis-383 is what Monero would run if FCMP++ moves to the 383-bit curves the Jamtis-383 gist plans.
-It is built here ([bench/fcmp383](bench/fcmp383)): the Helios-383 and Selene-383 cycle from tevador's curve gist,
-plugged into FCMP++'s own code (monero-oxide at the commit the stressnet builds). The circuit packed each discrete
-logarithm into 256 slots, which only fits 255-bit scalars; at 383 bits each discrete logarithm and divisor takes
-384 slots, and the coordinates of an input's points get 128 of their own. With that, proofs prove and verify at 1 to
-7 layers, a proof against another tree is refused, and each proof is exactly the size the generalised size formula
-gives. The original curves still pass upstream's own test.
+FCMP++ on 383-bit curves, as Jamtis-383 assumes, is built only as far as its membership proof
+([bench/fcmp383](bench/fcmp383)): the Helios-383 and Selene-383 cycle from tevador's curve gist, plugged into
+FCMP++'s own code (monero-oxide at the commit the stressnet builds). The circuit packed each discrete logarithm into
+256 slots, which only fits 255-bit scalars; at 383 bits each discrete logarithm and divisor takes 384 slots, and the
+coordinates of an input's points get 128 of their own. With that, proofs prove and verify at 1 to 7 layers, a proof
+against another tree is refused, and each proof is exactly the size the generalised size formula gives. The
+original curves still pass upstream's own test. Measured at mainnet's 6 layers: **11,232 B**, 1.93 times the 5,824 B
+on today's curves ([fcmp383.txt](bench/results/fcmp383.txt)). A whole 383-bit transaction is not built, so it has no
+row in the table or the chart.
 
-The membership proof at mainnet's 6 layers is 11,232 B, 1.93 times the 5,824 B on today's curves: 48-byte elements
-and more commitments, since each discrete logarithm and divisor takes 3 words instead of 2. The rest of a 1-in,
-2-out transaction is counted from the code that writes it: the input tuple and spend authorization (15 elements), the
-key image, pseudo-out, output keys, amount commitments and ephemeral key (7), and the range proof (20), at 48 B an
-element, plus 89 B that are not curve elements. The same count at 32 B gives exactly the measured 7,257 B of today's
-FCMP++, so the 383-bit total is 13,337 B. Like FCMP++ with Carrot, it is not post-quantum.
-
-The 600 KB block proof is a guess from [blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt), where one
-transaction proof's checking work, proven on its own, came to 526-553 KB. The Poseidon2 version had both proofs
-built and measured: 728 KB a block and 723 KB a day.
-
-The FCMP++ figure and the FCMP-PQ rows count 1-in, 2-out transactions only. The 28 GB for today is mainnet's real
-growth, with its real mix of shapes; 1-in, 2-out transactions alone would give about 17 GB.
-
-What stays on chain per transaction in the day-proof design is public data: the notes (1,158 B, mostly the ML-KEM
+What stays on chain per transaction once proofs are folded is public data: the notes (1,158 B, mostly the ML-KEM
 ciphertext), the key image, the output commitments, the fee and the root (232 B, all 32-byte values).
 
-Relay is the cost that stays: a 400 KB transaction is about 265 times today's and does not fit Tor or I2P message
-limits. Transaction relay v2, now in Monero's master, changes these numbers and has not been simulated yet.
+Relay is the cost that stays: a 400 KB transaction is about 265 times today's. Over Tor or I2P it fits only with
+`--tx-proxy ...,disable_noise`: monerod's default noise mode sends a transaction in at most 20 fixed 3 KiB fragments
+(`CRYPTONOTE_MAX_FRAGMENTS`, `CRYPTONOTE_NOISE_BYTES`), 60 KiB in all, and refuses anything larger. With
+`disable_noise` it goes as one ordinary message (levin allows 100 MB, a transaction 1 MB), without the fixed-size
+cover traffic. Not tried over Tor in this PoC yet.
+
+Transaction relay v2, now in Monero's master (4d9b845a2), sends a 32-byte hash to each peer and the transaction
+only to a peer that asks for it, so each node downloads a transaction once instead of about 23 times. Simulated with
+the measured 400,522-byte transaction and today's 30,347 transactions a day
+([bench/relaysim.py](bench/relaysim.py) `blake2s`, [relay-sim-blake2s.txt](bench/results/relay-sim-blake2s.txt)):
+
+| relay | an average node downloads a day | rate |
+|---|---|---|
+| Monero today (1.5 KB transactions, push) | 1.05 GB | 12 KB/s |
+| FCMP-PQ with today's push relay | 279 GB | 3.2 MB/s |
+| FCMP-PQ with transaction relay v2 | 12.2 GB | 141 KB/s |
+
+Every node holds a transaction about 14 s after the wallet sends it, most of it the Dandelion++ stem (about 13 s).
+Assumed in the simulation: 5,000 reachable nodes (the census counts about 5,900 a day) and as many unreachable ones,
+links of 20 Mbit/s with 20 to 150 ms latency. The v2 figure is close to transactions times size whatever those are;
+they move the push copy count and the times. Not simulated: v2's re-request after a 30 s timeout, and the extra load
+on reachable nodes, which have about three times the peers.
 
 ## Soundness and proving cost
 
@@ -174,7 +181,7 @@ unless marked laptop (Intel i5-10210U from 2019, 2 threads).
 
 | proof | size | prove | peak RAM | check |
 |---|---|---|---|---|
-| transfer, 1 in, 2 out | 398-400 KB | 0.3-0.4 s; laptop 1.4 s + 0.8 s of grinding on average | 0.5 GB | 11-12 ms |
+| transfer, 1 in, 2 out | 397-400 KB | 0.3-0.4 s; laptop 1.7 s (best of 3) | 0.5 GB | 11-14 ms |
 | migration, spend key or view key, 1 output | 5.7 MB | 6.2-6.5 s; laptop 34 s | 5.3-6.3 GB | 2.3 s |
 | migration, 8 outputs in one proof | 5.8 MB | 17.8 s | 23 GB | 2.6 s |
 | migration from a seed (default wallet, 2 outputs) | 5.7 MB | 8.2 s | 8.7 GB | |
@@ -237,8 +244,8 @@ that time. CPU: AMD EPYC 9654, 32 threads. GPU: RTX 4090.
 | whole block, 42 transactions | 38.0-39.9 s | **20.8-21.0 s** |
 | block proof after its last transaction arrives | 5.1 s | **2.0 s** |
 
-- With BLAKE2s, a wallet makes a transaction proof in about 2.2 s on a 2019 laptop (2 threads; 1.4 s of proving and
-  0.8 s of grinding on average), and a node checks it in 11-12 ms.
+- With BLAKE2s, a wallet makes a transaction proof in 1.7 s on a 2019 laptop (2 threads, best of 3, at the current
+  settings: [transfer-pow28.txt](bench/results/transfer-pow28.txt)), and a node checks it in 11-14 ms.
 - Folding with BLAKE2s, measured without the recursion around it: checking one transaction proof takes about 9,400
   BLAKE2s compressions, which prove in 23-93 s a transaction on 61 threads depending on the blowup
   ([blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt)). The Poseidon2 fold took about 0.9 s a transaction on 32 threads, so this is 25 to 100 times that.
@@ -263,8 +270,8 @@ The proof opens every column at each of its 58 queries, so its size follows the 
 did a whole compression a row (12,621 columns, 3.9 MB); spreading each hash over 22 narrow rows cut that by 9 times,
 and proving time stayed the same.
 
-Measured on a 2019 laptop, 2 threads, 18 December 2026, before the Poseidon2 version was removed; all at 128
-proven bits or more:
+Measured on a 2019 laptop, 2 threads, 18 December 2026, before the Poseidon2 version was removed (last row: 20
+December); all at 128 proven bits or more:
 
 | transaction proof | columns | size | prove | verify |
 |---|---|---|---|---|
@@ -272,9 +279,10 @@ proven bits or more:
 | BLAKE2s, a compression a row, Poseidon2 commitments | 12,621 | 3.9 MB | 2.9 s | 162 ms |
 | BLAKE2s, a compression a row, no Poseidon | 12,621 | 3.9 MB | 2.4 s | 74 ms |
 | BLAKE2s, a round a row, no Poseidon | 1,555 | 660 KB | 2.3 s | 12 ms |
-| **BLAKE2s, half a round a row, no Poseidon (what the PoC uses)** | **691** | **424 KB** | **2.2 s** | **11 ms** |
+| BLAKE2s, half a round a row, no Poseidon, 16 bits of grinding | 691 | 424 KB | 2.2 s | 11 ms |
 | same, blowup 32, 42 queries, 24 grinding bits | 691 | 340 KB | 4.8 s | 10 ms |
 | same, blowup 64, 38 queries | 691 | 327 KB | 7.7 s | 10 ms |
+| **half a round a row, blowup 16, 24 bits of grinding, 54 queries, AVX2 hasher (what the PoC uses; 20 December)** | **691** | **397 KB** | **1.7 s** | **13.5 ms** |
 
 Where the 424 KB goes: 300 KB of query openings (each about half table row and half Merkle path, since a BLAKE2s
 digest is 32 bytes and a path about 16 levels), 72 KB of FRI folding, 49 KB of values at the random point.
@@ -319,29 +327,66 @@ In order:
 1. **Recursion step 2c:** BLAKE2s Merkle checks in the recursive FRI verifier, then a real migration proof
    verified in the circuit.
 2. **Steps 3 and 4:** one proof per Polyseed migration; block and day proofs with BLAKE2s, with measured sizes and
-   times in place of the estimates above. SP1 then goes from the repository.
+   times for the chain growth that is left out above. SP1 then goes from the repository.
 3. **Benchmarks by role** (wallet user, node, miner and prover, relay) on one machine, all from one run.
 4. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
    spend authorization and multisig in the STARK; a bridge from FCMP++ on 383-bit curves (for the case where it forks
    first; see question 6); a narrower BLAKE2s table (32-bit limbs and lookups in place of bits).
 
+## Decisions and the data behind them
+
+What the PoC uses, what else was measured, and why. Every figure is from a run in [bench/results](bench/results/).
+
+| decision | chosen | measured against | why |
+|---|---|---|---|
+| hash in the proofs | BLAKE2s everywhere, no Poseidon | Poseidon2: a transaction proof of 261 KB in 0.22 s against 397 KB in 1.7 s for BLAKE2s (laptop, 2 threads; [table](#blake2s-against-poseidon2)) | Poseidon2 has a short and active cryptanalysis record (the reduced-round KoalaBear instances of the Ethereum Foundation's bounties were broken, ePrint 2026/150); BLAKE2 (2012, from the SHA-3 finalist BLAKE) has more than a decade of it. The price is 1.5 times the size and about 8 times the proving time |
+| BLAKE2s table layout | half a round a row: 691 columns, 22 rows a hash | a compression a row: 12,621 columns, 3.9 MB; a round a row: 1,555 columns, 660 KB | the proof opens every column at each query, so a narrower table is a smaller proof; proving time stayed about the same |
+| challenge field | KoalaBear, degree-8 extension (about 2^248) | degree 4 (about 2^124): the same query counts prove only 67 to 83 bits ([soundness.txt](bench/results/soundness.txt)) | 128 bits *proven* needs the commit term of the bound small, which needs the large field |
+| soundness bound | proven (BCIKS20, Johnson regime): 131 bits | the conjectured capacity bound, refuted in ePrint 2025/2046 and 2026/782 | no security level that rests on a refuted conjecture |
+| blowup and grinding | blowup 16, grinding 24, 54 queries | blowup 16 / grinding 16: 420 KB, 1.4 s. Blowup 16 / grinding 28: 386 KB, 9.4 s. Blowup 64 / grinding 16: 328 KB, 4.9 s, 2.2 GB of RAM ([transfer-pow28.txt](bench/results/transfer-pow28.txt)) | 24 bits cost 0.8 s on average for 6% less proof; 28 bits cost 17 s on average for 3% more. Blowup 64 is 17% smaller but needs 4 times the RAM, too much for a phone or small laptop (blowup 16: 0.55 GB) |
+| migration prover | our BLAKE2s STARK | SP1: 790-805 KB a proof, 3 min and 27 GB on 44 threads, not zero-knowledge, Poseidon2 inside ([round8-full.txt](bench/results/round8-full.txt)). Ours: 5.7 MB, 6-8 s, 5-9 GB ([e2e-polyseed-bundle.txt](bench/results/e2e-polyseed-bundle.txt)) | no Poseidon, zero-knowledge, and 178 s against 6-8 s (on different servers, 44 and 32 threads); the larger proof matters little for a one-time migration, and the recursion is meant to fold it |
+| Polyseed (10,000 PBKDF2 rounds) | segment proofs of 500 rounds, chained by BLAKE2s commitments | one proof: 158 GB of RAM; segments of 250 to 2,500 rounds: 10.6 to 64 GB ([polyseed-segments.txt](bench/results/polyseed-segments.txt)) | at 500 rounds the peak is 13.8 GB; shorter segments barely lower it (10.6 GB at 250) while the proofs nearly double (44 MB against 25 MB) |
+| transcript sampling | 24 bytes reduced mod p, no rejection | rejection sampling, as Plonky3's default | the recursive verifier needs a fixed shape; the bias is about 2^-160 |
+| recursion | extend Plonky3-recursion with BLAKE2s | writing our own verifier circuit | reuses a maintained verifier; the changes are on a public branch |
+| key exchange | X-Wing (ML-KEM-768 + X25519) | ML-KEM-512 and -1024 ([notes.txt](bench/results/notes.txt)): notes of 856 and 1,656 B against 1,176 B | X-Wing is a published combiner at NIST level 3, and stays safe if either half breaks. MIKE, the sketch's choice, is not tried yet (question 1) |
+| view tags | from the whole X-Wing secret | from X25519 alone, as Jamtis-383 does with its curve secret | tevador's review: a quantum attacker who solves X25519 would find a wallet's outputs. Scanning a transaction that is not yours takes 65 µs ([notes.txt](bench/results/notes.txt)) |
+| key image | `H(kgi, leaf)`, not bound to the position | bound to the position | the #167 sketch, so transactions can be chained; output secrets are bound to the input context against the burning bug (question 2) |
+| address indices | RFC 9562 UUIDs as in Jamtis-383's appendix B | plain counters | interoperability with Jamtis wallets |
+
 ## Questions
+
+Each question lists the data the PoC has for it so far.
 
 1. **Key exchange.** Is X448 + MIKE the intended pair, or would a KEM (ML-KEM, as X-Wing) be acceptable with its
    costs: about 1.1 KB a transaction on chain and 1,765-character addresses?
+   *Data:* notes of a 2-output transfer are 1,158 B, addresses 1,765 characters; making the notes takes 114 µs,
+   scanning a transfer that is not yours 65 µs, one that pays you 91 µs ([notes.txt](bench/results/notes.txt)).
+   No MIKE measurements: it is not built here.
 2. **Key image.** Now `H(kgi, leaf)` as in the sketch, with the output secrets bound to the input context. Is that
    enough against the burning bug, or should nodes also refuse a leaf that is already in the tree?
+   *Data:* the full regtest test shows a repeated transfer refused for its used key image, and a changed note
+   refused. No measurement of what a duplicate-leaf check would cost a node.
 3. **Spend authorization.** Is SPHINCS+ inside the STARK the priority for the next step, ahead of the single running
    proof?
+   *Data:* none yet; SPHINCS+ is not built in the STARK.
 4. **Hash.** The PoC now uses BLAKE2s, with no Poseidon in any proof monerod checks: 398-400 KB a transaction
    proof against 261 KB for Poseidon2. Folding costs about 9,400 BLAKE2s compressions a transaction. Is
    BLAKE3 (7 rounds instead of 10, and already in Plonky3-recursion) acceptable in its place for the folds?
+   *Data:* checking one BLAKE2s transaction proof is about 9,400 BLAKE2s compressions, 23 to 93 s a transaction to
+   prove on 61 threads without the recursion around it ([blake2s-block-cost.txt](bench/results/blake2s-block-cost.txt)).
+   BLAKE3 in the same place is not measured.
 5. **Hash width.** The sketch has 248-bit digests; the PoC now uses 256-bit BLAKE2s digests, 128 bits of
    classical collision resistance. Is that enough, or should digests be wider?
+   *Data:* 256-bit digests give 128 bits against collisions, which caps every layer at 128 bits. Wider digests are
+   not measured; each Merkle path in a proof would grow with them.
 6. **Order of forks.** If FCMP++ with Jamtis-383 comes first, the turnstile has to prove Helios-383 outputs instead
    of today's Ed25519 ones. Is that the order to plan for?
+   *Data:* FCMP++'s membership proof on Helios-383 and Selene-383 is built: 11,232 B at 6 layers, 1.93 times
+   today's curves ([fcmp383.txt](bench/results/fcmp383.txt)). A migration from Helios-383 outputs is not built.
 7. **Polyseed's jamtis flag.** The migration proves legacy Polyseed wallets (`sk_spend = reduce(s_m)`). Should it
    refuse seeds with the jamtis flag set? A Jamtis-383 wallet would need its own migration later, proving
    `s_m → k_ps, k_gi` and its key images on Helios-383 inside the STARK.
+   *Data:* tevador's appendix C mnemonics decode with the flag set, and the migration's PBKDF2 gives their s_m
+   (a test in [kdf.rs](pq-zk/relation/src/kdf.rs)). The migration today does not look at the flag.
 
 More detail: [BENCHMARKS.md](BENCHMARKS.md) and the raw results in [bench/results/](bench/results/).

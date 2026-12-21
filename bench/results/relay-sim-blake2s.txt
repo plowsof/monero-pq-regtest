@@ -1,0 +1,35 @@
+Relay of PQ transactions over a Monero-like network: four ways, simulated.
+
+  push      today's monerod: on fluff, every node sends the whole transaction to every peer but the one it came from
+            (NOTIFY_NEW_TRANSACTIONS; no announce-then-fetch), so a node receives a copy from most of its peers
+  pull      announce-then-fetch: a node announces the hash (32 B) and peers fetch the transaction once
+  pending   two tiers: the full proof goes along the Dandelion++ stem to one bundler; every node fetches only the
+            transaction's data (1.5 KB), holds it unchecked, and fetches the bundle that covers it
+  bundles   bundles only: the full proof goes along the stem to one bundler; nodes see nothing until the bundle, which
+            carries the transactions' data and is relayed by announce-then-fetch
+
+Inputs (measured unless noted): proof 267,519 B, data 1,507 B a transaction (notes, statement, inputs), bundle
+proof 723 KB whatever its size (p3-block42-bundles-wide.txt, p3-range-720-wide.txt), bundling on one EPYC 9654P
+14 + 4.5 s a transaction (63 s for 10, 199 s for 42: p3-block42-epyc9654.txt), a proof checked in 14 ms. Network:
+the Monero census on node3 (2026-12-17): about 5,900 reachable nodes answer each day; unreachable ones are not seen,
+assumed as many. Every node opens 12 outgoing connections (P2P_DEFAULT_CONNECTIONS_COUNT); Dandelion++ fluffs
+with probability 20% a hop and flushes after 2.5 s on average (cryptonote_config.h). Links: 20-150 ms, 20 Mbit/s.
+Volume: 30,347 transactions a day (mainnet, 30 days to 2026-12-14).
+
+BLAKE2s run (python3 bench/relaysim.py blake2s): push and pull only, with the BLAKE2s transaction: proof 399,132 B
+(mean of 398,460 and 399,804, e2e-polyseed-bundle.txt), data 1,390 B (notes 1,158, statement 232). Pull is tx relay
+v2 (monero 4d9b845a2): fluff announces the hash (NOTIFY_TX_POOL_HASH) and a node requests the transaction from one
+peer (NOTIFY_REQUEST_TX_POOL_TXS), asking another only after a 30 s timeout, which is not simulated; the stem still
+carries the whole transaction. The bundle modes are left out: their inputs are Poseidon proofs.
+
+graph: 5000 reachable + 5000 unreachable nodes, 119913 connections, degree mean 24.0 (reachable 36.0, unreachable 12.0)
+push: a node receives each transaction 23.0 times; spread to half the nodes 2.6 s, 95% 3.2 s
+pull: once; half 1.1 s, 95% 1.3 s. A 723 KB bundle: half 1.5 s, 95% 1.8 s
+Dandelion++ stem: 5.01 hops on average, about 13 s
+inputs: transaction 400,522 B (proof 399,132, data 1,390), 30,347 a day
+pull (tx relay v2): a node holds the transaction 14 s after the wallet sends it (95% of nodes: 14 s)
+
+bandwidth a day, average node (download; upload about the same):
+  today, push (Monero now, 1.5 KB transactions)                    1.05 GB       12.2 KB/s
+  PQ, push (today's relay, 401 KB transactions)                  279.35 GB     3233.2 KB/s
+  PQ, pull (announce, then fetch once)                            12.18 GB      140.9 KB/s
