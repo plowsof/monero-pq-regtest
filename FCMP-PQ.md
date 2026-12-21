@@ -441,19 +441,46 @@ for a block of 16 transactions, 35.2 of the 45.2 s of proving are the low-degree
 table), 9.4 s the constraint quotient, and under 1 s each the Merkle trees, the openings and FRI. Hashing with
 BLAKE2s is not where the time goes; the DFTs are.
 
+**Faster DFTs: CPU against GPU.** The same 16-transaction block on one rented server, an AMD EPYC 9654 (Zen 4,
+AVX-512, 48 threads) with an NVIDIA RTX 6000 Ada ([block-dft-gpu.txt](bench/results/block-dft-gpu.txt)):
+
+| how the DFTs run | block proof made in | peak memory |
+|---|---|---|
+| Radix2DitParallel (the default), built for AVX2 | 24.2 s (first run), 34.7 s (last run) | 83 GB |
+| the same, built for AVX-512 | 23.9 s, 34.8 s | 83 GB |
+| Radix2DFTSmallBatch | 26.2-26.4 s | 95 GB |
+| Radix2Bowers | 34.4-34.5 s | 84 GB |
+| Radix2Dit | 39.2-39.4 s | 83 GB |
+| RecursiveDft | killed past the server's 113 GB | - |
+| coset LDEs on the GPU (pq-gpu-lde), the rest on the CPU | 29.7-31.2 s | 95-99 GB |
+| for scale: Radix2DitParallel, AVX2, on the EPYC 7402P (Zen 2) | 50.0 s | 83 GB |
+
+The same setting took 24.2 s at the start of the series and 34.7 s at the end, so differences under about 40% are
+not resolved by this run. Within that: AVX-512 makes no measurable difference, no other DFT beats the default, and
+the GPU gives the same proof (its LDEs equal the CPU's, checked on the card) in no less time, with more memory: the
+matrices go to the card and back for each LDE. **Decision: the block prover stays on the CPU, with
+Radix2DitParallel and the AVX2 build.** A newer CPU helps (Zen 4 against Zen 2: 24-35 s against 50 s); the GPU
+would pay only if the trace stayed on the card from the LDE through the Merkle trees and the quotient, which is not
+built for these BLAKE2s tables.
+
 ## Roadmap
 
 In order:
 
-1. **Recursion:** a whole day (720 blocks) folded as a tree of block proofs (the tree code is built and measured on 42
-   transaction proofs; 8 block proofs in one circuit took 255 GB); faster folds;
+1. **Faster block proofs**, in order, each measured on one machine before and after: keep each block size's circuit
+   and prepared prover between blocks (236 of the 460 s of a 42-transaction block are building and preparing them);
+   fewer cells to transform, which is what the DFTs cost: fewer BLAKE2s compressions for each transaction proof
+   checked (fewer queries in the transaction proofs, narrower rows); then a narrower BLAKE2s table for a smaller
+   block proof. The GPU and other DFTs were measured and do not help as things are (above).
+2. **Recursion:** a whole day (720 blocks) folded as a tree of block proofs (the tree code is built and measured on 42
+   transaction proofs; 8 block proofs in one circuit took 255 GB);
    monerod keeping block proofs in place of transaction proofs (block proofs through monerod are built and
    tested with 2 transfers; a chain of blocks with them is not measured yet), for the chain growth that is left out above. SP1 then goes from the repository.
-2. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
+3. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
    second, smaller outer layer is not tried.
-3. **Benchmarks by role:** done for the wallet, the node and the prover ([above](#measured-by-role-on-one-machine)); relay
+4. **Benchmarks by role:** done for the wallet, the node and the prover ([above](#measured-by-role-on-one-machine)); relay
    traffic is still the simulation.
-4. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
+5. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
    spend authorization and multisig in the STARK; a bridge from FCMP++ on 383-bit curves (for the case where it forks
    first; see question 6).
 
@@ -471,6 +498,7 @@ What the PoC uses, what else was measured, and why. Every figure is from a run i
 | migration prover | our BLAKE2s STARK | SP1: 790-805 KB a proof, 3 min and 27 GB on 44 threads, not zero-knowledge, Poseidon2 inside ([round8-full.txt](bench/results/round8-full.txt)). Ours: 5.7 MB, 6-8 s, 5-9 GB ([e2e-polyseed-bundle.txt](bench/results/e2e-polyseed-bundle.txt)) | no Poseidon, zero-knowledge, and 178 s against 6-8 s (on different servers, 44 and 32 threads); the larger proof matters little for a one-time migration, and the recursion is meant to fold it |
 | Polyseed (10,000 PBKDF2 rounds) | segment proofs of 500 rounds, chained by BLAKE2s commitments | one proof: 158 GB of RAM; segments of 250 to 2,500 rounds: 10.6 to 64 GB ([polyseed-segments.txt](bench/results/polyseed-segments.txt)) | at 500 rounds the peak is 13.8 GB; shorter segments barely lower it (10.6 GB at 250) while the proofs nearly double (44 MB against 25 MB) |
 | transcript sampling | 24 bytes reduced mod p, no rejection | rejection sampling, as Plonky3's default | the recursive verifier needs a fixed shape; the bias is about 2^-160 |
+| block prover hardware | CPU: Radix2DitParallel, AVX2 build | GPU coset LDEs (RTX 6000 Ada): 29.7-31.2 s against 23.9-34.8 s on the CPU for 16 transactions; AVX-512: no measurable difference; four other DFTs: none faster ([block-dft-gpu.txt](bench/results/block-dft-gpu.txt)) | the DFTs are 78% of proving, and moving them alone to a GPU costs as much in copies as it saves |
 | recursion | extend Plonky3-recursion with BLAKE2s | writing our own verifier circuit | reuses a maintained verifier; the changes are on a public branch |
 | key exchange | X-Wing (ML-KEM-768 + X25519) | ML-KEM-512 and -1024 ([notes.txt](bench/results/notes.txt)): notes of 856 and 1,656 B against 1,176 B | X-Wing is a published combiner at NIST level 3, and stays safe if either half breaks. MIKE, the sketch's choice, is not tried yet (question 1) |
 | view tags | from the whole X-Wing secret | from X25519 alone, as Jamtis-383 does with its curve secret | tevador's review: a quantum attacker who solves X25519 would find a wallet's outputs. Scanning a transaction that is not yours takes 65 µs ([notes.txt](bench/results/notes.txt)) |

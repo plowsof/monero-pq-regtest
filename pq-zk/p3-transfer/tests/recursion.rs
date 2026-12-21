@@ -59,8 +59,19 @@ fn fri() -> FriParameters<ExtensionMmcs<F, EF, Mmcs>> {
 }
 
 type OuterMmcs = MerkleTreeMmcs<F, u8, FieldHash, Compress, 2, 32>;
+// the outer proofs' DFT: Radix2DitParallel unless a dft-* feature picks another, to compare them
+#[cfg(feature = "dft-dit")]
+type OuterDft = p3_dft::Radix2Dit<F>;
+#[cfg(feature = "dft-bowers")]
+type OuterDft = p3_dft::Radix2Bowers;
+#[cfg(feature = "dft-small-batch")]
+type OuterDft = p3_dft::Radix2DFTSmallBatch<F>;
+#[cfg(feature = "dft-recursive")]
+type OuterDft = p3_monty_31::dft::RecursiveDft<F>;
+#[cfg(not(any(feature = "dft-dit", feature = "dft-bowers", feature = "dft-small-batch", feature = "dft-recursive")))]
+type OuterDft = p3_dft::Radix2DitParallel<F>;
 type OuterConfig = p3_uni_stark::StarkConfig<
-    p3_fri::TwoAdicFriPcs<F, p3_dft::Radix2DitParallel<F>, OuterMmcs, ExtensionMmcs<F, EF, OuterMmcs>>,
+    p3_fri::TwoAdicFriPcs<F, OuterDft, OuterMmcs, ExtensionMmcs<F, EF, OuterMmcs>>,
     EF,
     pq_blake2s_hash::challenger::Blake2sChallenger<F>,
 >;
@@ -86,7 +97,7 @@ fn outer_fri(log_blowup: usize) -> FriParameters<ExtensionMmcs<F, EF, OuterMmcs>
 
 fn outer_config(log_blowup: usize) -> OuterConfig {
     p3_uni_stark::StarkConfig::new(
-        p3_fri::TwoAdicFriPcs::new(p3_dft::Radix2DitParallel::default(), outer_mmcs(), outer_fri(log_blowup)),
+        p3_fri::TwoAdicFriPcs::new(OuterDft::default(), outer_mmcs(), outer_fri(log_blowup)),
         pq_blake2s_hash::challenger::Blake2sChallenger::new(Vec::new()),
     )
 }
@@ -316,6 +327,11 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
     assert!(blk.run(&bad).is_err(), "a changed sibling verified");
 
     if std::env::var("PQT_PROVE_OUTER").is_ok() {
+        #[cfg(feature = "gpu")]
+        if std::env::var("PQT_GPU").is_ok() {
+            pq_gpu_lde::enable();
+            println!("LDEs through pq-gpu-lde, on the GPU: {}", pq_gpu_lde::is_gpu());
+        }
         let statement = &blk.statement;
         let start = std::time::Instant::now();
         let prepared = prepare(&blk.circuit, &blk.schema, env("PQT_OUTER_LOG_BLOWUP", 3));
@@ -335,6 +351,11 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
             size(&outer),
             statement.len()
         );
+        #[cfg(feature = "gpu")]
+        if std::env::var("PQT_GPU").is_ok() {
+            let (calls, fallbacks, seconds) = pq_gpu_lde::stats();
+            println!("pq-gpu-lde: {calls} LDEs, {fallbacks} handed back to the CPU, {seconds:.2} s in the hook (summed over threads)");
+        }
     }
 }
 

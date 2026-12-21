@@ -1,0 +1,99 @@
+One block proof of 16 transfers (PQT_TRANSFERS=16 PQT_PROVE_OUTER=1 PQT_OUTER_LOG_BLOWUP=1 PQT_ALU_LANES=28): each
+outer DFT, built for AVX2 (x86-64-v3, the repository's default) and for the CPU (-C target-cpu=native: AVX-512),
+then with the coset LDEs on the GPU (pq-gpu-lde, feature cuda, PQT_GPU=1).
+2026-12-21, vast.ai box: AMD EPYC 9654 (Zen 4, AVX-512), 48 of its threads, container cap 113 GB, NVIDIA RTX 6000
+Ada (49 GB), CUDA 12.4. Repository dft-choice b9023d8 (CPU runs) and cf1c7b1 (GPU runs). The runs went one after
+the other in the order below, nothing else running. "proved" is the outer proof's proving time; prove_batch is
+Plonky3's span for it.
+
+=== 19:01:54 machine
+=== 19:01:55 packages
+commit b9023d8 Block test: dft-* features pick the outer proofs' DFT
+=== 19:02:37 builds for v3
+-- cpu build v3, dft radix2-dit-parallel
+prove_batch: p3_batch_stark::prover: close time.busy=21.0s time.idle=1.00µs
+outer proof (blake2s, 16 transfers): prepared in 16.908040733s, proved in 24.236367915s, checked in 30.984418ms, 4892566 bytes; statement 16 values
+  wall 95.86 s, peak 82919644 KB
+-- cpu build v3, dft dft-recursive
+  wall 119.79 s, peak 118433516 KB
+-- cpu build v3, dft dft-small-batch
+prove_batch: p3_batch_stark::prover: close time.busy=23.0s time.idle=1.16µs
+outer proof (blake2s, 16 transfers): prepared in 17.597983437s, proved in 26.170588821s, checked in 27.150452ms, 4889462 bytes; statement 16 values
+  wall 99.26 s, peak 95278776 KB
+-- cpu build v3, dft dft-dit
+prove_batch: p3_batch_stark::prover: close time.busy=36.2s time.idle=2.48µs
+outer proof (blake2s, 16 transfers): prepared in 18.959313702s, proved in 39.37302868s, checked in 28.513432ms, 4896022 bytes; statement 16 values
+  wall 113.32 s, peak 82887088 KB
+-- cpu build v3, dft dft-bowers
+prove_batch: p3_batch_stark::prover: close time.busy=31.2s time.idle=1.24µs
+outer proof (blake2s, 16 transfers): prepared in 18.363148475s, proved in 34.35501547s, checked in 28.57303ms, 4887990 bytes; statement 16 values
+  wall 108.03 s, peak 83619972 KB
+-- cpu build v3, dft radix2-dit-parallel
+prove_batch: p3_batch_stark::prover: close time.busy=31.5s time.idle=1.40µs
+outer proof (blake2s, 16 transfers): prepared in 18.313746192s, proved in 34.652631074s, checked in 28.189609ms, 4887478 bytes; statement 16 values
+  wall 108.08 s, peak 83618340 KB
+=== 19:16:46 builds for native
+-- cpu build native, dft radix2-dit-parallel
+prove_batch: p3_batch_stark::prover: close time.busy=20.7s time.idle=1.70µs
+outer proof (blake2s, 16 transfers): prepared in 17.417503323s, proved in 23.928627879s, checked in 28.997441ms, 4885206 bytes; statement 16 values
+  wall 97.21 s, peak 83063024 KB
+-- cpu build native, dft dft-recursive
+  wall 120.29 s, peak 118429644 KB
+-- cpu build native, dft dft-small-batch
+prove_batch: p3_batch_stark::prover: close time.busy=23.2s time.idle=1.98µs
+outer proof (blake2s, 16 transfers): prepared in 17.771664942s, proved in 26.418681747s, checked in 30.633768ms, 4889654 bytes; statement 16 values
+  wall 100.25 s, peak 95295812 KB
+-- cpu build native, dft dft-dit
+prove_batch: p3_batch_stark::prover: close time.busy=36.0s time.idle=1.35µs
+outer proof (blake2s, 16 transfers): prepared in 19.287644988s, proved in 39.178061183s, checked in 28.050469ms, 4884726 bytes; statement 16 values
+  wall 115.41 s, peak 83098080 KB
+-- cpu build native, dft dft-bowers
+prove_batch: p3_batch_stark::prover: close time.busy=31.4s time.idle=1.34µs
+outer proof (blake2s, 16 transfers): prepared in 18.519622854s, proved in 34.540062913s, checked in 31.332149ms, 4890774 bytes; statement 16 values
+  wall 110.53 s, peak 83635392 KB
+-- cpu build native, dft radix2-dit-parallel
+prove_batch: p3_batch_stark::prover: close time.busy=31.6s time.idle=1.92µs
+outer proof (blake2s, 16 transfers): prepared in 18.49316947s, proved in 34.820981079s, checked in 31.392105ms, 4890710 bytes; statement 16 values
+  wall 109.93 s, peak 83621776 KB
+=== 19:31:02 DONE
+
+dft-recursive (p3_monty_31::dft::RecursiveDft) went past the 113 GB cap and was killed (signal 9), both builds.
+
+GPU runs (the pq-gpu-lde kernels first checked against Plonky3's LDE on the card: equal):
+-- cpu build v3, LDEs on the GPU, run 1
+LDEs through pq-gpu-lde, on the GPU: true
+prove_batch: p3_batch_stark::prover: close time.busy=26.6s time.idle=1.21µs
+outer proof (blake2s, 16 transfers): prepared in 19.544396935s, proved in 29.73272905s, checked in 27.709943ms, 4888982 bytes; statement 16 values
+pq-gpu-lde: 15 LDEs, 1 handed back to the CPU, 23.17 s in the hook (summed over threads)
+  wall 106.60 s, peak 94960944 KB
+-- cpu build v3, LDEs on the GPU, run 2
+LDEs through pq-gpu-lde, on the GPU: true
+prove_batch: p3_batch_stark::prover: close time.busy=26.7s time.idle=1.47µs
+outer proof (blake2s, 16 transfers): prepared in 19.6869508s, proved in 29.869820491s, checked in 27.486572ms, 4894966 bytes; statement 16 values
+pq-gpu-lde: 15 LDEs, 1 handed back to the CPU, 22.79 s in the hook (summed over threads)
+  wall 107.46 s, peak 95265880 KB
+-- cpu build native, LDEs on the GPU, run 1
+LDEs through pq-gpu-lde, on the GPU: true
+prove_batch: p3_batch_stark::prover: close time.busy=28.0s time.idle=2.01µs
+outer proof (blake2s, 16 transfers): prepared in 19.364153163s, proved in 31.169329359s, checked in 30.061452ms, 4887158 bytes; statement 16 values
+pq-gpu-lde: 15 LDEs, 1 handed back to the CPU, 29.58 s in the hook (summed over threads)
+  wall 112.73 s, peak 99003984 KB
+-- cpu build native, LDEs on the GPU, run 2
+LDEs through pq-gpu-lde, on the GPU: true
+prove_batch: p3_batch_stark::prover: close time.busy=26.9s time.idle=1.61µs
+outer proof (blake2s, 16 transfers): prepared in 19.73827705s, proved in 30.074460603s, checked in 29.140562ms, 4888726 bytes; statement 16 values
+pq-gpu-lde: 15 LDEs, 1 handed back to the CPU, 20.98 s in the hook (summed over threads)
+  wall 109.49 s, peak 95220652 KB
+
+Reading them:
+- The same setting (Radix2DitParallel, AVX2) proved in 24.2 s first and 34.7 s last: the box got about 40% slower
+  over the series (the other runs fall in between, in order). Differences smaller than that are not resolved here.
+- AVX-512 against AVX2, same DFT, same place in the series: 23.9 against 24.2 s (first), 34.8 against 34.7 s
+  (last). No measurable difference.
+- No DFT beat Radix2DitParallel: Radix2Bowers 34.4-34.5 s next to the last Radix2DitParallel run (34.7-34.8 s);
+  Radix2Dit 39.2-39.4 s, slower; Radix2DFTSmallBatch 26.2-26.4 s, second in the series, between the two
+  Radix2DitParallel runs, and 12 GB more memory.
+- LDEs on the GPU: proved in 29.7-31.2 s, inside the range of the CPU runs (23.9-34.8 s), 12-16 GB more memory.
+  15 of 16 LDEs ran on the card; 21-30 s of thread time in the hook, which includes copying each matrix to the card
+  and back (not timed apart). No gain on this box.
+- For scale: the same block on the EPYC 7402P (Zen 2, 48 threads, block-profile.txt) proved in 50.0 s.
