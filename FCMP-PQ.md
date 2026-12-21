@@ -359,6 +359,26 @@ transactions (or the migrations). A changed statement is refused. The first meas
 their verifier did not learn which proofs were folded; binding it made the proofs 3-4% larger (59-164 KB) at the
 same settings ([recursion-block.txt](bench/results/recursion-block.txt)).
 
+### Block proofs: Poseidon2 against BLAKE2s
+
+Before 20 December the block prover folded with Poseidon2 inside (pq-zk/p3-block, since removed). The PoC uses
+BLAKE2s, for the reasons in [BLAKE2s against Poseidon2](#blake2s-against-poseidon2). Both are measured for the same
+job, a block of 42 transaction proofs (1 in, 2 out), on rented 31-32 thread servers:
+
+| | Poseidon2 inside (removed) | BLAKE2s everywhere (the PoC) |
+|---|---|---|
+| transaction proofs folded | 42, 261 KB each ([table](#blake2s-against-poseidon2)) | 42, 396 KB each (16.7 MB) |
+| how they are folded | in pairs (42, 21, 11, 6, 3, 2, 1), small circuits kept between folds | all 42 in one circuit |
+| block proof | 716-725 KB | 4,991,899 B, bound to its statement |
+| time | 63.6 s of folding (pairs in parallel, 44 GB peak) or 109.6 s (one fold at a time, 14.5 GB peak), EPYC 9474F, 31 threads ([cpu-fold-cuts.txt](bench/results/cpu-fold-cuts.txt)); 38.0-39.9 s for the whole block on an EPYC 9654, 32 threads ([Times](#times)) | 66.6 s to prepare the prover and 170.2 s to prove, 32 threads ([recursion-block.txt](bench/results/recursion-block.txt)) |
+| peak memory | 14.5-44 GB | 253 GB |
+| proven bits | at least 128 ([Proven bits](#proven-bits-every-layer)) | 131 (128 with the 256-bit digests) |
+
+The BLAKE2s block proof is about 7 times larger and takes several times longer and much more memory. Part of that is
+the hash (the same transaction AIR is 244 columns with Poseidon2 and far wider with BLAKE2s, [table](#blake2s-against-poseidon2)), and part is the shape:
+the Poseidon2 prover folded in pairs, so each circuit stayed small, while the BLAKE2s one checks all 42 proofs in
+one circuit. Folding in pairs with BLAKE2s is not built yet, so how much of the gap it closes is not measured.
+
 ## Roadmap
 
 In order:
