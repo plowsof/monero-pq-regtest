@@ -1194,13 +1194,16 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     type InnerFri =
         HidingFriProofTargets<F, EF, RecExtensionValMmcs<F, EF, 32, RecVal>, InputProofTargets<F, EF, RecVal>, Witness<F>>;
 
+    // PQM_MIGRATIONS=n: n migration proofs verified in one circuit (default 1)
+    let n: usize = std::env::var("PQM_MIGRATIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     let input = path0_input();
-    let bytes = crate::prover::prove(&input).unwrap();
     let s = crate::prover::Settings::default();
-    let o = crate::prover::open_proof(&bytes, &s).unwrap();
+    let all: Vec<Vec<u8>> = (0..n).map(|_| crate::prover::prove(&input).unwrap()).collect();
+    let opened: Vec<_> = all.iter().map(|bytes| crate::prover::open_proof(bytes, &s).unwrap()).collect();
+    let bytes = &all[0];
     let lb = bytes[8] as usize;
+    assert!(all.iter().all(|b| b[8] as usize == lb), "one blowup for every proof");
     let queries = s.queries_at(lb);
-    let common = &o.data.common;
     let fri = fri_parameters(queries, lb, mmcs(rand::rngs::StdRng::seed_from_u64(0)));
 
     let start = std::time::Instant::now();
@@ -1219,24 +1222,32 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     b.enable_blake2s_compress::<F>();
     b.enable_recompose::<F>(p3_circuit::ops::generate_recompose_trace::<F, EF>);
     let lookup_gadget = LogUpGadget::new();
-    let counts: Vec<usize> = o.public_values.iter().map(Vec::len).collect();
-    let inputs =
-        BatchStarkVerifierInputsBuilder::<Config, ByteCapTargets<F>, InnerFri>::allocate(&mut b, &o.proof, common, &counts)
-            .unwrap();
-    let challenger = Blake2sFieldChallenger::new::<F, EF>(&mut b).unwrap();
-    let op_ids = verify_batch_circuit_with_challenger(
-        &o.config,
-        &o.airs,
-        &mut b,
-        &inputs.proof_targets,
-        &inputs.air_public_targets,
-        &params,
-        &inputs.common_data,
-        &lookup_gadget,
-        challenger,
-    )
-    .unwrap();
-    assert!(op_ids.is_empty());
+    let mut all_inputs = Vec::new();
+    for o in &opened {
+        let counts: Vec<usize> = o.public_values.iter().map(Vec::len).collect();
+        let inputs = BatchStarkVerifierInputsBuilder::<Config, ByteCapTargets<F>, InnerFri>::allocate(
+            &mut b,
+            &o.proof,
+            &o.data.common,
+            &counts,
+        )
+        .unwrap();
+        let challenger = Blake2sFieldChallenger::new::<F, EF>(&mut b).unwrap();
+        let op_ids = verify_batch_circuit_with_challenger(
+            &o.config,
+            &o.airs,
+            &mut b,
+            &inputs.proof_targets,
+            &inputs.air_public_targets,
+            &params,
+            &inputs.common_data,
+            &lookup_gadget,
+            challenger,
+        )
+        .unwrap();
+        assert!(op_ids.is_empty());
+        all_inputs.push(inputs);
+    }
     // PQM_PROFILE=1 with --features p3-recursion/profiling: circuit ops by scope
     if std::env::var("PQM_PROFILE").is_ok() {
         let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("info")).try_init();
@@ -1245,41 +1256,54 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     }
     let circuit = b.build().unwrap();
     let built = start.elapsed();
-    let (public, mut private) = inputs.pack_values(&o.public_values, &o.proof, common);
-    let advice = private.len();
 
-    // the siblings: replay the native transcript, then restore every query's paths from the pruned proof
-    let OpeningTranscript { mut challenger, mut commitments_with_opening_points } =
-        replay_batch_stark_transcript(&o.airs, &o.config, &o.proof, &o.public_values, common, &lookup_gadget)
-            .expect("the transcript replays")
-            .0;
-    merge_hiding_random_openings::<Config>(&mut commitments_with_opening_points, &o.proof.opening_proof.0)
-        .expect("the random openings match");
-    observe_opened_values::<Config>(&mut challenger, &commitments_with_opening_points, fri.batch_proof_of_work_bits);
-    let claims: Vec<_> = commitments_with_opening_points.iter().cloned().map(Into::into).collect();
+    // each proof's private inputs (its advice, then its siblings) in the order the circuit allocated them
     let tree = MerkleTreeMmcs::<F, u8, FieldHash, Compress, 2, 32>::new(
         FieldHash::new(crate::config::Blake2sHash),
         Compress::new(crate::config::Blake2sHash),
         0,
     );
-    let paths = restore_hiding_fri_query_paths_with(
-        &fri,
-        &mmcs(rand::rngs::StdRng::seed_from_u64(1)),
-        &tree,
-        &tree,
-        &o.proof.opening_proof.1,
-        &mut challenger,
-        &claims,
-    )
-    .expect("the salted paths restore");
-    for q in &paths {
-        for path in q.input.iter().chain(&q.commit_phase) {
-            for sibling in path {
-                private.extend(bytes_to_limbs(sibling).into_iter().map(EF::from_u16));
+    let mut public = Vec::new();
+    let mut private = Vec::new();
+    let mut advice = 0;
+    let mut siblings = 0;
+    for (k, (o, inputs)) in opened.iter().zip(&all_inputs).enumerate() {
+        let common = &o.data.common;
+        let (pub_k, priv_k) = inputs.pack_values(&o.public_values, &o.proof, common);
+        public.extend(pub_k);
+        private.extend(priv_k);
+        if k == 0 {
+            advice = private.len();
+        }
+        // the siblings: replay the native transcript, then restore every query's paths from the pruned proof
+        let OpeningTranscript { mut challenger, mut commitments_with_opening_points } =
+            replay_batch_stark_transcript(&o.airs, &o.config, &o.proof, &o.public_values, common, &lookup_gadget)
+                .expect("the transcript replays")
+                .0;
+        merge_hiding_random_openings::<Config>(&mut commitments_with_opening_points, &o.proof.opening_proof.0)
+            .expect("the random openings match");
+        observe_opened_values::<Config>(&mut challenger, &commitments_with_opening_points, fri.batch_proof_of_work_bits);
+        let claims: Vec<_> = commitments_with_opening_points.iter().cloned().map(Into::into).collect();
+        let paths = restore_hiding_fri_query_paths_with(
+            &fri,
+            &mmcs(rand::rngs::StdRng::seed_from_u64(1)),
+            &tree,
+            &tree,
+            &o.proof.opening_proof.1,
+            &mut challenger,
+            &claims,
+        )
+        .expect("the salted paths restore");
+        let before = private.len();
+        for q in &paths {
+            for path in q.input.iter().chain(&q.commit_phase) {
+                for sibling in path {
+                    private.extend(bytes_to_limbs(sibling).into_iter().map(EF::from_u16));
+                }
             }
         }
+        siblings += (private.len() - before) / DIGEST_LIMBS;
     }
-    let siblings = (private.len() - advice) / DIGEST_LIMBS;
 
     let run = |private: &[EF]| {
         let mut runner = circuit.runner();
@@ -1292,10 +1316,10 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     let ran = start.elapsed();
     let compressions = traces.non_primitive_traces.get(&NpoTypeId::blake2s_compress()).map_or(0, |t| t.rows());
     println!(
-        "migration proof {} bytes, {} tables, {queries} queries at blowup 2^{lb}: circuit built in {built:?}, ran in \
-         {ran:?}; {siblings} sibling digests, {compressions} BLAKE2s compressions",
+        "{n} migration proof(s) of {} bytes, {} tables, {queries} queries at blowup 2^{lb}: circuit built in \
+         {built:?}, ran in {ran:?}; {siblings} sibling digests, {compressions} BLAKE2s compressions",
         bytes.len(),
-        o.airs.len()
+        opened[0].airs.len()
     );
     for (name, t) in traces.non_primitive_traces.iter() {
         println!("  table {name:?}: {} rows", t.rows());
