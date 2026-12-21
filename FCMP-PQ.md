@@ -15,7 +15,8 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
 - **Migration:** our own BLAKE2s STARK proves that a legacy output is yours (every seed scheme, view and spend keys)
   and moves it into the PQ tree. It replaced SP1 on 20 December, so no proof monerod checks has Poseidon in it.
 - **Chain bloat:** a block's transaction proofs fold into one recursive STARK, BLAKE2s inside and out: a
-  block's 42 transaction proofs (16.7 MB) become one 4.99 MB proof (see [Recursion](#recursion-with-blake2s)). Monerod does not
+  block's 42 transaction proofs (16.7 MB) become one proof of 1.27-1.63 MB folded as a tree, or 4.99 MB in one
+  circuit (see [Recursion](#recursion-with-blake2s)). Monerod does not
   use block proofs yet, so every transaction still keeps its proof. Day proofs fold block proofs again: 8 block
   proofs (11.9 MB) become one 2.26 MB proof (bench/results/recursion-day.txt).
 - **Security:** STARKs only (no pairings, no trusted setup), 131 bits *proven* on every layer, not conjectured
@@ -367,25 +368,30 @@ Before 20 December the block prover folded with Poseidon2 inside (pq-zk/p3-block
 BLAKE2s, for the reasons in [BLAKE2s against Poseidon2](#blake2s-against-poseidon2). Both are measured for the same
 job, a block of 42 transaction proofs (1 in, 2 out), on rented 31-32 thread servers:
 
-| | Poseidon2 inside (removed) | BLAKE2s everywhere (the PoC) |
-|---|---|---|
-| transaction proofs folded | 42, 261 KB each ([table](#blake2s-against-poseidon2)) | 42, 396 KB each (16.7 MB) |
-| how they are folded | in pairs (42, 21, 11, 6, 3, 2, 1), small circuits kept between folds | all 42 in one circuit |
-| block proof | 716-725 KB | 4,991,899 B, bound to its statement |
-| time | 63.6 s of folding (pairs in parallel, 44 GB peak) or 109.6 s (one fold at a time, 14.5 GB peak), EPYC 9474F, 31 threads ([cpu-fold-cuts.txt](bench/results/cpu-fold-cuts.txt)); 38.0-39.9 s for the whole block on an EPYC 9654, 32 threads ([Times](#times)) | 66.6 s to prepare the prover and 170.2 s to prove, 32 threads ([recursion-block.txt](bench/results/recursion-block.txt)) |
-| peak memory | 14.5-44 GB | 253 GB |
-| proven bits | at least 128 ([Proven bits](#proven-bits-every-layer)) | 131 (128 with the 256-bit digests) |
+| | Poseidon2 inside (removed) | BLAKE2s, one circuit | BLAKE2s, folded as a tree |
+|---|---|---|---|
+| transaction proofs folded | 42, 261 KB each ([table](#blake2s-against-poseidon2)) | 42, 396 KB each (16.7 MB) | the same 42 |
+| how they are folded | in pairs (42, 21, 11, 6, 3, 2, 1), small circuits kept between folds | all 42 in one circuit | in pairs or fours, level by level, circuits kept ([recursion-tree.txt](bench/results/recursion-tree.txt)) |
+| block proof | 716-725 KB | 4,991,899 B | 1,625,232 B (fours), 1,575,086 B (pairs), 1,265,830 B (pairs at blowup 16) |
+| time | 63.6 s of folding (pairs in parallel, 44 GB peak) or 109.6 s (one fold at a time, 14.5 GB peak), EPYC 9474F, 31 threads ([cpu-fold-cuts.txt](bench/results/cpu-fold-cuts.txt)); 38.0-39.9 s for the whole block on an EPYC 9654, 32 threads ([Times](#times)) | 66.6 s to prepare the prover and 170.2 s to prove, 32 threads ([recursion-block.txt](bench/results/recursion-block.txt)) | 1,291 s (fours, one fold at a time), 1,521 s (pairs, 11 at a time), 2,335 s (pairs at blowup 16), on a 2.2 GHz Xeon E7-8890 v4: not comparable with the one-circuit time |
+| peak memory | 14.5-44 GB | 253 GB | 239 GB (fours, one at a time), 630 GB and 924 GB (pairs, 11 at a time) |
+| proven bits | at least 128 ([Proven bits](#proven-bits-every-layer)) | 131 (128 with the 256-bit digests) | 131 (128 with the 256-bit digests) |
 
-The BLAKE2s block proof is about 7 times larger and takes several times longer and much more memory. Part of that is
-the hash (the same transaction AIR is 244 columns with Poseidon2 and far wider with BLAKE2s, [table](#blake2s-against-poseidon2)), and part is the shape:
-the Poseidon2 prover folded in pairs, so each circuit stayed small, while the BLAKE2s one checks all 42 proofs in
-one circuit. Folding in pairs with BLAKE2s is not built yet, so how much of the gap it closes is not measured.
+Every proof is bound to its statement, in all three. The one-circuit BLAKE2s block proof is about 7 times larger than
+the Poseidon2 one. Part of that is the hash (the same transaction AIR is 244 columns with Poseidon2 and far wider
+with BLAKE2s, [table](#blake2s-against-poseidon2)), and part is the shape. Folding as a tree closes the size gap to
+1.8-2.3 times: a fold checks only two or four proofs, so its own proof stays near the fixed size of a STARK at 128
+bits, about 1.3-1.6 MB here. It does not make proving faster: checking a BLAKE2s proof in a circuit costs about
+35,000 BLAKE2s compressions (a Poseidon2 proof was cheap to check), so a tree of 42 proofs does about 20 such folds.
+Running the folds of a level side by side hardly helped on that box and raised the peak memory. The tree and the
+one circuit were not measured on the same box, so their times are not compared.
 
 ## Roadmap
 
 In order:
 
-1. **Recursion:** a whole day (720 blocks) needs day proofs folded again, as a tree (8 block proofs took 255 GB);
+1. **Recursion:** a whole day (720 blocks) folded as a tree of block proofs (the tree code is built and measured on 42
+   transaction proofs; 8 block proofs in one circuit took 255 GB); faster folds;
    monerod keeping block proofs in place of transaction proofs,
    for the chain growth that is left out above. SP1 then goes from the repository.
 2. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
