@@ -285,35 +285,111 @@ pub struct Proved {
 /// One block proof for these transfer proofs, each checked first. The proof is checked against its statement
 /// before it is returned.
 pub fn prove(proofs: &[Vec<u8>], log: &mut dyn FnMut(String)) -> Result<Proved, E> {
-    if proofs.is_empty() || proofs.len() > MAX_BLOCK_TRANSFERS {
-        return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
+    BlockProver::new(0).prove(proofs, log)
+}
+
+/// The circuit and the prepared prover for one number of transfers.
+struct Ready {
+    circuit: BlockCircuit,
+    prepared: PreparedCircuitProver<OuterConfig>,
+}
+
+/// A block prover that keeps each number of transfers' circuit and prepared prover for the next block of that size.
+/// Every transfer is proved in one canonical shape, so they depend only on the number of transfers; building and
+/// preparing them is about half the time of a block proof. Each kept size holds its circuit and the prepared
+/// prover's committed tables in memory.
+pub struct BlockProver {
+    keep: usize,
+    // most recently used last
+    ready: Vec<(usize, Ready)>,
+}
+
+impl BlockProver {
+    /// Keeps the `keep` most recently used sizes (0: builds every time, as [`prove`]).
+    pub fn new(keep: usize) -> Self {
+        Self { keep, ready: Vec::new() }
     }
-    let mut publics = Vec::new();
-    let mut opened = Vec::new();
-    for (k, p) in proofs.iter().enumerate() {
-        publics.push(prover::verify(p).map_err(|e| format!("transfer {k}: {e}"))?);
-        opened.push(prover::open(p)?);
+
+    /// The numbers of transfers whose circuit and prover are kept, the most recently used last.
+    pub fn kept(&self) -> Vec<usize> {
+        self.ready.iter().map(|(n, _)| *n).collect()
     }
-    let t = std::time::Instant::now();
-    let bc = circuit(&opened)?;
-    log(format!("circuit for {} transfers built in {:?}", opened.len(), t.elapsed()));
-    let (public, private) = inputs(&bc, &opened)?;
-    let t = std::time::Instant::now();
-    let mut runner = bc.circuit.runner();
-    runner.set_public_inputs(&public).map_err(err)?;
-    runner.set_private_inputs(&private).map_err(err)?;
-    let traces = runner.run().map_err(|e| format!("a transfer proof does not verify in the circuit: {e:?}"))?;
-    log(format!("circuit ran in {:?}", t.elapsed()));
-    let t = std::time::Instant::now();
-    let prepared = prepare(&bc, LOG_BLOWUP, ALU_LANES)?;
-    log(format!("prover prepared in {:?}", t.elapsed()));
-    let t = std::time::Instant::now();
-    let outer = prepared.prove(&traces).map_err(err)?;
-    log(format!("block proof made in {:?}", t.elapsed()));
-    let pvs: Vec<Vec<F>> = opened.iter().map(|o| o.public_values.clone()).collect();
-    let statement = statement(pvs.iter().map(|v| &v[..]))?;
-    prepared.verifier().verify(&outer, &statement).map_err(|e| format!("the block proof does not check: {e:?}"))?;
-    Ok(Proved { publics, proof: encode(&outer)?, statement })
+
+    fn take(&mut self, opened: &[Opened], log: &mut dyn FnMut(String)) -> Result<Ready, E> {
+        let n = opened.len();
+        if let Some(i) = self.ready.iter().position(|(m, _)| *m == n) {
+            log(format!("circuit and prover for {n} transfers kept from an earlier block"));
+            return Ok(self.ready.remove(i).1);
+        }
+        let t = std::time::Instant::now();
+        let circuit = circuit(opened)?;
+        log(format!("circuit for {n} transfers built in {:?}", t.elapsed()));
+        let t = std::time::Instant::now();
+        let prepared = prepare(&circuit, LOG_BLOWUP, ALU_LANES)?;
+        log(format!("prover prepared in {:?}", t.elapsed()));
+        Ok(Ready { circuit, prepared })
+    }
+
+    fn put(&mut self, n: usize, r: Ready) {
+        if self.keep == 0 {
+            return;
+        }
+        self.ready.push((n, r));
+        while self.ready.len() > self.keep {
+            self.ready.remove(0);
+        }
+    }
+
+    /// Builds and prepares the circuit for blocks of `n` transfers ahead of the first such block, from sample
+    /// transfers.
+    pub fn warm(&mut self, n: usize, log: &mut dyn FnMut(String)) -> Result<(), E> {
+        if n == 0 || n > MAX_BLOCK_TRANSFERS {
+            return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
+        }
+        let opened: Vec<Opened> = (0..n)
+            .map(|i| prover::prove(&crate::sample::transfer(1, 2, 1000 + i as u64)).and_then(|p| prover::open(&p)))
+            .collect::<Result<_, _>>()?;
+        let r = self.take(&opened, log)?;
+        self.put(n, r);
+        Ok(())
+    }
+
+    /// One block proof for these transfer proofs, each checked first. The proof is checked against its statement
+    /// before it is returned.
+    pub fn prove(&mut self, proofs: &[Vec<u8>], log: &mut dyn FnMut(String)) -> Result<Proved, E> {
+        if proofs.is_empty() || proofs.len() > MAX_BLOCK_TRANSFERS {
+            return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
+        }
+        let mut publics = Vec::new();
+        let mut opened = Vec::new();
+        for (k, p) in proofs.iter().enumerate() {
+            publics.push(prover::verify(p).map_err(|e| format!("transfer {k}: {e}"))?);
+            opened.push(prover::open(p)?);
+        }
+        let r = self.take(&opened, log)?;
+        let result = Self::prove_with(&r, &opened, log);
+        // kept whatever the result: a block refused for its transfers leaves the circuit and prover as they were
+        self.put(opened.len(), r);
+        let (proof, statement) = result?;
+        Ok(Proved { publics, proof, statement })
+    }
+
+    fn prove_with(r: &Ready, opened: &[Opened], log: &mut dyn FnMut(String)) -> Result<(Vec<u8>, Vec<F>), E> {
+        let (public, private) = inputs(&r.circuit, opened)?;
+        let t = std::time::Instant::now();
+        let mut runner = r.circuit.circuit.runner();
+        runner.set_public_inputs(&public).map_err(err)?;
+        runner.set_private_inputs(&private).map_err(err)?;
+        let traces = runner.run().map_err(|e| format!("a transfer proof does not verify in the circuit: {e:?}"))?;
+        log(format!("circuit ran in {:?}", t.elapsed()));
+        let t = std::time::Instant::now();
+        let outer = r.prepared.prove(&traces).map_err(err)?;
+        log(format!("block proof made in {:?}", t.elapsed()));
+        let pvs: Vec<Vec<F>> = opened.iter().map(|o| o.public_values.clone()).collect();
+        let statement = statement(pvs.iter().map(|v| &v[..]))?;
+        r.prepared.verifier().verify(&outer, &statement).map_err(|e| format!("the block proof does not check: {e:?}"))?;
+        Ok((encode(&outer)?, statement))
+    }
 }
 
 /// The pin (the verifier as bytes) for block proofs of `n` transfers, made from sample transfers.
@@ -431,5 +507,55 @@ mod tests {
         let (publics, proof) = parse_block_file(&file).unwrap();
         assert_eq!(publics, proved.publics);
         assert_eq!(proof, &proved.proof[..]);
+    }
+
+    /// A kept circuit and prover make block proofs for other transfers of the same number, which check with the
+    /// pin; another number of transfers in between replaces it when one size is kept. Needs tens of GB.
+    #[test]
+    #[ignore = "needs tens of GB of memory"]
+    fn a_kept_prover_proves_later_blocks() {
+        let tx = |seed: u64| prover::prove(&crate::sample::transfer(1, 2, seed)).unwrap();
+        let mut logs = Vec::new();
+        let mut bp = BlockProver::new(1);
+        bp.warm(2, &mut |s| logs.push(s)).unwrap();
+        assert_eq!(bp.kept(), vec![2]);
+        let pin2 = make_pin(2).unwrap();
+        let pin1 = make_pin(1).unwrap();
+        for (seeds, pin) in [(&[11u64, 12][..], &pin2), (&[13, 14][..], &pin2), (&[15][..], &pin1), (&[16, 17][..], &pin2)] {
+            logs.clear();
+            let proofs: Vec<Vec<u8>> = seeds.iter().map(|&s| tx(s)).collect();
+            let proved = bp.prove(&proofs, &mut |s| logs.push(s)).unwrap();
+            check(pin, &proved.proof, &proved.statement).unwrap();
+            let kept = logs.iter().any(|l| l.contains("kept from an earlier block"));
+            println!("{} transfers, kept: {kept}: {}", seeds.len(), logs.join("; "));
+            // the first two blocks of 2 find the warmed prover; the block of 1 and the block of 2 after it do not
+            assert_eq!(kept, seeds[0] == 11 || seeds[0] == 13, "blocks of {seeds:?}");
+            assert_eq!(bp.kept(), vec![seeds.len()]);
+        }
+        // a block whose transfer does not verify is refused and the kept prover stays
+        let mut bad = tx(18);
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(bp.prove(&[bad, tx(19)], &mut |_| ()).is_err());
+        assert_eq!(bp.kept(), vec![2]);
+    }
+
+    /// Times two blocks of PQB_TRANSFERS transfers (default 16) through one kept prover: the first builds and
+    /// prepares, the second reuses them.
+    #[test]
+    #[ignore = "a measurement: needs tens of GB of memory"]
+    fn kept_prover_timing() {
+        let n: u64 = std::env::var("PQB_TRANSFERS").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
+        let mut bp = BlockProver::new(1);
+        let pin = make_pin(n as usize).unwrap();
+        for round in 0..2u64 {
+            let proofs: Vec<Vec<u8>> =
+                (0..n).map(|i| prover::prove(&crate::sample::transfer(1, 2, 5000 + round * 1000 + i)).unwrap()).collect();
+            let t = std::time::Instant::now();
+            let proved = bp.prove(&proofs, &mut |s| println!("  {s}")).unwrap();
+            let total = t.elapsed();
+            check(&pin, &proved.proof, &proved.statement).unwrap();
+            println!("block {} of {n} transfers: {:?} in all, {} bytes, checked with the pin", round + 1, total, proved.proof.len());
+        }
     }
 }
