@@ -551,6 +551,13 @@ mod tests {
         for round in 0..2u64 {
             let proofs: Vec<Vec<u8>> =
                 (0..n).map(|i| prover::prove(&crate::sample::transfer(1, 2, 5000 + round * 1000 + i)).unwrap()).collect();
+            // PQB_REQUESTS=DIR also saves the transfers as requests, to feed pq-block-aggregate
+            if let Ok(dir) = std::env::var("PQB_REQUESTS") {
+                for (i, p) in proofs.iter().enumerate() {
+                    let r = format!("{{\"params\":{{\"proof\":\"{}\",\"notes\":[]}}}}", hex::encode(p));
+                    std::fs::write(format!("{dir}/r{round}-{i}.json"), r).unwrap();
+                }
+            }
             let t = std::time::Instant::now();
             let proved = bp.prove(&proofs, &mut |s| println!("  {s}")).unwrap();
             let total = t.elapsed();
