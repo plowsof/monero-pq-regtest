@@ -386,6 +386,55 @@ bits, about 1.3-1.6 MB here. It does not make proving faster: checking a BLAKE2s
 Running the folds of a level side by side hardly helped on that box and raised the peak memory. The tree and the
 one circuit were not measured on the same box, so their times are not compared.
 
+## Measured by role, on one machine
+
+Everything below comes from one run of [bench/roles.sh](bench/roles.sh) on one rented server, so the times can be
+compared with each other: AMD EPYC 7443 (24 cores, 48 threads, up to 4.0 GHz), 21 December 2026. The full log is
+[roles.txt](bench/results/roles.txt). Nothing here is estimated; what was not run says so.
+
+**Wallet user**
+
+| | Monero today | PQ |
+|---|---|---|
+| make a 1 in, 2 out transaction | 41.0 ms (CLSAG16 + BP+, one thread) | proof in 0.27-0.30 s on 48 threads, 0.91-1.05 s on 2 threads; 0.55 GB peak |
+| transaction proof | 1,507 B for the whole transaction | 397,481-403,881 B, plus 1,158 B of notes for 2 outputs |
+| scan a transfer that is not yours | 92.6 us (derivation + 2 view tags) | 61.0 us (view tags + self view tags) |
+| scan a transfer that pays you | - | 62.1 us (decapsulate, open, decrypt the address tag) |
+| address | 95 characters | 1,765 characters |
+| move legacy outputs to PQ (a migration proof) | - | 5.1-6.5 s and 5.4-8.8 GB for one proof of 1-2 outputs, 5.7 MB; 8 outputs in one proof 14.5 s, 23.1 GB, 5.76 MB; a Polyseed seed 107.5 s, 13.3 GB, 24.6 MB (its key derivation is in the proof) |
+
+Phones were not measured.
+
+**Node operator**
+
+| | Monero today | PQ |
+|---|---|---|
+| check a transaction | 9.0 ms (one thread) | 5.8-6.7 ms for the proof |
+| check a block proof (42 transactions) | - | 29 ms (one circuit, 4,987,579 B) |
+| check a day proof | - | 11 ms (2 blocks, 1,571,854 B), 15 ms (8 blocks, 2,245,939 B) |
+| check through monerod (it runs pq-verify per proof) | - | 1,544 ms a proof, most of it starting the program |
+| restart and check every stored proof again | - | 29.3 s for 16 migrations, 4 transfers and an aggregate |
+| the regtest test with real proofs (migrations of every seed scheme, transfers, replays, tampering, rollback, restart) | - | all passed in 631 s, 28 GB peak; the block-proof step is not built for BLAKE2s yet |
+
+The aggregate in the regtest test still uses SP1 (2 transfers and 1 migration, 783,684 B, made in 72.8 s, checked
+by monerod in 12.6 s); BLAKE2s recursion is to replace it.
+
+**Prover (anyone who folds proofs for a block or a day)**
+
+| job | proof | made in | checked in | peak memory |
+|---|---|---|---|---|
+| a block of 42 transactions, one circuit | 4,987,579 B | 368 s (134 s building the circuit, 49 s preparing, 157 s proving) | 29 ms | 253 GB |
+| the same block as a tree, groups of four | 1,625,328 B | 799 s | - | 252 GB |
+| the same block as a tree, pairs at blowup 16 | 1,260,166 B | 1,866 s | - | 295 GB |
+| 2 block proofs into a day proof | 1,571,854 B | 79 s | 11 ms | 115 GB |
+| 8 block proofs into a day proof | 2,245,939 B | 283 s | 15 ms | 256 GB |
+| one migration proof folded | 1,575,856 B | 99 s | 11 ms | 121 GB |
+| a Polyseed migration folded whole (19 segments of 500 rounds and its migration proof) | 5,266,556 B | 608 s | 30 ms | 276 GB |
+
+On the same machine the one-circuit block is about twice as fast as the tree of fours and five times as fast as the
+tree of pairs; the trees give a proof 3-4 times smaller. Building a circuit depends only on the shape, so a prover
+that keeps its circuits saves that part. A full day (720 blocks) was not run.
+
 ## Roadmap
 
 In order:
@@ -396,7 +445,8 @@ In order:
    for the chain growth that is left out above. SP1 then goes from the repository.
 2. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
    second, smaller outer layer is not tried.
-3. **Benchmarks by role** (wallet user, node, miner and prover, relay) on one machine, all from one run.
+3. **Benchmarks by role:** done for the wallet, the node and the prover ([above](#measured-by-role-on-one-machine)); relay
+   traffic is still the simulation.
 4. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
    spend authorization and multisig in the STARK; a bridge from FCMP++ on 383-bit curves (for the case where it forks
    first; see question 6).
