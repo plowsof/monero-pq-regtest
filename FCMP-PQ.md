@@ -15,7 +15,7 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
 - **Migration:** our own BLAKE2s STARK proves that a legacy output is yours (every seed scheme, view and spend keys)
   and moves it into the PQ tree. It replaced SP1 on 20 December, so no proof monerod checks has Poseidon in it.
 - **Chain bloat:** a block's transaction proofs fold into one recursive STARK, BLAKE2s inside and out: a
-  block's 42 transaction proofs (16.7 MB) become one 4.84 MB proof (see [Recursion](#recursion-with-blake2s)). Monerod does not
+  block's 42 transaction proofs (16.7 MB) become one 4.99 MB proof (see [Recursion](#recursion-with-blake2s)). Monerod does not
   use block proofs yet and day proofs are not built, so every transaction still keeps its proof.
 - **Security:** STARKs only (no pairings, no trusted setup), 131 bits *proven* on every layer, not conjectured
   (128 bits with the 256-bit digests).
@@ -136,7 +136,7 @@ The chart holds today's mainnet volume flat (30,347 transactions a day, about 42
 | Monero today (CLSAG ring 16 + Bulletproofs+) | 1.5 KB | 28 GB | mainnet's real growth, with its real mix of shapes |
 | FCMP++ and Carrot (255-bit curves) | 7.3 KB (7,257 B) | 80 GB | measured: a 1-in, 2-out transaction built and serialized by the stressnet release v0.19.0.0-beta.3.1's own test at 6 tree layers, as mainnet needs ([bench/fcmp-sizes.sh](bench/fcmp-sizes.sh), [fcmp-sizes.txt](bench/results/fcmp-sizes.txt)). Not post-quantum |
 | FCMP-PQ, proof kept in every transaction | 400 KB | **4.4 TB** | measured: proofs of 398,460 and 399,804 B in the full regtest test at 24 bits of grinding ([e2e-polyseed-bundle.txt](bench/results/e2e-polyseed-bundle.txt)), plus the notes and statement monerod stores with them |
-| FCMP-PQ with block proofs | 400 KB relayed; 116.5 KB kept: the notes and statement (1,390 B) and a 42nd of a block proof | **1.3 TB** | measured: 42 transaction proofs folded into one 4,836,417 B block proof ([recursion-block.txt](bench/results/recursion-block.txt)); counts monerod keeping the block proof in place of the transaction proofs, which it does not do yet |
+| FCMP-PQ with block proofs | 400 KB relayed; 120.2 KB kept: the notes and statement (1,390 B) and a 42nd of a block proof | **1.3 TB** | measured: 42 transaction proofs folded into one 4,991,899 B block proof, bound to their statements ([recursion-block.txt](bench/results/recursion-block.txt)); counts monerod keeping the block proof in place of the transaction proofs, which it does not do yet |
 
 FCMP++ on 383-bit curves, as Jamtis-383 assumes, is built only as far as its membership proof
 ([bench/fcmp383](bench/fcmp383)): the Helios-383 and Selene-383 cycle from tevador's curve gist, plugged into
@@ -335,15 +335,21 @@ Measured on 32 threads ([recursion-migration.txt](bench/results/recursion-migrat
 
 | what is folded | inner proofs | outer blowup | proved in | checked in | outer proof | peak memory | with a compression a row |
 |---|---|---|---|---|---|---|---|
-| 1 migration proof | 5.71 MB | 8 | 14.7 + 33.8 s | 15 ms | 1,515,014 B | 121 GB | 4,911,287 B, 104 GB |
-| 1 transaction proof | 396 KB | 8 | 1.1 + 4.7 s | 15 ms | 1,428,401 B | 15 GB | 4,847,379 B, 13 GB |
-| 16 transaction proofs | 6.4 MB | 4 | 20.6 + 53.3 s | 25 ms | 2,348,209 B | 123 GB | 7,188,328 B, 103 GB |
-| 32 transaction proofs | 12.8 MB | 2 | 51.9 + 89.1 s | 47 ms | 4,365,791 B | 152 GB | not run |
-| 42 transaction proofs (a block) | 16.7 MB | 2 | 59.7 + 165.8 s | 40 ms | 4,836,417 B | 251 GB | 16,224,951 B, 202 GB |
+| 1 migration proof | 5.71 MB | 8 | 15.7 + 35.6 s | 14 ms | 1,578,256 B | 121 GB | 4,911,287 B, 104 GB |
+| 1 transaction proof | 396 KB | 8 | 1.2 + 4.5 s | 12 ms | 1,487,227 B | 15 GB | 4,847,379 B, 13 GB |
+| 16 transaction proofs | 6.4 MB | 4 | 20.5 + 45.6 s | 20 ms | 2,413,893 B | 123 GB | 7,188,328 B, 103 GB |
+| 32 transaction proofs | 12.8 MB | 2 | 48.3 + 76.0 s | 29 ms | 4,529,912 B | 153 GB | not run |
+| 42 transaction proofs (a block) | 16.7 MB | 2 | 66.6 + 170.2 s | 34 ms | 4,991,899 B | 253 GB | 16,224,951 B, 202 GB |
 
 "Proved in" is preparing the outer prover, then proving; the circuit itself is built once for a shape. With a
-compression a row, a block proof of 42 transaction proofs was no smaller than the proofs it folds; now it is 3.5
+compression a row, a block proof of 42 transaction proofs was no smaller than the proofs it folds; now it is 3.3
 times smaller.
+
+Each outer proof is bound to what it folds: its circuit exports a BLAKE2s digest of the inner proofs' public values
+and preprocessed commitments as its statement, and its verifier is given that digest, computed from the block's
+transactions (or the migrations). A changed statement is refused. The first measurements had no statement, so
+their verifier did not learn which proofs were folded; binding it made the proofs 3-4% larger (59-164 KB) at the
+same settings ([recursion-block.txt](bench/results/recursion-block.txt)).
 
 ## Roadmap
 
@@ -399,7 +405,7 @@ Each question lists the data the PoC has for it so far.
    proof against 261 KB for Poseidon2. Is BLAKE3 (7 rounds instead of 10, and already in Plonky3-recursion)
    acceptable in its place for the folds?
    *Data:* a transaction proof costs the block-proof circuit 11,671 BLAKE2s compressions; a block's 42 fold into
-   a 4.84 MB proof in 226 s on 32 threads ([recursion-block.txt](bench/results/recursion-block.txt)). BLAKE3 in the same place
+   a 4.99 MB proof in 237 s on 32 threads ([recursion-block.txt](bench/results/recursion-block.txt)). BLAKE3 in the same place
    is not measured.
 5. **Hash width.** The sketch has 248-bit digests; the PoC now uses 256-bit BLAKE2s digests, 128 bits of
    classical collision resistance. Is that enough, or should digests be wider?

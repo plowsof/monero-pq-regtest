@@ -1248,6 +1248,34 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
         assert!(op_ids.is_empty());
         all_inputs.push(inputs);
     }
+    // the statement: a BLAKE2s digest of each proof's public values, table by table, then its preprocessed commitment,
+    // so the outer proof's verifier checks which migrations it covers and that each was proved in the migration relation
+    let mut message: Vec<p3_circuit::ExprId> = Vec::new();
+    let mut values: Vec<F> = Vec::new();
+    for (o, inputs) in opened.iter().zip(&all_inputs) {
+        message.extend(inputs.air_public_targets.iter().flatten());
+        values.extend(o.public_values.iter().flatten());
+        let commitment = inputs.common_data.preprocessed_commitment().expect("the migration tables have preprocessed columns");
+        message.extend(p3_recursion::ObservableCommitment::to_observation_targets(commitment));
+        values.extend(
+            <p3_recursion::CommonDataTargets<Config, ByteCapTargets<F>> as p3_recursion::Recursive<EF>>::get_values(
+                &o.data.common,
+            )
+            .into_iter()
+            .map(|v| <EF as p3_field::BasedVectorSpace<F>>::as_basis_coefficients_slice(&v)[0]),
+        );
+    }
+    let digest = b.byte_hash_field_elements::<F>(ByteHash::Blake2s, &message).unwrap();
+    let exports: Vec<_> = digest.iter().map(|&t| p3_circuit::StatementExport::Base(t)).collect();
+    let schema = b.set_statement_exports::<F>(&exports).unwrap();
+    let statement: Vec<F> = {
+        use p3_symmetric::CryptographicHasher;
+        FieldHash::new(crate::config::Blake2sHash)
+            .hash_iter(values.iter().copied())
+            .chunks(2)
+            .map(|pair| F::from_u16(u16::from_le_bytes([pair[0], pair[1]])))
+            .collect()
+    };
     // PQM_PROFILE=1 with --features p3-recursion/profiling: circuit ops by scope
     if std::env::var("PQM_PROFILE").is_ok() {
         let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("info")).try_init();
@@ -1325,6 +1353,10 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
         println!("  table {name:?}: {} rows", t.rows());
     }
 
+    let exported = traces
+        .non_primitive_trace::<p3_circuit::ops::StatementTrace<F>>(&NpoTypeId::statement())
+        .expect("the circuit exports a statement");
+    assert_eq!(exported.values, statement, "the circuit's statement is the host's digest");
     let mut bad = private.clone();
     bad[advice] += EF::ONE;
     assert!(run(&bad).is_err(), "a changed sibling verified");
@@ -1336,18 +1368,25 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
             Blake2sCompressProver,
         };
         use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
-        use p3_circuit_prover::{config, ConstraintProfile, RecomposePreprocessor};
+        use p3_circuit_prover::{
+            config, ConstraintProfile, RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver,
+        };
         // PQM_OUTER=blake2s: the outer proof in this crate's own configuration (BLAKE2s, degree 8, 128 bits, not hiding);
         // otherwise Plonky3's KoalaBear benchmark configuration (Poseidon2, degree 4, not 128 bits proven)
         // the outer tables' padded heights ("table_rows")
         let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("table_rows=info")).try_init();
         macro_rules! prove_outer {
             ($name:expr, $ty:ty, $cfg:expr) => {{
-                let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> =
-                    vec![Box::new(Blake2sCompressPreprocessor), Box::new(RecomposePreprocessor::new(true))];
+                let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
+                    Box::new(Blake2sCompressPreprocessor),
+                    Box::new(RecomposePreprocessor::new(true)),
+                    Box::new(StatementPreprocessor::new(schema.clone())),
+                ];
+                // in the order the table provers are registered
                 let mut air_builders: Vec<Box<dyn NpoAirBuilder<$ty, 8>>> =
                     vec![Box::new(Blake2sCompressAirBuilder::<8>)];
                 air_builders.extend(recompose_air_builders(1, true));
+                air_builders.push(Box::new(StatementAirBuilder::<8>::new(schema.clone())));
                 println!(
                     "circuit tables: witness {}, const {}, public {}, alu {} rows",
                     traces.witness_trace.index.len(),
@@ -1358,10 +1397,13 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
                 // PQM_ALU_LANES / PQM_PUBLIC_LANES: operations packed in one row of those tables; 14 keeps a migration
         // circuit's 13.9M ALU operations under 2^20 rows
                 let lanes = |name: &str, default: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
-                let packing = p3_circuit_prover::TablePacking::new(lanes("PQM_PUBLIC_LANES", 8), lanes("PQM_ALU_LANES", 14));
+                // the statement table has one row; FRI needs more than 2^log_final_poly_len
+                let packing = p3_circuit_prover::TablePacking::new(lanes("PQM_PUBLIC_LANES", 8), lanes("PQM_ALU_LANES", 14))
+                    .with_npo_min_height(NpoTypeId::statement(), 32);
                 let mut prover = BatchStarkProver::new($cfg).with_table_packing(packing);
                 prover.register_table_prover(Box::new(Blake2sCompressProver::<8>));
                 prover.register_recompose_table::<8>(true);
+                prover.register_table_prover(Box::new(StatementProver::<8>::new(schema.clone())));
                 let start = std::time::Instant::now();
                 let prepared =
                     prover.prepare_circuit::<EF, 8>(&circuit, &preprocessors, &air_builders, ConstraintProfile::Standard).unwrap();
@@ -1370,12 +1412,17 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
                 let outer = prepared.prove(&traces).unwrap();
                 let proved_in = start.elapsed();
                 let start = std::time::Instant::now();
-                prepared.verifier().verify(&outer, &[]).unwrap();
+                prepared.verifier().verify(&outer, &statement).unwrap();
+                let checked_in = start.elapsed();
+                let mut wrong = statement.clone();
+                wrong[0] += F::ONE;
+                assert!(prepared.verifier().verify(&outer, &wrong).is_err(), "a changed statement verified");
                 let size = bincode::serde::encode_to_vec(&outer, bincode::config::standard()).map(|v| v.len()).unwrap_or(0);
                 println!(
-                    "outer proof ({}): prepared in {prepared_in:?}, proved in {proved_in:?}, checked in {:?}, {size} bytes",
+                    "outer proof ({}): prepared in {prepared_in:?}, proved in {proved_in:?}, checked in {checked_in:?}, \
+                     {size} bytes; statement {} values",
                     $name,
-                    start.elapsed()
+                    statement.len()
                 );
             }};
         }
