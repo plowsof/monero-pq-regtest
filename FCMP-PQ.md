@@ -57,8 +57,8 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
   proof. A proof that leaves a table out does not pay for it.
 - **Polyseed fits in 14 GB.** Polyseed's 10,000 PBKDF2 rounds made one proof that needed 158 GB of RAM. They are
   now split into segment proofs chained by BLAKE2s commitments: 13.8 GB at 500 rounds a segment, 25 MB of proofs.
-  The recursion folds the segments into one proof: at 1000 rounds a segment, 9 segment proofs (9.0 MB) become one
-  4.9 MB proof.
+  The recursion folds a whole Polyseed migration, segments and migration proof, into one proof: 15.1 MB becomes
+  5.0 MB at 1000 rounds a segment, and 9.3 MB becomes 2.65 MB at 2500.
 - **24 bits of grinding** on transaction and migration proofs, with fewer queries for the same 131 bits: a
   transaction proof is 397-400 KB instead of 427 KB, made in 1.7 s on a 2019 laptop instead of 1.4 s. An AVX2 BLAKE2s that hashes
   eight leaves at once made the prover about 1.5 times faster.
@@ -320,7 +320,7 @@ Poseidon2 and BLAKE3-style binary transcripts. The work is on the branch
 |---|---|---|
 | 1 | a BLAKE2s compression table in the recursion circuit, and a BLAKE2s Merkle opening check | **done**: checked against the native hash and real openings |
 | 2 | the native transcript in the circuit; the verifier and the PCS take any transcript; BLAKE2s Merkle checks in the recursive FRI verifier | **done**: a changed observation, grinding witness, sibling or salt is refused |
-| 3 | a real migration proof verified in the circuit; several in one circuit; Polyseed segments folded | **done**: a derivation's 9 segments at 1000 rounds fold into one proof; 19 at 500 need more than the 253 GB a run gets |
+| 3 | a real migration proof verified in the circuit; several in one circuit; a Polyseed migration folded whole | **done**: segments and migration proof fold into one proof at 1000 or 2500 rounds a segment; at 500 the fold needs more than the 253 GB a run gets |
 | 4 | a BLAKE2s outer layer (the circuit's own proof); block proofs of transaction proofs | **done**; day proofs (folding block proofs) and monerod using them are not built |
 
 The outer layer is BLAKE2s with no Poseidon: Merkle trees, transcript and challenges as in the transaction proofs,
@@ -339,6 +339,8 @@ Measured on 32 threads ([recursion-migration.txt](bench/results/recursion-migrat
 | 1 migration proof | 5.71 MB | 8 | 15.7 + 35.6 s | 14 ms | 1,578,256 B | 121 GB | 4,911,287 B, 104 GB |
 | 1 Polyseed segment proof (500 rounds) | 960 KB | 8 | 2.4 + 8.8 s | 13 ms | 1,523,594 B | 30 GB | not run |
 | 9 Polyseed segment proofs (1000 rounds each) | 8.97 MB | 2 | 26.4 + 73.9 s | 33 ms | 4,914,870 B | 126 GB | not run |
+| a Polyseed migration: 9 segments of 1000 rounds + its migration proof | 15.1 MB | 2 | 44.2 + 83.2 s | 32 ms | 4,991,705 B | 164 GB | not run |
+| a Polyseed migration: 3 segments of 2500 rounds + its migration proof | 9.31 MB | 4 | 27.0 + 49.3 s | 21 ms | 2,652,147 B | 137 GB | not run |
 | 1 transaction proof | 396 KB | 8 | 1.2 + 4.5 s | 12 ms | 1,487,227 B | 15 GB | 4,847,379 B, 13 GB |
 | 16 transaction proofs | 6.4 MB | 4 | 20.5 + 45.6 s | 20 ms | 2,413,893 B | 123 GB | 7,188,328 B, 103 GB |
 | 32 transaction proofs | 12.8 MB | 2 | 48.3 + 76.0 s | 29 ms | 4,529,912 B | 153 GB | not run |
@@ -358,8 +360,8 @@ same settings ([recursion-block.txt](bench/results/recursion-block.txt)).
 
 In order:
 
-1. **Recursion:** fold a migration proof with its Polyseed segments, and 19 segments at 500 rounds (in two folds,
-   or on a machine with more than 253 GB for one run); day proofs (block proofs folded into one), which need
+1. **Recursion:** fold the wallet's default Polyseed split (19 segments of 500 rounds and the migration proof) in
+   two folds, or on a machine with more than 253 GB for one run; day proofs (block proofs folded into one), which need
    the multi-table verifier with a BLAKE2s transcript; monerod keeping block proofs in place of transaction proofs,
    for the chain growth that is left out above. SP1 then goes from the repository.
 2. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
