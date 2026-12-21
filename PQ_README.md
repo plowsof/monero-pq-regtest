@@ -24,9 +24,10 @@ the block and day proofs are this PoC's attempt at them (see
 128 bits or more on every layer, with a degree-8 extension field and 12-element digests
 ([Getting to 128 bits proven](BENCHMARKS.md#getting-to-128-bits-proven)).
 
-**Privacy warning:** the migration proofs are SP1 STARKs, which are not zero-knowledge: they show that the rules hold
-but do not formally hide a migration's private inputs. The transfer proofs (Plonky3, hiding FRI) are
-zero-knowledge. Regtest only.
+**Proofs:** migrations and transfers are proved with our own Plonky3 STARKs over BLAKE2s, with hiding FRI, so they are
+zero-knowledge ([pq-zk/p3-migration](pq-zk/p3-migration), [pq-zk/p3-transfer](pq-zk/p3-transfer)). SP1 made the
+migration proofs until 20 December; the SP1 sections below describe that earlier version, and
+[FCMP-PQ.md](FCMP-PQ.md) has the current state and measurements. Nothing is audited. Regtest only.
 
 **Never use real keys or seeds.** This is a proof of concept on a local chain. It has two kinds of migration:
 
@@ -34,8 +35,7 @@ zero-knowledge. Regtest only.
   output secret key, the view key, the spend key and the seed bytes, in the clear, and the daemon keeps it in
   `pq_migration.log`.
 - **STARK** (`pq-wallet migrate`, or `pq_build_witness` + `pq-prove` + `pq_submit_migration`): the witness stays
-  with the wallet and the daemon only sees a STARK proof (an SP1 one, so not formally zero-knowledge: see the warning
-  above). `--pq-require-zk` makes the daemon refuse the transparent kind.
+  with the wallet and the daemon only sees a STARK proof (BLAKE2s, zero-knowledge: see above). `--pq-require-zk` makes the daemon refuse the transparent kind.
 
 ## What is built in
 
@@ -57,7 +57,10 @@ zero-knowledge. Regtest only.
 Not done: migrations and PQ transfers are not relayed between nodes or put in blocks; they are made by RPC on one
 node. Rollback is by RPC (`pq_rollback`), not tied to legacy chain reorganisations yet.
 
-## Post-quantum proofs (SP1 STARKs)
+## Post-quantum proofs (SP1 STARKs, the earlier version)
+
+This section describes the SP1 prover the migrations used until 20 December. The wallet and monerod now use the
+BLAKE2s STARKs above by default; see [FCMP-PQ.md](FCMP-PQ.md).
 
 `pq-zk/` proves the relations in zero knowledge with [SP1](https://github.com/succinctlabs/sp1) 6.10.0, as
 **compressed STARK** proofs (hash-based, no elliptic curves). The Groth16/PLONK wraps are refused: they are not

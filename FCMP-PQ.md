@@ -16,8 +16,9 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
   and moves it into the PQ tree. It replaced SP1 on 20 December, so no proof monerod checks has Poseidon in it.
 - **Chain bloat:** a block's transaction proofs fold into one recursive STARK, BLAKE2s inside and out: a
   block's 42 transaction proofs (16.7 MB) become one proof of 1.27-1.63 MB folded as a tree, or 4.99 MB in one
-  circuit (see [Recursion](#recursion-with-blake2s)). Monerod does not
-  use block proofs yet, so every transaction still keeps its proof. Day proofs fold block proofs again: 8 block
+  circuit (see [Recursion](#recursion-with-blake2s)). Monerod checks
+  block proofs and can drop the transaction proofs one covers (tested with 2 transfers); its chain of blocks does
+  not carry them yet. Day proofs fold block proofs again: 8 block
   proofs (11.9 MB) become one 2.26 MB proof (bench/results/recursion-day.txt).
 - **Security:** STARKs only (no pairings, no trusted setup), 131 bits *proven* on every layer, not conjectured
   (128 bits with the 256-bit digests).
