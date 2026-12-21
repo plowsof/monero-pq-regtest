@@ -103,3 +103,31 @@ pub fn fri_parameters(queries: usize, log_blowup: usize, mmcs: Mmcs) -> FriParam
 pub fn config() -> Config {
     config_with(queries())
 }
+
+/// The non-hiding BLAKE2s tree of an outer (recursion) proof.
+pub type OuterMmcs = p3_merkle_tree::MerkleTreeMmcs<F, u8, FieldHash, Compress, 2, 32>;
+pub type OuterConfig =
+    StarkConfig<p3_fri::TwoAdicFriPcs<F, Dft, OuterMmcs, ExtensionMmcs<F, Challenge, OuterMmcs>>, Challenge, Challenger>;
+
+/// The settings of a proof that a recursion circuit ran: as `config`'s (BLAKE2s, degree 8, the same queries and
+/// grinding for the same security), but not hiding. Everything such a circuit takes in is the inner proof, which is
+/// itself hiding, so the outer proof shows nothing the inner proof does not.
+///
+/// PQM_OUTER_LOG_BLOWUP picks the blowup (log2, 1 to 6, default 3): a recursion circuit's tables are wide, so a
+/// small blowup keeps the memory down; the queries grow to keep the security. For one migration proof (5.71 MB):
+/// blowup 4, 7.01 MB in 28 s, 61 GB; blowup 8, 4.91 MB in 40 s, 104 GB; blowup 16, 3.84 MB in 66 s, 191 GB.
+pub fn outer_config() -> OuterConfig {
+    let log_blowup = env_in("PQM_OUTER_LOG_BLOWUP", 1..=6, 3);
+    let mmcs = OuterMmcs::new(FieldHash::new(Blake2sHash), Compress::new(Blake2sHash), 0);
+    let fri = FriParameters {
+        log_blowup,
+        log_final_poly_len: 4,
+        max_log_arity: 2,
+        num_queries: queries_for(log_blowup),
+        batch_proof_of_work_bits: 0,
+        commit_proof_of_work_bits: 0,
+        query_proof_of_work_bits: pow_bits(),
+        mmcs: ExtensionMmcs::new(mmcs.clone()),
+    };
+    StarkConfig::new(p3_fri::TwoAdicFriPcs::new(Dft::default(), mmcs, fri), Challenger::new(Vec::new()))
+}

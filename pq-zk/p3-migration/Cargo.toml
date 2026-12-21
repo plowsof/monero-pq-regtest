@@ -45,9 +45,9 @@ tracing-forest = { version = "0.3", features = ["ansi", "smallvec"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # the recursion circuit that verifies a migration proof (branch blake2s-recursion)
-p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "64f67c15a33e1b00f3671e0537db3cef3cfdced9" }
-p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "64f67c15a33e1b00f3671e0537db3cef3cfdced9" }
-p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "64f67c15a33e1b00f3671e0537db3cef3cfdced9" }
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "193b4231752664b196e4f71f6d9e7bee6bd97e2f" }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "193b4231752664b196e4f71f6d9e7bee6bd97e2f" }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "193b4231752664b196e4f71f6d9e7bee6bd97e2f" }
 
 [profile.release]
 debug = false
