@@ -1,0 +1,75 @@
+Where a block proof's time goes, and block proofs through monerod with BLAKE2s.
+2026-12-21, vast.ai box: AMD EPYC 7402P (24 cores, 48 threads, Zen 2, AVX2, no AVX-512), 503 GB. Repository
+block-profile (57e3ff4, bfc54cf), Plonky3-recursion fork 354fe668. perf is not allowed in the container
+(perf_event_paranoid 4), so the times come from Plonky3's own tracing spans (PQT_TRACE).
+
+1. A block of 42 transfers in one circuit (PQT_TRANSFERS=42 PQT_PROVE_OUTER=1 PQT_OUTER_LOG_BLOWUP=1 PQT_ALU_LANES=28,
+   PQT_TRACE=1, nothing else running):
+42 transfer proof(s) of 399100 bytes (proved in 16.495234055s): circuit built in 174.147109979s, ran in 10.971785028s; 281232 sibling digests, 491925 BLAKE2s compressions; alu 55959506 ops, witness 73192458
+outer proof (blake2s, 42 transfers): prepared in 62.036824563s, proved in 188.328078129s, checked in 44.849109ms, 4989819 bytes; statement 16 values
+  wall 460.36 s, peak 252828020 KB
+   Spans: circuit tables build traces 5.11 s; prove_batch 177 s, of which compute quotient 14.0 s and 14.5 s (the two
+   largest tables, the rest under 0.1 s), FRI 0.28 s, inverse denominators 0.84 s; the rest of prove_batch has no
+   info-level span.
+
+2. A block of 16 transfers, debug spans (PQT_TRACE=debug), same settings. Busy time summed over calls, by span
+   (nested spans are inside their parents; batch_multiplicative_inverse runs inside other spans):
+16 transfer proof(s) of 400604 bytes (proved in 6.413407491s): circuit built in 57.922019665s, ran in 4.11254847s; 107136 sibling digests, 187400 BLAKE2s compressions; alu 21317912 ops, witness 27883373
+outer proof (blake2s, 16 transfers): prepared in 22.577063482s, proved in 50.035193886s, checked in 68.517682ms, 4886166 bytes; statement 16 values
+  wall 144.51 s, peak 82951896 KB
+      45.20 s     1 x  prove_batch
+      35.17 s    20 x  coset_lde_batch_with_transform
+      15.03 s  2812 x  batch_multiplicative_inverse
+      11.36 s    20 x  coset_lde_batch_with_transform:coset_dft_oop
+       9.71 s    20 x  coset_lde_batch_with_transform:coset_dft
+       9.39 s     6 x  compute quotient
+       9.09 s     6 x  compute quotient:compute quotient polynomial
+       6.16 s    20 x  coset_lde_batch_with_transform:coset_dft:first_half_general
+       6.05 s    20 x  coset_lde_batch_with_transform:first_half
+       5.53 s    20 x  coset_lde_batch_with_transform:coset_dft_oop:first_half_general_oop
+       5.00 s    20 x  coset_lde_batch_with_transform:second_half
+       4.84 s    20 x  coset_lde_batch_with_transform:coset_dft_oop:second_half_general
+       2.75 s    20 x  coset_lde_batch_with_transform:coset_dft:second_half_general
+       2.60 s     1 x  circuit tables build traces
+       2.46 s   230 x  batch_multiplicative_inverse:batch_multiplicative_inverse
+       2.00 s    40 x  coset_lde_batch_with_transform:reverse_matrix_index_bits
+       1.70 s    26 x  prove_batch:reduce matrix quotient
+       1.45 s    35 x  prove_batch:evaluate matrix:compute opened values with Lagrange interpolation:columnwise_dot_product
+       1.45 s    35 x  prove_batch:evaluate matrix:compute opened values with Lagrange interpolation
+       1.45 s    35 x  prove_batch:evaluate matrix
+       1.44 s    26 x  prove_batch:reduce matrix quotient:compress mat
+       0.97 s    20 x  coset_lde_batch_with_transform:coset_dft_oop:reverse_matrix_index_bits
+       0.95 s     3 x  prove_batch:build merkle tree
+       0.93 s    20 x  coset_lde_batch_with_transform:reserve_exact
+       0.80 s     6 x  prove_batch:generate lookup permutation
+       0.79 s    20 x  coset_lde_batch_with_transform:coset_dft:reverse_matrix_index_bits
+       0.70 s     1 x  circuit tables build traces:AluAir::trace_to_matrix
+       0.54 s     1 x  AluAir::compute_schedule
+       0.53 s    53 x  batch_multiplicative_inverse:batch_multiplicative_inverse:batch_multiplicative_inverse
+   So in proving: the low-degree extension (coset LDE: DFTs of every table) 35.2 s of 45.2 s, the quotient 9.4 s,
+   Merkle trees 0.95 s, opening the columns 1.45 s, reducing them for FRI 1.70 s, FRI itself 0.25 s.
+
+3. The BLAKE2s block tools (pq-block-aggregate, pq-block-verify; pq_p3_transfer::block) and their pin test, then the
+   whole regtest test with its block-proof step:
+=== 18:25:26 pin test: a block proof of 2 transfers checked with a pin from other samples
+  circuit for 2 transfers built in 5.123872494s
+  circuit ran in 516.20975ms
+  prover prepared in 2.468950969s
+  block proof made in 10.474540774s
+block proof 1510427 bytes, pin 152 bytes
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 32.55s
+  wall 32.98 s, peak 29790088 KB
+ok: regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme
+proving the seed-path migrations of the default wallet...
+ok: path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK
+ok: PQ transfer 1: Alice paid Bob 4 XMR; both wallets found their outputs by the notes
+ok: rollback of the last PQ merge: transfer 2 undone, the wallet rescans
+ok: one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs
+ok: one block proof for 2 dedicated transfers (1508475 bytes, folded in 20194 ms): accepted, checked by monerod in 111 ms; replay refused
+ok: pruning: a block proof (1509597 bytes) covers 2 transfers merged alone; their own proofs (397884 + 402812 bytes) left the log; the same cover again and a transfer proof as a cover refused
+ok: restart: 16 migrations, 8 transfers (2 of them covered by a block proof), an aggregate and rollbacks replayed; every proof verified again in 37729 ms
+path 3 seed (default wallet), RingCT, 2 in one proof          0         -       8.3      8.6      5724955      5724955
+a migration output has a 40-byte self-note (the default wallet's two: 80 bytes), bound by the proof.
+  wall 869.52 s, peak 29787228 KB
+monerod checks a proof by running pq-verify (program start and check, verifying key cached): 1963 ms.
+Restart with 16 migrations and 8 transfers in the log, all proofs checked again: 37729 ms.

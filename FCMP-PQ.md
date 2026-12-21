@@ -414,7 +414,8 @@ Phones were not measured.
 | check a day proof | - | 11 ms (2 blocks, 1,571,854 B), 15 ms (8 blocks, 2,245,939 B) |
 | check through monerod (it runs pq-verify per proof) | - | 1,544 ms a proof, most of it starting the program |
 | restart and check every stored proof again | - | 29.3 s for 16 migrations, 4 transfers and an aggregate |
-| the regtest test with real proofs (migrations of every seed scheme, transfers, replays, tampering, rollback, restart) | - | all passed in 631 s, 28 GB peak; the block-proof step is not built for BLAKE2s yet |
+| the regtest test with real proofs (migrations of every seed scheme, transfers, replays, tampering, rollback, restart) | - | all passed in 631 s, 28 GB peak; the block-proof step ran in a later run (next row) |
+| a block proof through monerod (2 transfers; another box, EPYC 7402P, [block-profile.txt](bench/results/block-profile.txt)) | - | 1,508,475 B, made in 20.2 s, checked by monerod in 111 ms against a 152-byte pin made ahead of time; a replay refused; a block proof that covers 2 merged transfers takes their 398 + 403 KB proofs out of monerod's log |
 
 The aggregate in the regtest test still uses SP1 (2 transfers and 1 migration, 783,684 B, made in 72.8 s, checked
 by monerod in 12.6 s); BLAKE2s recursion is to replace it.
@@ -435,14 +436,19 @@ On the same machine the one-circuit block is about twice as fast as the tree of 
 tree of pairs; the trees give a proof 3-4 times smaller. Building a circuit depends only on the shape, so a prover
 that keeps its circuits saves that part. A full day (720 blocks) was not run.
 
+Where proving time goes ([block-profile.txt](bench/results/block-profile.txt), EPYC 7402P, Plonky3's own timers):
+for a block of 16 transactions, 35.2 of the 45.2 s of proving are the low-degree extension (the DFTs of every
+table), 9.4 s the constraint quotient, and under 1 s each the Merkle trees, the openings and FRI. Hashing with
+BLAKE2s is not where the time goes; the DFTs are.
+
 ## Roadmap
 
 In order:
 
 1. **Recursion:** a whole day (720 blocks) folded as a tree of block proofs (the tree code is built and measured on 42
    transaction proofs; 8 block proofs in one circuit took 255 GB); faster folds;
-   monerod keeping block proofs in place of transaction proofs,
-   for the chain growth that is left out above. SP1 then goes from the repository.
+   monerod keeping block proofs in place of transaction proofs (block proofs through monerod are built and
+   tested with 2 transfers; a chain of blocks with them is not measured yet), for the chain growth that is left out above. SP1 then goes from the repository.
 2. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
    second, smaller outer layer is not tried.
 3. **Benchmarks by role:** done for the wallet, the node and the prover ([above](#measured-by-role-on-one-machine)); relay
