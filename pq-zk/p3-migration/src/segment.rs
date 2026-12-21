@@ -155,8 +155,24 @@ fn advance(job: &pbkdf2::Job, st: &pbkdf2::State, to: usize) -> pbkdf2::State {
     st
 }
 
-/// Checks a segment proof made for `s.polyseed_rounds` rounds, and returns what it proves.
-pub fn verify(bytes: &[u8], s: &Settings) -> Result<Segment, String> {
+/// A segment proof taken apart: everything a verifier, native or in a recursion circuit, needs.
+pub struct OpenedSegment {
+    /// What the proof proves, if it checks.
+    pub segment: Segment,
+    /// The tables, in proof order.
+    pub airs: Vec<MigrationAir>,
+    pub proof: BatchProof<Config>,
+    /// Public values per table.
+    pub public_values: Vec<Vec<F>>,
+    /// The fixed tables' commitments and the lookup layout.
+    pub data: ProverData<Config>,
+    /// The verifier's settings: blowup, queries and grinding.
+    pub config: Config,
+}
+
+/// Reads a segment proof made for `s.polyseed_rounds` rounds and rebuilds its tables, fixed commitments and
+/// settings, without checking the proof.
+pub fn open(bytes: &[u8], s: &Settings) -> Result<OpenedSegment, String> {
     if bytes.len() < HEAD || &bytes[..4] != MAGIC {
         return Err("not a segment proof".into());
     }
@@ -195,8 +211,15 @@ pub fn verify(bytes: &[u8], s: &Settings) -> Result<Segment, String> {
     let degrees: Vec<usize> = logs.iter().map(|&l| l as usize + 1).collect();
     let data = prover_data(&fixed, lb, &airs, &degrees)?;
     let config = config_seeded(queries, lb, None);
-    verify_batch(&config, &airs, &proof, &public_values(&airs), &data.common).map_err(|e| format!("{e:?}"))?;
-    Ok(seg)
+    let public_values = public_values(&airs);
+    Ok(OpenedSegment { segment: seg, airs, proof, public_values, data, config })
+}
+
+/// Checks a segment proof made for `s.polyseed_rounds` rounds, and returns what it proves.
+pub fn verify(bytes: &[u8], s: &Settings) -> Result<Segment, String> {
+    let o = open(bytes, s)?;
+    verify_batch(&o.config, &o.airs, &o.proof, &o.public_values, &o.data.common).map_err(|e| format!("{e:?}"))?;
+    Ok(o.segment)
 }
 
 /// The polyseed derivation of `batch`, if it has one: (password, salt).

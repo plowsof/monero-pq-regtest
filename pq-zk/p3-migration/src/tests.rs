@@ -1172,6 +1172,73 @@ fn a_full_batch_proves_and_verifies() {
 #[test]
 #[ignore = "needs about 74 GB of memory"]
 fn a_migration_proof_verifies_in_a_recursion_circuit() {
+    // PQM_MIGRATIONS=n: n migration proofs verified in one circuit (default 1)
+    let n: usize = std::env::var("PQM_MIGRATIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let input = path0_input();
+    let s = crate::prover::Settings::default();
+    let all: Vec<Vec<u8>> = (0..n).map(|_| crate::prover::prove(&input).unwrap()).collect();
+    let opened: Vec<_> = all.iter().map(|bytes| crate::prover::open_proof(bytes, &s).unwrap()).collect();
+    let lb = all[0][8] as usize;
+    assert!(all.iter().all(|b| b[8] as usize == lb), "one blowup for every proof");
+    let inner: Vec<Inner> = opened
+        .iter()
+        .map(|o| Inner { airs: &o.airs, proof: &o.proof, public_values: &o.public_values, common: &o.data.common, config: &o.config })
+        .collect();
+    fold_in_a_recursion_circuit(&format!("{n} migration proof(s) of {} bytes", all[0].len()), &inner, lb, s.queries_at(lb));
+}
+
+/// Polyseed segment proofs (PBKDF2 rounds, chained by BLAKE2s commitments) checked in one BLAKE2s recursion circuit:
+/// PQM_SEGMENTS=n segments of PQM_PIECE rounds (default 1 of 500) from round 1, of the real 10,000. The folded proof's
+/// statement binds every segment's rounds and commitments, so its verifier checks the chain on those alone.
+#[test]
+#[ignore = "needs tens of GB of memory"]
+fn polyseed_segments_fold_in_a_recursion_circuit() {
+    let env = |name: &str, default: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let (n, piece) = (env("PQM_SEGMENTS", 1), env("PQM_PIECE", 500));
+    let s = crate::prover::Settings::default();
+    assert!(n * piece < s.polyseed_rounds, "the segments end before the last round");
+    let job = crate::pbkdf2::Job { password: rand::rng().random(), salt: rand::rng().random() };
+    let start = std::time::Instant::now();
+    let mut all = vec![];
+    let mut at: Option<(crate::pbkdf2::State, [u8; 32])> = None;
+    for k in 0..n {
+        let r_out: [u8; 32] = rand::rng().random();
+        let (bytes, _, end) = crate::segment::prove(&job, 1 + k * piece, (k + 1) * piece, at, Some(r_out), &s).unwrap();
+        all.push(bytes);
+        at = Some((end, r_out));
+    }
+    let proved = start.elapsed();
+    let opened: Vec<_> = all.iter().map(|bytes| crate::segment::open(bytes, &s).unwrap()).collect();
+    for pair in opened.windows(2) {
+        assert_eq!(pair[0].segment.c_out, pair[1].segment.c_in, "the segments chain");
+    }
+    for bytes in &all {
+        crate::segment::verify(bytes, &s).unwrap();
+    }
+    let lb = all[0][4] as usize;
+    assert!(all.iter().all(|b| b[4] as usize == lb), "one blowup for every segment");
+    let inner: Vec<Inner> = opened
+        .iter()
+        .map(|o| Inner { airs: &o.airs, proof: &o.proof, public_values: &o.public_values, common: &o.data.common, config: &o.config })
+        .collect();
+    let bytes: usize = all.iter().map(Vec::len).sum();
+    let what = format!("{n} segment proof(s) of {piece} rounds, {bytes} bytes in all (proved in {proved:?})");
+    fold_in_a_recursion_circuit(&what, &inner, lb, s.queries_at(lb));
+}
+
+/// One inner proof for a recursion circuit, taken apart: a migration proof or a polyseed segment proof.
+struct Inner<'a> {
+    airs: &'a [crate::prover::MigrationAir],
+    proof: &'a p3_batch_stark::BatchProof<crate::config::Config>,
+    public_values: &'a [Vec<F>],
+    common: &'a p3_batch_stark::CommonData<crate::config::Config>,
+    config: &'a crate::config::Config,
+}
+
+/// Verifies `inner` (all at blowup 2^`lb` with `queries` queries) in one BLAKE2s recursion circuit and runs it; a
+/// changed sibling fails. The circuit's statement is a BLAKE2s digest of every proof's public values, table by table,
+/// then its preprocessed commitment. PQM_PROVE_OUTER=1 also proves the run and checks that proof against the digest.
+fn fold_in_a_recursion_circuit(what: &str, inner: &[Inner], lb: usize, queries: usize) {
     use p3_circuit::ops::{bytes_to_limbs, ByteHash, NpoTypeId, DIGEST_LIMBS};
     use p3_circuit::CircuitBuilder;
     use p3_lookup::logup::LogUpGadget;
@@ -1194,16 +1261,6 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     type InnerFri =
         HidingFriProofTargets<F, EF, RecExtensionValMmcs<F, EF, 32, RecVal>, InputProofTargets<F, EF, RecVal>, Witness<F>>;
 
-    // PQM_MIGRATIONS=n: n migration proofs verified in one circuit (default 1)
-    let n: usize = std::env::var("PQM_MIGRATIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
-    let input = path0_input();
-    let s = crate::prover::Settings::default();
-    let all: Vec<Vec<u8>> = (0..n).map(|_| crate::prover::prove(&input).unwrap()).collect();
-    let opened: Vec<_> = all.iter().map(|bytes| crate::prover::open_proof(bytes, &s).unwrap()).collect();
-    let bytes = &all[0];
-    let lb = bytes[8] as usize;
-    assert!(all.iter().all(|b| b[8] as usize == lb), "one blowup for every proof");
-    let queries = s.queries_at(lb);
     let fri = fri_parameters(queries, lb, mmcs(rand::rngs::StdRng::seed_from_u64(0)));
 
     let start = std::time::Instant::now();
@@ -1223,19 +1280,19 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     b.enable_recompose::<F>(p3_circuit::ops::generate_recompose_trace::<F, EF>);
     let lookup_gadget = LogUpGadget::new();
     let mut all_inputs = Vec::new();
-    for o in &opened {
+    for o in inner {
         let counts: Vec<usize> = o.public_values.iter().map(Vec::len).collect();
         let inputs = BatchStarkVerifierInputsBuilder::<Config, ByteCapTargets<F>, InnerFri>::allocate(
             &mut b,
-            &o.proof,
-            &o.data.common,
+            o.proof,
+            o.common,
             &counts,
         )
         .unwrap();
         let challenger = Blake2sFieldChallenger::new::<F, EF>(&mut b).unwrap();
         let op_ids = verify_batch_circuit_with_challenger(
-            &o.config,
-            &o.airs,
+            o.config,
+            o.airs,
             &mut b,
             &inputs.proof_targets,
             &inputs.air_public_targets,
@@ -1252,14 +1309,14 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     // so the outer proof's verifier checks which migrations it covers and that each was proved in the migration relation
     let mut message: Vec<p3_circuit::ExprId> = Vec::new();
     let mut values: Vec<F> = Vec::new();
-    for (o, inputs) in opened.iter().zip(&all_inputs) {
+    for (o, inputs) in inner.iter().zip(&all_inputs) {
         message.extend(inputs.air_public_targets.iter().flatten());
         values.extend(o.public_values.iter().flatten());
         let commitment = inputs.common_data.preprocessed_commitment().expect("the migration tables have preprocessed columns");
         message.extend(p3_recursion::ObservableCommitment::to_observation_targets(commitment));
         values.extend(
             <p3_recursion::CommonDataTargets<Config, ByteCapTargets<F>> as p3_recursion::Recursive<EF>>::get_values(
-                &o.data.common,
+                o.common,
             )
             .into_iter()
             .map(|v| <EF as p3_field::BasedVectorSpace<F>>::as_basis_coefficients_slice(&v)[0]),
@@ -1295,9 +1352,9 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     let mut private = Vec::new();
     let mut advice = 0;
     let mut siblings = 0;
-    for (k, (o, inputs)) in opened.iter().zip(&all_inputs).enumerate() {
-        let common = &o.data.common;
-        let (pub_k, priv_k) = inputs.pack_values(&o.public_values, &o.proof, common);
+    for (k, (o, inputs)) in inner.iter().zip(&all_inputs).enumerate() {
+        let common = o.common;
+        let (pub_k, priv_k) = inputs.pack_values(o.public_values, o.proof, common);
         public.extend(pub_k);
         private.extend(priv_k);
         if k == 0 {
@@ -1305,7 +1362,7 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
         }
         // the siblings: replay the native transcript, then restore every query's paths from the pruned proof
         let OpeningTranscript { mut challenger, mut commitments_with_opening_points } =
-            replay_batch_stark_transcript(&o.airs, &o.config, &o.proof, &o.public_values, common, &lookup_gadget)
+            replay_batch_stark_transcript(o.airs, o.config, o.proof, o.public_values, common, &lookup_gadget)
                 .expect("the transcript replays")
                 .0;
         merge_hiding_random_openings::<Config>(&mut commitments_with_opening_points, &o.proof.opening_proof.0)
@@ -1344,10 +1401,9 @@ fn a_migration_proof_verifies_in_a_recursion_circuit() {
     let ran = start.elapsed();
     let compressions = traces.non_primitive_traces.get(&NpoTypeId::blake2s_compress()).map_or(0, |t| t.rows());
     println!(
-        "{n} migration proof(s) of {} bytes, {} tables, {queries} queries at blowup 2^{lb}: circuit built in \
-         {built:?}, ran in {ran:?}; {siblings} sibling digests, {compressions} BLAKE2s compressions",
-        bytes.len(),
-        opened[0].airs.len()
+        "{what}, {} tables, {queries} queries at blowup 2^{lb}: circuit built in {built:?}, ran in {ran:?}; \
+         {siblings} sibling digests, {compressions} BLAKE2s compressions",
+        inner[0].airs.len()
     );
     for (name, t) in traces.non_primitive_traces.iter() {
         println!("  table {name:?}: {} rows", t.rows());
