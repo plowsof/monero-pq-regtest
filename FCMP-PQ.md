@@ -16,7 +16,8 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
   and moves it into the PQ tree. It replaced SP1 on 20 December, so no proof monerod checks has Poseidon in it.
 - **Chain bloat:** a block's transaction proofs fold into one recursive STARK, BLAKE2s inside and out: a
   block's 42 transaction proofs (16.7 MB) become one 4.99 MB proof (see [Recursion](#recursion-with-blake2s)). Monerod does not
-  use block proofs yet and day proofs are not built, so every transaction still keeps its proof.
+  use block proofs yet, so every transaction still keeps its proof. Day proofs fold block proofs again: 8 block
+  proofs (11.9 MB) become one 2.26 MB proof (bench/results/recursion-day.txt).
 - **Security:** STARKs only (no pairings, no trusted setup), 131 bits *proven* on every layer, not conjectured
   (128 bits with the 256-bit digests).
 - **Status:** the full regtest test passes with real proofs: migrations of every seed scheme (Polyseed included),
@@ -122,7 +123,7 @@ tried here yet.
 ## Sizes and chain growth
 
 Only measured figures are shown here. Block proofs over BLAKE2s are built and measured, but monerod does not use
-them yet and day proofs are not built, so the chart keeps every transaction's proof; the table adds the block-proof
+them yet, and day proofs are measured only up to 8 blocks, so the chart keeps every transaction's proof; the table adds the block-proof
 case from the measured proof sizes.
 
 With BLAKE2s everywhere, a transaction is about 400 KB: a 398-400 KB proof, 1,158 B of notes and a 232 B
@@ -322,7 +323,7 @@ Poseidon2 and BLAKE3-style binary transcripts. The work is on the branch
 | 1 | a BLAKE2s compression table in the recursion circuit, and a BLAKE2s Merkle opening check | **done**: checked against the native hash and real openings |
 | 2 | the native transcript in the circuit; the verifier and the PCS take any transcript; BLAKE2s Merkle checks in the recursive FRI verifier | **done**: a changed observation, grinding witness, sibling or salt is refused |
 | 3 | a real migration proof verified in the circuit; several in one circuit; a Polyseed migration folded whole | **done**: segments and migration proof fold into one proof at 500 (the wallet's default, 276 GB), 1000 or 2500 rounds a segment |
-| 4 | a BLAKE2s outer layer (the circuit's own proof); block proofs of transaction proofs | **done**; day proofs (folding block proofs) and monerod using them are not built |
+| 4 | a BLAKE2s outer layer (the circuit's own proof); block proofs of transaction proofs | **done**; day proofs of 2, 4 and 8 block proofs (1.57 MB, 1.60 MB, 2.26 MB; bench/results/recursion-day.txt); monerod using them is not built |
 
 The outer layer is BLAKE2s with no Poseidon: Merkle trees, transcript and challenges as in the transaction proofs,
 24 bits of grinding, not hiding (it takes in only the inner proofs, which are). Two changes made it practical:
@@ -362,8 +363,8 @@ same settings ([recursion-block.txt](bench/results/recursion-block.txt)).
 
 In order:
 
-1. **Recursion:** day proofs (block proofs folded into one), which need
-   the multi-table verifier with a BLAKE2s transcript; monerod keeping block proofs in place of transaction proofs,
+1. **Recursion:** a whole day (720 blocks) needs day proofs folded again, as a tree (8 block proofs took 255 GB);
+   monerod keeping block proofs in place of transaction proofs,
    for the chain growth that is left out above. SP1 then goes from the repository.
 2. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
    second, smaller outer layer is not tried.

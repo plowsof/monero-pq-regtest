@@ -1,0 +1,28 @@
+Day proofs: block proofs verified in one more BLAKE2s recursion circuit, and that circuit's run proved.
+2026-12-21, vast.ai box: 192 threads (Xeon E7-8890 v4, 2.2 GHz), 3 TB, container cap 1.8 TB. Plonky3-recursion
+fork plowsof/Plonky3-recursion 5c9a5725 (non-hiding BLAKE2s Merkle openings in the recursive FRI verifier, batch
+STARK verifier with any transcript). Test: pq-zk/p3-transfer tests/recursion.rs block_proofs_fold_into_a_day_proof
+(--features d8 --ignored), PQT_BLOCKS=k PQT_TRANSFERS=n PQT_PROVE_OUTER=1, at commit 683a29f.
+
+Each block is n transfer proofs (1 in -> 2 out) folded into a block proof bound to its statement, block proof
+blowup 8 (72 queries). The day circuit checks every block proof against its statement, with the relation taken
+from the block circuit's retained verifier (not from the proof), and exports a 16-limb BLAKE2s digest of every
+block proof's public values, then each one's preprocessed commitment. Day proof: BLAKE2s, degree 8, not hiding,
+24 bits of grinding, queries for 131 bits. The test checks that the circuit's digest is the host's, that a changed
+sibling fails the circuit, that the day proof verifies against the digest and that a changed digest is refused.
+
+blocks x transfers  block proofs in      day circuit build/run  BLAKE2s compr.  ALU ops  day blowup  prepared  proved    checked  day proof     peak
+2 x 1               2,976,150 B          29.9 s / 2.33 s        69,360          7.89M    8           12.4 s    60.6 s    19 ms    1,570,670 B   115 GB
+4 x 1               5,953,420 B          62.9 s / 4.30 s        138,720         15.8M    8           24.9 s    126.9 s   21 ms    1,599,359 B   230 GB
+2 x 16              3,208,254 B          39.6 s / 2.43 s        78,170          8.49M    8           14.1 s    63.2 s    20 ms    1,566,190 B   236 GB
+8 x 1               11,900,984 B         143.8 s / 8.62 s       277,440         31.6M    4           53.3 s    168.1 s   26 ms    2,259,379 B   255 GB
+
+Block proofs: 1 transfer 1,484,603-1,491,515 B; 16 transfers 1,603,999 and 1,604,255 B. Making the blocks took
+24.6 s (2 x 1), 44.2 s (4 x 1), 502.9 s (2 x 16) and 88.0 s (8 x 1). Peak memory is the whole test (/usr/bin/time
+maximum resident set), block proving included: in 2 x 16 the 16-transfer blocks set the peak.
+
+8 x 1 at day blowup 8 stopped at prepare: the day circuit's largest table is 2^22 rows, and 2^22 x 8 is past
+KoalaBear's two-adicity (2^24). Blowup 4 proves the same 131 bits with more queries (107), so the proof is larger.
+A day proof's size barely moves with the number of blocks at one blowup (1.57 MB for 2, 1.60 MB for 4); its
+circuit grows by about 34,700 BLAKE2s compressions and 3.9 million ALU operations per block proof. A whole day
+(720 blocks) in one circuit is not run; folding day proofs again (a tree) is not built.
