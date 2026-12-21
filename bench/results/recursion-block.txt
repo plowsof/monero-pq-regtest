@@ -29,3 +29,22 @@ transfers  inner     circuit build/run  ALU lanes  outer blowup  queries  prepar
 42 transfers: tables 2^10 x 8, 2^13 x 64, 2^21 x 920 (ALU), 2^23 x 1,968 (BLAKE2s), 2^17 x 8. A whole block's
 transfers (42) now fold into a proof 3.5 times smaller than the transfer proofs it replaces. Peak memory is the whole
 test (/usr/bin/time maximum resident set, in kB / 1e6).
+
+With the outer proof bound to its statement (2026-12-21, same box and fork, test change only). The rows above have
+no statement: their verifier checked an outer proof without knowing which transfer proofs it folded. Now the
+circuit exports a 16-limb BLAKE2s digest (the proofs' leaf hash) of every transfer's public values, then each
+proof's preprocessed commitment, through Plonky3-recursion's Statement table; the verifier is given the digest,
+which it computes from the block's transfers. The test checks that the circuit's digest is the host's, that the
+outer proof verifies against it, and that a changed digest is refused.
+
+transfers  circuit build/run  ALU lanes  outer blowup  queries  prepared  proved   checked  outer proof   peak    without statement
+1          1.85 s / 0.25 s    14         8             72       1.17 s    4.47 s   12 ms    1,487,227 B   15 GB   1,428,401 B
+16         50.7 s / 4.35 s    20         4             107      20.5 s    45.6 s   20 ms    2,413,893 B   123 GB  2,348,209 B
+32         110 s / 9.07 s     20         2             214      48.3 s    76.0 s   29 ms    4,529,912 B   153 GB  4,365,791 B
+42         167 s / 11.5 s     28         2             214      66.6 s    170.2 s  34 ms    4,991,899 B   253 GB  4,836,417 B
+
+42 transfers: tables 2^11 x 8, 2^13 x 64, 2^21 x 920 (ALU), 2^23 x 1,968 (BLAKE2s), 2^17 x 8, 2^5 x 16 (statement);
+491,925 BLAKE2s compressions. Joining the proofs' shared preprocessed commitments with connect instead of hashing
+each one does not prove: two public inputs joined that way share one witness, and the public table gives both
+rows the creator's multiplicity, so the lookup sums do not cancel once that witness is read (reproduced in a
+small circuit with the fork's prover).

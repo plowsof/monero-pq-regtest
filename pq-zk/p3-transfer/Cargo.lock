@@ -692,7 +692,7 @@ dependencies = [
 [[package]]
 name = "p3-blake2s-circuit-air"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=094fea6071c0ce06aa04d2ef29ff7a2e27831371#094fea6071c0ce06aa04d2ef29ff7a2e27831371"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=2a187acafc7db953b870abdb5da5ba27ef87c076#2a187acafc7db953b870abdb5da5ba27ef87c076"
 dependencies = [
  "itertools 0.15.0",
  "p3-air",
@@ -787,7 +787,7 @@ dependencies = [
 [[package]]
 name = "p3-circuit"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=094fea6071c0ce06aa04d2ef29ff7a2e27831371#094fea6071c0ce06aa04d2ef29ff7a2e27831371"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=2a187acafc7db953b870abdb5da5ba27ef87c076#2a187acafc7db953b870abdb5da5ba27ef87c076"
 dependencies = [
  "hashbrown",
  "itertools 0.15.0",
@@ -818,7 +818,7 @@ dependencies = [
 [[package]]
 name = "p3-circuit-prover"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=094fea6071c0ce06aa04d2ef29ff7a2e27831371#094fea6071c0ce06aa04d2ef29ff7a2e27831371"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=2a187acafc7db953b870abdb5da5ba27ef87c076#2a187acafc7db953b870abdb5da5ba27ef87c076"
 dependencies = [
  "hashbrown",
  "p3-air",
@@ -1134,7 +1134,7 @@ dependencies = [
 [[package]]
 name = "p3-poseidon-circuit-cols"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=094fea6071c0ce06aa04d2ef29ff7a2e27831371#094fea6071c0ce06aa04d2ef29ff7a2e27831371"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=2a187acafc7db953b870abdb5da5ba27ef87c076#2a187acafc7db953b870abdb5da5ba27ef87c076"
 
 [[package]]
 name = "p3-poseidon1"
@@ -1167,7 +1167,7 @@ dependencies = [
 [[package]]
 name = "p3-poseidon1-circuit-air"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=094fea6071c0ce06aa04d2ef29ff7a2e27831371#094fea6071c0ce06aa04d2ef29ff7a2e27831371"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=2a187acafc7db953b870abdb5da5ba27ef87c076#2a187acafc7db953b870abdb5da5ba27ef87c076"
 dependencies = [
  "p3-air",
  "p3-baby-bear",
@@ -1219,7 +1219,7 @@ dependencies = [
 [[package]]
 name = "p3-poseidon2-circuit-air"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=094fea6071c0ce06aa04d2ef29ff7a2e27831371#094fea6071c0ce06aa04d2ef29ff7a2e27831371"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=2a187acafc7db953b870abdb5da5ba27ef87c076#2a187acafc7db953b870abdb5da5ba27ef87c076"
 dependencies = [
  "p3-air",
  "p3-baby-bear",
@@ -1242,7 +1242,7 @@ dependencies = [
 [[package]]
 name = "p3-recursion"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=094fea6071c0ce06aa04d2ef29ff7a2e27831371#094fea6071c0ce06aa04d2ef29ff7a2e27831371"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=2a187acafc7db953b870abdb5da5ba27ef87c076#2a187acafc7db953b870abdb5da5ba27ef87c076"
 dependencies = [
  "blake3",
  "hashbrown",

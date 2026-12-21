@@ -3,12 +3,17 @@
 //! PQT_TRANSFERS=n verifies n transfer proofs in one circuit (default 1). PQT_PROVE_OUTER=1 also proves the run
 //! (BLAKE2s, degree 8, 128 bits, not hiding: the circuit takes in only the transfer proofs, which are hiding);
 //! PQT_OUTER_LOG_BLOWUP picks its blowup (default 3), PQT_ALU_LANES its ALU packing (default 14).
+//!
+//! The outer proof's statement is a BLAKE2s digest (the proofs' leaf hash) of every transfer's public values, then
+//! each proof's preprocessed commitment: its verifier hashes the block's transfers itself, so it checks which
+//! transfers the block proof covers and that each was proved in the transfer relation.
 #![cfg(feature = "d8")]
 
 use p3_circuit::ops::{bytes_to_limbs, ByteHash, NpoTypeId, DIGEST_LIMBS};
-use p3_circuit::CircuitBuilder;
+use p3_circuit::{CircuitBuilder, StatementExport};
 use p3_commit::ExtensionMmcs;
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{BasedVectorSpace, PrimeCharacteristicRing};
+use p3_symmetric::CryptographicHasher;
 use p3_fri::FriParameters;
 use p3_lookup::logup::LogUpGadget;
 use p3_merkle_tree::MerkleTreeMmcs;
@@ -19,8 +24,8 @@ use p3_recursion::pcs::fri::{
 use p3_recursion::pcs::restore_hiding_fri_query_paths_with;
 use p3_recursion::{
     merge_hiding_random_openings, observe_opened_values, replay_uni_stark_transcript,
-    verify_p3_uni_proof_circuit_with_challenger, Blake2sFieldChallenger, OpeningTranscript, Poseidon2Config,
-    StarkVerifierInputsBuilder,
+    verify_p3_uni_proof_circuit_with_challenger, Blake2sFieldChallenger, ObservableCommitment, OpeningTranscript,
+    Poseidon2Config, Recursive, StarkVerifierInputsBuilder,
 };
 use pq_p3_transfer::prover::{self, Blake2sHash, Challenge as EF, Compress, Config, FieldHash, Mmcs};
 use pq_p3_transfer::{sample, TransferAir, F};
@@ -128,6 +133,30 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
         assert!(op_ids.is_empty());
         all_inputs.push(inputs);
     }
+    // the statement: a digest of each transfer's public values, then each one's preprocessed commitment
+    let mut message: Vec<p3_circuit::ExprId> = Vec::new();
+    let mut values: Vec<F> = Vec::new();
+    for (o, inputs) in opened.iter().zip(&all_inputs) {
+        message.extend(&inputs.air_public_targets);
+        values.extend(&o.public_values);
+    }
+    // each proof's preprocessed commitment, so all of them are the transfer relation's
+    let commitment: Vec<F> = <ByteCapTargets<F> as Recursive<EF>>::get_values(&opened[0].key.commitment)
+        .into_iter()
+        .map(|v: EF| <EF as BasedVectorSpace<F>>::as_basis_coefficients_slice(&v)[0])
+        .collect();
+    for inputs in &all_inputs {
+        message.extend(inputs.preprocessed_commit.as_ref().expect("the transfer table has preprocessed columns").to_observation_targets());
+        values.extend(&commitment);
+    }
+    let digest = b.byte_hash_field_elements::<F>(ByteHash::Blake2s, &message).unwrap();
+    let exports: Vec<_> = digest.iter().map(|&t| StatementExport::Base(t)).collect();
+    let schema = b.set_statement_exports::<F>(&exports).unwrap();
+    let statement: Vec<F> = FieldHash::new(Blake2sHash)
+        .hash_iter(values.iter().copied())
+        .chunks(2)
+        .map(|pair| F::from_u16(u16::from_le_bytes([pair[0], pair[1]])))
+        .collect();
     let circuit = b.build().unwrap();
     let built = start.elapsed();
 
@@ -190,6 +219,10 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
         traces.alu_trace.values.len(),
         traces.witness_trace.index.len()
     );
+    let exported = traces
+        .non_primitive_trace::<p3_circuit::ops::StatementTrace<F>>(&NpoTypeId::statement())
+        .expect("the circuit exports a statement");
+    assert_eq!(exported.values, statement, "the circuit's statement is the host's digest");
     let mut bad = private.clone();
     bad[advice] += EF::ONE;
     assert!(run(&bad).is_err(), "a changed sibling verified");
@@ -200,16 +233,26 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
             Blake2sCompressProver,
         };
         use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
-        use p3_circuit_prover::{ConstraintProfile, RecomposePreprocessor, TablePacking};
+        use p3_circuit_prover::{
+            ConstraintProfile, RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver,
+            TablePacking,
+        };
         let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("table_rows=info")).try_init();
-        let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> =
-            vec![Box::new(Blake2sCompressPreprocessor), Box::new(RecomposePreprocessor::new(true))];
+        let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
+            Box::new(Blake2sCompressPreprocessor),
+            Box::new(RecomposePreprocessor::new(true)),
+            Box::new(StatementPreprocessor::new(schema.clone())),
+        ];
+        // in the order the table provers are registered: BLAKE2s, recompose, statement
         let mut air_builders: Vec<Box<dyn NpoAirBuilder<OuterConfig, 8>>> = vec![Box::new(Blake2sCompressAirBuilder::<8>)];
         air_builders.extend(recompose_air_builders(1, true));
-        let packing = TablePacking::new(8, env("PQT_ALU_LANES", 14));
+        air_builders.push(Box::new(StatementAirBuilder::<8>::new(schema.clone())));
+        // the statement table has one row; FRI needs more than 2^log_final_poly_len
+        let packing = TablePacking::new(8, env("PQT_ALU_LANES", 14)).with_npo_min_height(NpoTypeId::statement(), 32);
         let mut prover = BatchStarkProver::new(outer_config()).with_table_packing(packing);
         prover.register_table_prover(Box::new(Blake2sCompressProver::<8>));
         prover.register_recompose_table::<8>(true);
+        prover.register_table_prover(Box::new(StatementProver::<8>::new(schema.clone())));
         let start = std::time::Instant::now();
         let prepared =
             prover.prepare_circuit::<EF, 8>(&circuit, &preprocessors, &air_builders, ConstraintProfile::Standard).unwrap();
@@ -218,12 +261,16 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
         let outer = prepared.prove(&traces).unwrap();
         let proved_in = start.elapsed();
         let start = std::time::Instant::now();
-        prepared.verifier().verify(&outer, &[]).unwrap();
+        prepared.verifier().verify(&outer, &statement).unwrap();
+        let checked_in = start.elapsed();
+        let mut wrong = statement.clone();
+        wrong[0] += F::ONE;
+        assert!(prepared.verifier().verify(&outer, &wrong).is_err(), "a changed statement verified");
         let size = bincode::serde::encode_to_vec(&outer, bincode::config::standard()).map(|v| v.len()).unwrap_or(0);
         println!(
-            "outer proof (blake2s, {n} transfers): prepared in {prepared_in:?}, proved in {proved_in:?}, checked in {:?}, \
-             {size} bytes",
-            start.elapsed()
+            "outer proof (blake2s, {n} transfers): prepared in {prepared_in:?}, proved in {proved_in:?}, checked in {checked_in:?}, \
+             {size} bytes; statement {} values",
+            statement.len()
         );
     }
 }
