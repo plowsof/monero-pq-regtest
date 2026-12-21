@@ -40,3 +40,15 @@ tables folded. The BLAKE2s table at 2^21 rows left room for blowup 4 (107 querie
 make the 2500-round fold the smaller one. Making the segments needs 64 GB at 2500 rounds and 21 GB at 1000 (polyseed-segments.txt);
 the fold needs the peaks above. The wallet's default of 500 rounds (19 segments + the migration proof) needs the
 BLAKE2s table at 2^23 rows and did not fit in 253 GB (the 19 segments alone were killed).
+
+The wallet's default, on a bigger box (2026-12-21, vast.ai box: Xeon Platinum 8273CL, run limited to 54 CPUs and
+2.17 TB; RAYON_NUM_THREADS=54; repository master 1945d0da, fork 2a187aca), PQM_PIECE=500, ALU 32 lanes:
+
+rounds a segment  proofs folded        inner         proved (all)  circuit build/run  compressions  outer blowup  queries  prepared  proved   checked  outer proof   peak
+500               19 segments + 1      24,613,668 B  165.4 s       334 s / 16.1 s     570,675       2             214      90.1 s    273.8 s  67 ms    5,275,196 B   276 GB
+
+Tables 2^18 x 8, 2^11 x 64, 2^21 x 1,048 (ALU, 65.8M operations), 2^23 x 1,968 (BLAKE2s), 2^17 x 8, 2^5 x 16;
+108 tables folded; the whole test took 16.5 minutes. Peak 276 GB, so it could not fit in the 253 GB of the
+first box. Blowup 4 is not possible for this fold: the BLAKE2s table at 2^23 rows would extend to 2^25 points,
+past KoalaBear's two-adicity of 24 (the run stops with "bits <= Self::TWO_ADICITY" when it builds the domain).
+The CPUs are older than the first box's, so its times are not comparable with the rows above.
