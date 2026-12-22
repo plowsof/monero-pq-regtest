@@ -351,11 +351,15 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
     }
 }
 
-/// PQT_GPU=1 (with the gpu feature) runs the outer proofs through pq-gpu-prover.
+/// PQT_GPU=1 (with the gpu feature) runs the outer proofs through pq-gpu-prover; PQT_GPU=check also has the CPU
+/// compute every quotient the hook makes and panics on a difference.
 fn gpu_on() {
     #[cfg(feature = "gpu")]
-    if std::env::var("PQT_GPU").is_ok() {
+    if let Ok(v) = std::env::var("PQT_GPU") {
         pq_gpu_prover::enable();
+        if v == "check" {
+            pq_gpu_prover::check_quotients(true);
+        }
         println!("outer proofs through pq-gpu-prover, on the GPU: {}", pq_gpu_prover::is_gpu());
     }
 }
@@ -374,6 +378,9 @@ fn gpu_report() {
             pq_gpu_prover::trees_with_given_leaves(),
             pq_gpu_prover::fallbacks()
         );
+        if pq_gpu_prover::quotients_checked() > 0 {
+            println!("pq-gpu-prover: {} quotients equal to the CPU's", pq_gpu_prover::quotients_checked());
+        }
     }
 }
 

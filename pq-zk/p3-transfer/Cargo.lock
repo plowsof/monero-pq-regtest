@@ -629,7 +629,7 @@ dependencies = [
 [[package]]
 name = "p3-batch-stark"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a#4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
 dependencies = [
  "hashbrown",
  "p3-air",
@@ -875,7 +875,7 @@ dependencies = [
 [[package]]
 name = "p3-commit"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a#4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
 dependencies = [
  "itertools 0.15.0",
  "p3-dft",
@@ -890,7 +890,7 @@ dependencies = [
 [[package]]
 name = "p3-dft"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a#4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
 dependencies = [
  "itertools 0.15.0",
  "p3-field",
@@ -920,7 +920,7 @@ dependencies = [
 [[package]]
 name = "p3-fri"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a#4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
 dependencies = [
  "itertools 0.15.0",
  "p3-challenger",
@@ -1020,7 +1020,7 @@ dependencies = [
 [[package]]
 name = "p3-matrix"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a#4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
 dependencies = [
  "itertools 0.15.0",
  "p3-field",
@@ -1056,7 +1056,7 @@ dependencies = [
 [[package]]
 name = "p3-merkle-tree"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a#4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
 dependencies = [
  "itertools 0.15.0",
  "p3-commit",
@@ -1479,7 +1479,7 @@ dependencies = [
 [[package]]
 name = "pq-blake2s-hash"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a#4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
 dependencies = [
  "blake2s_simd",
  "p3-challenger",
@@ -1490,7 +1490,7 @@ dependencies = [
 [[package]]
 name = "pq-gpu-prover"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a#4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
 dependencies = [
  "cc",
  "p3-batch-stark",
@@ -1502,7 +1502,7 @@ dependencies = [
  "p3-matrix",
  "p3-merkle-tree",
  "p3-symmetric",
- "pq-blake2s-hash 0.1.0 (git+https://github.com/plowsof/pq-gpu-prover?rev=4b30c5aa6c72d29b4b0e5bd1dcfdc9fc8dede00a)",
+ "pq-blake2s-hash 0.1.0 (git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf)",
  "rayon",
 ]
 
