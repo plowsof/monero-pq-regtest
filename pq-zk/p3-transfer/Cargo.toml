@@ -27,9 +27,9 @@ bincode = { version = "2", features = ["serde"] }
 zstd = "0.13"
 serde = "1"
 # block proofs (feature "block"): the BLAKE2s recursion circuit that checks transfer proofs (branch blake2s-recursion)
-p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "31847adff0793c64ed69e09fd2fc953493cfb6c1", optional = true }
-p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "31847adff0793c64ed69e09fd2fc953493cfb6c1", optional = true }
-p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "31847adff0793c64ed69e09fd2fc953493cfb6c1", optional = true }
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "a40065007196f57534398e80d32652da7d11a2c0", optional = true }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "a40065007196f57534398e80d32652da7d11a2c0", optional = true }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "a40065007196f57534398e80d32652da7d11a2c0", optional = true }
 serde_json = { version = "1", optional = true }
 hex = { version = "0.4", optional = true }
 p3-monty-31 = { version = "0.9.0-rc.2", optional = true }
@@ -68,9 +68,9 @@ required-features = ["block"]
 
 [dev-dependencies]
 # the recursion circuit that verifies transfer proofs (branch blake2s-recursion): block proofs
-p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "31847adff0793c64ed69e09fd2fc953493cfb6c1" }
-p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "31847adff0793c64ed69e09fd2fc953493cfb6c1" }
-p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "31847adff0793c64ed69e09fd2fc953493cfb6c1" }
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "a40065007196f57534398e80d32652da7d11a2c0" }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "a40065007196f57534398e80d32652da7d11a2c0" }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "a40065007196f57534398e80d32652da7d11a2c0" }
 p3-lookup = "0.9.0-rc.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 p3-blake3-air = "0.9.0-rc.2"
