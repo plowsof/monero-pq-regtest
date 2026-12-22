@@ -359,7 +359,13 @@ fn gpu_on() {
     #[cfg(feature = "gpu")]
     if let Ok(v) = std::env::var("PQT_GPU") {
         match v.as_str() {
-            "rebuild" | "rebuild-check" => pq_gpu_prover::enable_rebuild_mode(),
+            "rebuild" | "rebuild-check" => {
+                pq_gpu_prover::enable_rebuild_mode();
+                // PQT_WHOLE_TABLE set: the circuit still hands over whole BLAKE2s tables, for comparison
+                if std::env::var_os("PQT_WHOLE_TABLE").is_none() {
+                    p3_circuit_prover::batch_stark_prover::set_blake2s_bus_trace(pq_gpu_prover::rebuild_min_rows());
+                }
+            }
             _ => pq_gpu_prover::enable(),
         }
         if v == "check" {

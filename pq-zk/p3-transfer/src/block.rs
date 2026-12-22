@@ -49,6 +49,13 @@ pub const LOG_BLOWUP: usize = 3;
 pub const TWO_ADICITY: usize = 24;
 /// The circuit's ALU packing.
 pub const ALU_LANES: usize = 14;
+#[cfg(feature = "gpu")]
+fn enable_rebuild() {
+    pq_gpu_prover::enable_rebuild_mode();
+    // Tables the card rebuilds are handed over as their bus columns alone, not built whole here.
+    p3_circuit_prover::batch_stark_prover::set_blake2s_bus_trace(pq_gpu_prover::rebuild_min_rows());
+}
+
 /// With the gpu feature, PQ_GPU sends block proofs through pq-gpu-prover: `1` the LDEs, Merkle trees and
 /// constraints; `check` the same, with every quotient also computed on the CPU and compared (a difference panics);
 /// `resident` with the LDEs kept on the card from commit to opening; `rebuild` the same for tables bigger than the
@@ -65,9 +72,9 @@ fn gpu_setup() {
                 pq_gpu_prover::check_quotients(true);
             }
             Ok("resident") => pq_gpu_prover::enable_resident(),
-            Ok("rebuild") => pq_gpu_prover::enable_rebuild_mode(),
+            Ok("rebuild") => enable_rebuild(),
             Ok("rebuild-check") => {
-                pq_gpu_prover::enable_rebuild_mode();
+                enable_rebuild();
                 pq_gpu_prover::check_device_quotients(true);
             }
             _ => {}
