@@ -352,13 +352,21 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
 }
 
 /// PQT_GPU=1 (with the gpu feature) runs the outer proofs through pq-gpu-prover; PQT_GPU=check also has the CPU
-/// compute every quotient the hook makes and panics on a difference.
+/// compute every quotient the hook makes and panics on a difference. PQT_GPU=rebuild keeps the proof on the card,
+/// the BLAKE2s table rebuilt from its inputs whenever read and matrices with no room in host memory;
+/// PQT_GPU=rebuild-check also has the CPU compute those quotients and compare.
 fn gpu_on() {
     #[cfg(feature = "gpu")]
     if let Ok(v) = std::env::var("PQT_GPU") {
-        pq_gpu_prover::enable();
+        match v.as_str() {
+            "rebuild" | "rebuild-check" => pq_gpu_prover::enable_rebuild_mode(),
+            _ => pq_gpu_prover::enable(),
+        }
         if v == "check" {
             pq_gpu_prover::check_quotients(true);
+        }
+        if v == "rebuild-check" {
+            pq_gpu_prover::check_device_quotients(true);
         }
         println!("outer proofs through pq-gpu-prover, on the GPU: {}", pq_gpu_prover::is_gpu());
     }
@@ -377,6 +385,15 @@ fn gpu_report() {
             pq_gpu_prover::sliced_ldes(),
             pq_gpu_prover::trees_with_given_leaves(),
             pq_gpu_prover::fallbacks()
+        );
+        let [commits, declined, downloads, reduces, peak] = pq_gpu_prover::resident_stats();
+        let (rebuilt, passes, rebuild_s) = pq_gpu_prover::rebuild_stats();
+        println!(
+            "pq-gpu-prover: {commits} commits kept on the card ({declined} declined, {} matrices in host memory, \
+             peak {:.1} GB on the card), {downloads} matrices copied back, {reduces} reductions there; {rebuilt} \
+             BLAKE2s tables rebuilt from inputs, {passes} passes over them ({rebuild_s:.2} s)",
+            pq_gpu_prover::host_backed_mats(),
+            peak as f64 / 1e9
         );
         if pq_gpu_prover::quotients_checked() > 0 {
             println!("pq-gpu-prover: {} quotients equal to the CPU's", pq_gpu_prover::quotients_checked());
