@@ -16,7 +16,7 @@ Details and sources: [BENCHMARKS.md](BENCHMARKS.md).
 | relay a day per node | ~1.1 GB, simulated | **6.7 to 8.2 GB**, simulated; about 1.5 GB with optional bundles later |
 | a wallet makes a transaction | 0.06 s | 0.37 s on a laptop with AVX2, measured (1.3 s at blowup 64) |
 | a new node checks a year | 11.1 million transactions | **365 day proofs**, 40 ms each, measured |
-| new roles | none | provers, about $4 a day for the whole network on CPUs, likely under $1 on GPUs (estimated); nothing waits for them |
+| new roles | none | provers, about $4 a day for the whole network on CPUs (Poseidon2 version); with BLAKE2s a 42-transaction block proves in 70 s on one GPU against 137 s on its 48-thread CPU (measured); nothing waits for them |
 
 Four steps, in order of value:
 
@@ -155,9 +155,10 @@ If no prover runs, nothing stops: nodes keep the transactions' own proofs, the c
 unchanged. Provers decide nothing (proof-of-work still picks the chain, and every node checks every proof), so this is
 not a finality layer.
 
-**Who proves.** About 52 hours of 18 CPU cores a day with AVX2, about $4 a day rented, for the whole network; a
-GPU port of the prover might make it about an hour of one GPU (estimated from OpenVM's prover, 70-100 times
-faster on a GPU than on the CPU). Start with
+**Who proves.** About 52 hours of 18 CPU cores a day with AVX2, about $4 a day rented, for the whole network
+(Poseidon2 version). With BLAKE2s proofs, as the PoC has them now, proving a 42-transaction block takes 70.0 s on an
+RTX 5080 against 136.6 s on the same box's 48-thread EPYC 7443 (measured,
+[FCMP-PQ.md](FCMP-PQ.md#on-a-gpu)). Start with
 funded volunteers; a fee share for the first valid πday of each day can come later, as a consensus change, if they
 prove unreliable.
 
