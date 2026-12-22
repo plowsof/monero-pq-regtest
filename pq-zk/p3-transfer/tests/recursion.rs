@@ -327,11 +327,7 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
     assert!(blk.run(&bad).is_err(), "a changed sibling verified");
 
     if std::env::var("PQT_PROVE_OUTER").is_ok() {
-        #[cfg(feature = "gpu")]
-        if std::env::var("PQT_GPU").is_ok() {
-            pq_gpu_lde::enable();
-            println!("LDEs through pq-gpu-lde, on the GPU: {}", pq_gpu_lde::is_gpu());
-        }
+        gpu_on();
         let statement = &blk.statement;
         let start = std::time::Instant::now();
         let prepared = prepare(&blk.circuit, &blk.schema, env("PQT_OUTER_LOG_BLOWUP", 3));
@@ -351,10 +347,39 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
             size(&outer),
             statement.len()
         );
-        #[cfg(feature = "gpu")]
-        if std::env::var("PQT_GPU").is_ok() {
-            let (calls, fallbacks, seconds) = pq_gpu_lde::stats();
-            println!("pq-gpu-lde: {calls} LDEs, {fallbacks} handed back to the CPU, {seconds:.2} s in the hook (summed over threads)");
+        gpu_report();
+    }
+}
+
+/// PQT_GPU=1 (with the gpu feature) runs the outer proofs through pq-gpu-prover; PQT_GPU=check also has the CPU
+/// compute every quotient the hook makes and panics on a difference.
+fn gpu_on() {
+    #[cfg(feature = "gpu")]
+    if let Ok(v) = std::env::var("PQT_GPU") {
+        pq_gpu_prover::enable();
+        if v == "check" {
+            pq_gpu_prover::check_quotients(true);
+        }
+        println!("outer proofs through pq-gpu-prover, on the GPU: {}", pq_gpu_prover::is_gpu());
+    }
+}
+
+fn gpu_report() {
+    #[cfg(feature = "gpu")]
+    if std::env::var("PQT_GPU").is_ok() {
+        let (ldes, trees) = pq_gpu_prover::calls();
+        let (quotients, seconds) = pq_gpu_prover::quotients();
+        let [t_lde, t_stage, t_tree, t_wait] = pq_gpu_prover::times();
+        println!(
+            "pq-gpu-prover: {ldes} LDEs ({} in column slices), {trees} trees ({} with leaves from the slices), \
+             {quotients} quotients ({seconds:.2} s), {} handed back to the CPU; seconds summed over threads: LDE \
+             {t_lde:.1}, tree rows gathered {t_stage:.1}, tree {t_tree:.1}, waiting for a slot {t_wait:.1}",
+            pq_gpu_prover::sliced_ldes(),
+            pq_gpu_prover::trees_with_given_leaves(),
+            pq_gpu_prover::fallbacks()
+        );
+        if pq_gpu_prover::quotients_checked() > 0 {
+            println!("pq-gpu-prover: {} quotients equal to the CPU's", pq_gpu_prover::quotients_checked());
         }
     }
 }
@@ -528,6 +553,7 @@ fn block_proofs_fold_into_a_day_proof() {
     let n = env("PQT_TRANSFERS", 1);
     let block_lb = env("PQT_OUTER_LOG_BLOWUP", 3);
     let day_lb = env("PQT_DAY_LOG_BLOWUP", 3);
+    gpu_on();
 
     // k block proofs: the same circuit shape, other transfers
     let start = std::time::Instant::now();
@@ -586,6 +612,7 @@ fn block_proofs_fold_into_a_day_proof() {
             fc.prepared_in,
             size(&proof)
         );
+        gpu_report();
     }
 }
 
