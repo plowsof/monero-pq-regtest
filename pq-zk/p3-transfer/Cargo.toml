@@ -33,7 +33,7 @@ p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev 
 serde_json = { version = "1", optional = true }
 hex = { version = "0.4", optional = true }
 p3-monty-31 = { version = "0.9.0-rc.2", optional = true }
-pq-gpu-prover = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "b12fcfa4691bd50d15d868cf137db262947d7698", optional = true }
+pq-gpu-prover = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "a499b5710b35b01f2dd568cb666affe323b01dde", optional = true }
 
 
 [profile.release]
@@ -77,9 +77,9 @@ p3-blake3-air = "0.9.0-rc.2"
 
 # Plonky3 0.9.0-rc.2 with the hooks pq-gpu-prover sets (its vendor/; nothing changes while no hook is set)
 [patch.crates-io]
-p3-dft = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "b12fcfa4691bd50d15d868cf137db262947d7698" }
-p3-merkle-tree = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "b12fcfa4691bd50d15d868cf137db262947d7698" }
-p3-matrix = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "b12fcfa4691bd50d15d868cf137db262947d7698" }
-p3-commit = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "b12fcfa4691bd50d15d868cf137db262947d7698" }
-p3-fri = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "b12fcfa4691bd50d15d868cf137db262947d7698" }
-p3-batch-stark = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "b12fcfa4691bd50d15d868cf137db262947d7698" }
+p3-dft = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "a499b5710b35b01f2dd568cb666affe323b01dde" }
+p3-merkle-tree = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "a499b5710b35b01f2dd568cb666affe323b01dde" }
+p3-matrix = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "a499b5710b35b01f2dd568cb666affe323b01dde" }
+p3-commit = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "a499b5710b35b01f2dd568cb666affe323b01dde" }
+p3-fri = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "a499b5710b35b01f2dd568cb666affe323b01dde" }
+p3-batch-stark = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "a499b5710b35b01f2dd568cb666affe323b01dde" }
