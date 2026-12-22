@@ -563,9 +563,11 @@ fn block_proofs_fold_into_a_day_proof() {
         let blk = block(n, 1000 * (j as u64 + 1));
         let traces = blk.run(&blk.private).expect("the transfer proofs verify in the circuit");
         let p = prepared.get_or_insert_with(|| prepare(&blk.circuit, &blk.schema, block_lb));
+        let t = std::time::Instant::now();
         let proof = p.prove(&traces).unwrap();
+        let proved_in = t.elapsed();
         p.verifier().verify(&proof, &blk.statement).unwrap();
-        println!("block {j}: {n} transfers, outer proof {} bytes", size(&proof));
+        println!("block {j}: {n} transfers, outer proof {} bytes, proved in {proved_in:?}", size(&proof));
         blocks.push(Node { kind: 0, statement: blk.statement, proof });
     }
     let blocks_in = start.elapsed();
