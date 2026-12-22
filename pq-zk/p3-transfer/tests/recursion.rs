@@ -329,8 +329,8 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
     if std::env::var("PQT_PROVE_OUTER").is_ok() {
         #[cfg(feature = "gpu")]
         if std::env::var("PQT_GPU").is_ok() {
-            pq_gpu_lde::enable();
-            println!("LDEs through pq-gpu-lde, on the GPU: {}", pq_gpu_lde::is_gpu());
+            pq_gpu_prover::enable();
+            println!("block proof through pq-gpu-prover, on the GPU: {}", pq_gpu_prover::is_gpu());
         }
         let statement = &blk.statement;
         let start = std::time::Instant::now();
@@ -353,8 +353,17 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
         );
         #[cfg(feature = "gpu")]
         if std::env::var("PQT_GPU").is_ok() {
-            let (calls, fallbacks, seconds) = pq_gpu_lde::stats();
-            println!("pq-gpu-lde: {calls} LDEs, {fallbacks} handed back to the CPU, {seconds:.2} s in the hook (summed over threads)");
+            let (ldes, trees) = pq_gpu_prover::calls();
+            let (quotients, seconds) = pq_gpu_prover::quotients();
+            let [t_lde, t_stage, t_tree, t_wait] = pq_gpu_prover::times();
+            println!(
+                "pq-gpu-prover: {ldes} LDEs ({} in column slices), {trees} trees ({} with leaves from the slices), \
+                 {quotients} quotients ({seconds:.2} s), {} handed back to the CPU; seconds summed over threads: LDE \
+                 {t_lde:.1}, tree rows gathered {t_stage:.1}, tree {t_tree:.1}, waiting for a slot {t_wait:.1}",
+                pq_gpu_prover::sliced_ldes(),
+                pq_gpu_prover::trees_with_given_leaves(),
+                pq_gpu_prover::fallbacks()
+            );
         }
     }
 }

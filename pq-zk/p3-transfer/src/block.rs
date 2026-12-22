@@ -49,6 +49,25 @@ pub const LOG_BLOWUP: usize = 3;
 pub const TWO_ADICITY: usize = 24;
 /// The circuit's ALU packing.
 pub const ALU_LANES: usize = 14;
+/// With the gpu feature, PQ_GPU sends block proofs through pq-gpu-prover: `1` the LDEs, Merkle trees and
+/// constraints; `check` the same, with every quotient also computed on the CPU and compared (a difference panics);
+/// `resident` with the LDEs kept on the card from commit to opening. The proofs are the same either way.
+fn gpu_setup() {
+    #[cfg(feature = "gpu")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| match std::env::var("PQ_GPU").as_deref() {
+            Ok("1") => pq_gpu_prover::enable(),
+            Ok("check") => {
+                pq_gpu_prover::enable();
+                pq_gpu_prover::check_quotients(true);
+            }
+            Ok("resident") => pq_gpu_prover::enable_resident(),
+            _ => {}
+        });
+    }
+}
+
 /// The most transfers one block proof holds: its BLAKE2s table reaches KoalaBear's 2^24-point limit past this, even at a
 /// blowup of 2 (tests block_sizes, bench/results/block-cache.txt). A bigger block is split ([`plan`]).
 pub const MAX_PER_PROOF: usize = 71;
@@ -364,6 +383,7 @@ pub struct BlockProver {
 impl BlockProver {
     /// Keeps the `keep` most recently used sizes (0: builds every time, as [`prove`]).
     pub fn new(keep: usize) -> Self {
+        gpu_setup();
         Self { keep, max_log_blowup: LOG_BLOWUP, ready: Vec::new() }
     }
 

@@ -629,8 +629,7 @@ dependencies = [
 [[package]]
 name = "p3-batch-stark"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d07e21283453e50263631faf8376c1c402501b376110ab7ebb7b32489e9aaf1f"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f#cf0daed93fd9508687cd63261d78deea2a98151f"
 dependencies = [
  "hashbrown",
  "p3-air",
@@ -876,8 +875,7 @@ dependencies = [
 [[package]]
 name = "p3-commit"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e42c4f9a1d5cb79a948cfd991982bd2ae7d2c7378cc003750b981cafd050c342"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f#cf0daed93fd9508687cd63261d78deea2a98151f"
 dependencies = [
  "itertools 0.15.0",
  "p3-dft",
@@ -892,6 +890,7 @@ dependencies = [
 [[package]]
 name = "p3-dft"
 version = "0.9.0-rc.2"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f#cf0daed93fd9508687cd63261d78deea2a98151f"
 dependencies = [
  "itertools 0.15.0",
  "p3-field",
@@ -921,8 +920,7 @@ dependencies = [
 [[package]]
 name = "p3-fri"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5375c6915178b6651823e9cd44dbea947a5c1029fd13d83c9904b54056d1a560"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f#cf0daed93fd9508687cd63261d78deea2a98151f"
 dependencies = [
  "itertools 0.15.0",
  "p3-challenger",
@@ -1022,8 +1020,7 @@ dependencies = [
 [[package]]
 name = "p3-matrix"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14afbbbb66f3ade6f37cfe22b0c9fe09b0c14a7151bc4f68cd0dc3bd9c0ab524"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f#cf0daed93fd9508687cd63261d78deea2a98151f"
 dependencies = [
  "itertools 0.15.0",
  "p3-field",
@@ -1059,8 +1056,7 @@ dependencies = [
 [[package]]
 name = "p3-merkle-tree"
 version = "0.9.0-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76c3255f4483fff346c8d6cd390b3ce585af080acdd14ed550462cd34c59e836"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f#cf0daed93fd9508687cd63261d78deea2a98151f"
 dependencies = [
  "itertools 0.15.0",
  "p3-commit",
@@ -1481,13 +1477,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "pq-gpu-lde"
+name = "pq-blake2s-hash"
 version = "0.1.0"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f#cf0daed93fd9508687cd63261d78deea2a98151f"
+dependencies = [
+ "blake2s_simd",
+ "p3-challenger",
+ "p3-field",
+ "p3-symmetric",
+]
+
+[[package]]
+name = "pq-gpu-prover"
+version = "0.1.0"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f#cf0daed93fd9508687cd63261d78deea2a98151f"
 dependencies = [
  "cc",
+ "p3-batch-stark",
+ "p3-commit",
  "p3-dft",
  "p3-field",
+ "p3-fri",
  "p3-koala-bear",
+ "p3-matrix",
+ "p3-merkle-tree",
+ "p3-symmetric",
+ "pq-blake2s-hash 0.1.0 (git+https://github.com/plowsof/pq-gpu-prover?rev=cf0daed93fd9508687cd63261d78deea2a98151f)",
+ "rayon",
 ]
 
 [[package]]
@@ -1515,8 +1531,8 @@ dependencies = [
  "p3-symmetric",
  "p3-uni-stark",
  "pq-blake2s-air",
- "pq-blake2s-hash",
- "pq-gpu-lde",
+ "pq-blake2s-hash 0.1.0",
+ "pq-gpu-prover",
  "pq-relation",
  "rand",
  "serde",
