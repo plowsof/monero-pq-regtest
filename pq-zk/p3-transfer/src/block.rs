@@ -49,6 +49,9 @@ pub const LOG_BLOWUP: usize = 3;
 pub const TWO_ADICITY: usize = 24;
 /// The circuit's ALU packing.
 pub const ALU_LANES: usize = 14;
+/// The most transfers one block proof holds: its BLAKE2s table reaches KoalaBear's 2^24-point limit past this, even at a
+/// blowup of 2 (tests block_sizes, bench/results/block-cache.txt). A bigger block is split ([`plan`]).
+pub const MAX_PER_PROOF: usize = 71;
 /// The most transfers a block file may list. One proof holds fewer: as many as KoalaBear's two-adic subgroup leaves
 /// room for at a blowup of 2 ([`choose_log_blowup`] refuses more; tests block_sizes finds the number).
 pub const MAX_BLOCK_TRANSFERS: usize = 256;
@@ -248,9 +251,13 @@ pub fn table_bits(bc: &BlockCircuit, alu_lanes: usize) -> Result<Vec<usize>, E> 
         .map_err(err)
 }
 
-/// The largest blowup, up to [`LOG_BLOWUP`], that keeps every table's low-degree extension within KoalaBear's
-/// two-adic subgroup; Err when even a blowup of 2 does not fit (too many transfers for one block proof).
-pub fn choose_log_blowup(bc: &BlockCircuit, alu_lanes: usize) -> Result<usize, E> {
+/// The largest blowup, up to 2^`max_log_blowup`, that keeps every table's low-degree extension within KoalaBear's
+/// two-adic subgroup; Err when even a blowup of 2 does not fit (too many transfers for one block proof). A smaller
+/// blowup needs less memory (the prover holds every table and its extension) and makes a bigger proof (more queries).
+pub fn choose_log_blowup(bc: &BlockCircuit, alu_lanes: usize, max_log_blowup: usize) -> Result<usize, E> {
+    if !(1..=LOG_BLOWUP).contains(&max_log_blowup) {
+        return Err(format!("the block blowup is 2, 4 or 8, not {}", 1usize << max_log_blowup));
+    }
     let tallest = table_bits(bc, alu_lanes)?.into_iter().max().unwrap_or(0);
     if tallest + 1 > TWO_ADICITY {
         return Err(format!(
@@ -258,7 +265,7 @@ pub fn choose_log_blowup(bc: &BlockCircuit, alu_lanes: usize) -> Result<usize, E
              points a low-degree extension can have"
         ));
     }
-    Ok(LOG_BLOWUP.min(TWO_ADICITY - tallest))
+    Ok(max_log_blowup.min(TWO_ADICITY - tallest))
 }
 
 type Builders = (
@@ -316,6 +323,18 @@ pub struct Proved {
     pub proof: Vec<u8>,
     /// The block statement it proves.
     pub statement: Vec<F>,
+    /// Its blowup's log2.
+    pub log_blowup: usize,
+}
+
+/// How a block of `n` transfers is split into block proofs of at most `max` transfers each: as few proofs as that
+/// allows, their sizes as equal as can be (the larger first).
+pub fn plan(n: usize, max: usize) -> Vec<usize> {
+    if n == 0 || max == 0 {
+        return Vec::new();
+    }
+    let k = n.div_ceil(max);
+    (0..k).map(|i| n / k + usize::from(i < n % k)).collect()
 }
 
 /// One block proof for these transfer proofs, each checked first. The proof is checked against its statement
@@ -337,6 +356,7 @@ struct Ready {
 /// prover's committed tables in memory.
 pub struct BlockProver {
     keep: usize,
+    max_log_blowup: usize,
     // most recently used last
     ready: Vec<(usize, Ready)>,
 }
@@ -344,7 +364,13 @@ pub struct BlockProver {
 impl BlockProver {
     /// Keeps the `keep` most recently used sizes (0: builds every time, as [`prove`]).
     pub fn new(keep: usize) -> Self {
-        Self { keep, ready: Vec::new() }
+        Self { keep, max_log_blowup: LOG_BLOWUP, ready: Vec::new() }
+    }
+
+    /// Caps the blowup at 2^`log_blowup` (1 to [`LOG_BLOWUP`]): less memory, bigger proofs.
+    pub fn with_max_log_blowup(mut self, log_blowup: usize) -> Self {
+        self.max_log_blowup = log_blowup;
+        self
     }
 
     /// The numbers of transfers whose circuit and prover are kept, the most recently used last.
@@ -362,7 +388,7 @@ impl BlockProver {
         let circuit = circuit(opened)?;
         log(format!("circuit for {n} transfers built in {:?}", t.elapsed()));
         let t = std::time::Instant::now();
-        let log_blowup = choose_log_blowup(&circuit, ALU_LANES)?;
+        let log_blowup = choose_log_blowup(&circuit, ALU_LANES, self.max_log_blowup)?;
         let prepared = prepare(&circuit, log_blowup, ALU_LANES)?;
         log(format!("prover prepared in {:?} (blowup {})", t.elapsed(), 1 << log_blowup));
         Ok(Ready { circuit, log_blowup, prepared })
@@ -414,11 +440,12 @@ impl BlockProver {
             opened.push(prover::open(p)?);
         }
         let r = self.take(&opened, log)?;
+        let log_blowup = r.log_blowup;
         let result = Self::prove_with(&r, &opened, log);
         // kept whatever the result: a block refused for its transfers leaves the circuit and prover as they were
         self.put(opened.len(), r);
         let (proof, statement) = result?;
-        Ok(Proved { publics, proof, statement })
+        Ok(Proved { publics, proof, statement, log_blowup })
     }
 
     fn prove_with(r: &Ready, opened: &[Opened], log: &mut dyn FnMut(String)) -> Result<(Vec<u8>, Vec<F>), E> {
@@ -440,7 +467,7 @@ impl BlockProver {
 }
 
 /// The pin (the verifier as bytes) for block proofs of `n` transfers, made from sample transfers.
-pub fn make_pin(n: usize) -> Result<Vec<u8>, E> {
+pub fn make_pin(n: usize, max_log_blowup: usize) -> Result<Vec<u8>, E> {
     if n == 0 || n > MAX_BLOCK_TRANSFERS {
         return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
     }
@@ -448,7 +475,7 @@ pub fn make_pin(n: usize) -> Result<Vec<u8>, E> {
         .map(|i| prover::prove(&crate::sample::transfer(1, 2, 1000 + i as u64)).and_then(|p| prover::open(&p)))
         .collect::<Result<_, _>>()?;
     let bc = circuit(&opened)?;
-    let log_blowup = choose_log_blowup(&bc, ALU_LANES)?;
+    let log_blowup = choose_log_blowup(&bc, ALU_LANES, max_log_blowup)?;
     let prepared = prepare(&bc, log_blowup, ALU_LANES)?;
     encode_pin(log_blowup, &prepared)
 }
@@ -474,16 +501,17 @@ pub fn check(pin: &[u8], proof: &[u8], statement: &[F]) -> Result<(), E> {
     verifier.verify(&proof, statement).map_err(err)
 }
 
-/// A block proof file: "PQB1", u16 count, then for each transfer a u32 length and its statement
-/// (TransferPublic::to_bytes), then the block proof.
+/// A block proof file: "PQB1", the blowup's log2 in one byte, u16 count, then for each transfer a u32 length and
+/// its statement (TransferPublic::to_bytes), then the block proof.
 pub const BLOCK_MAGIC: &[u8; 4] = b"PQB1";
 
 pub fn is_block_proof(b: &[u8]) -> bool {
     b.starts_with(BLOCK_MAGIC)
 }
 
-pub fn block_file(publics: &[TransferPublic], proof: &[u8]) -> Vec<u8> {
+pub fn block_file(log_blowup: usize, publics: &[TransferPublic], proof: &[u8]) -> Vec<u8> {
     let mut out = BLOCK_MAGIC.to_vec();
+    out.push(log_blowup as u8);
     out.extend((publics.len() as u16).to_le_bytes());
     for p in publics {
         let b = p.to_bytes();
@@ -494,16 +522,20 @@ pub fn block_file(publics: &[TransferPublic], proof: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The transfers' statements and the proof bytes.
-pub fn parse_block_file(b: &[u8]) -> Result<(Vec<TransferPublic>, &[u8]), E> {
-    if !is_block_proof(b) || b.len() < 6 {
+/// The blowup's log2, the transfers' statements and the proof bytes.
+pub fn parse_block_file(b: &[u8]) -> Result<(usize, Vec<TransferPublic>, &[u8]), E> {
+    if !is_block_proof(b) || b.len() < 7 {
         return Err("not a block proof".into());
     }
-    let n = u16::from_le_bytes([b[4], b[5]]) as usize;
+    let log_blowup = b[4] as usize;
+    if !(1..=LOG_BLOWUP).contains(&log_blowup) {
+        return Err("not a block proof: unknown blowup".into());
+    }
+    let n = u16::from_le_bytes([b[5], b[6]]) as usize;
     if n == 0 || n > MAX_BLOCK_TRANSFERS {
         return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
     }
-    let mut at = 6;
+    let mut at = 7;
     let mut publics = Vec::with_capacity(n);
     for _ in 0..n {
         let len = b.get(at..at + 4).ok_or("short file")?;
@@ -513,27 +545,34 @@ pub fn parse_block_file(b: &[u8]) -> Result<(Vec<TransferPublic>, &[u8]), E> {
         publics.push(TransferPublic::from_bytes(s).ok_or("bad statement")?);
         at += len;
     }
-    Ok((publics, &b[at..]))
+    Ok((log_blowup, publics, &b[at..]))
 }
 
-fn pin_path(dir: &std::path::Path, n: usize) -> std::path::PathBuf {
-    dir.join(format!("{n}.pin"))
+fn pin_path(dir: &std::path::Path, n: usize, log_blowup: usize) -> std::path::PathBuf {
+    dir.join(format!("{n}-b{}.pin", 1usize << log_blowup))
 }
 
-/// The pin for block proofs of `n` transfers, from the pins folder. Pins are made ahead of time
-/// ([`store_pin`]), never while checking a block: making one costs as much as building a block's circuit.
-pub fn pinned(dir: &std::path::Path, n: usize) -> Result<Vec<u8>, E> {
+/// The pin for block proofs of `n` transfers at blowup 2^`log_blowup`, from the pins folder. Pins are made ahead of
+/// time ([`store_pin`]), never while checking a block: making one costs as much as building a block's circuit.
+pub fn pinned(dir: &std::path::Path, n: usize, log_blowup: usize) -> Result<Vec<u8>, E> {
     if n == 0 || n > MAX_BLOCK_TRANSFERS {
         return Err(format!("a block proof holds 1 to {MAX_BLOCK_TRANSFERS} transfers"));
     }
-    std::fs::read(pin_path(dir, n)).map_err(|_| format!("no verifier for {n} transfers: make it with --make-pin {n}"))
+    let b = 1usize << log_blowup;
+    let pin = std::fs::read(pin_path(dir, n, log_blowup))
+        .map_err(|_| format!("no verifier for {n} transfers at blowup {b}: make it with --make-pin {n} --blowup {b}"))?;
+    if pin.first() != Some(&(log_blowup as u8)) {
+        return Err(format!("the pin for {n} transfers is not for blowup {b}"));
+    }
+    Ok(pin)
 }
 
-/// Makes the pin for block proofs of `n` transfers and stores it in `dir`.
-pub fn store_pin(dir: &std::path::Path, n: usize) -> Result<Vec<u8>, E> {
-    let pin = make_pin(n)?;
+/// Makes the pin for block proofs of `n` transfers at the largest blowup up to 2^`max_log_blowup` that fits, and
+/// stores it in `dir`.
+pub fn store_pin(dir: &std::path::Path, n: usize, max_log_blowup: usize) -> Result<Vec<u8>, E> {
+    let pin = make_pin(n, max_log_blowup)?;
     std::fs::create_dir_all(dir).map_err(err)?;
-    let path = pin_path(dir, n);
+    let path = pin_path(dir, n, pin[0] as usize);
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     std::fs::write(&tmp, &pin).map_err(err)?;
     std::fs::rename(&tmp, &path).map_err(err)?;
@@ -552,7 +591,7 @@ mod tests {
         let proofs: Vec<Vec<u8>> =
             (0..2).map(|i| prover::prove(&crate::sample::transfer(1, 2, 7 + i)).unwrap()).collect();
         let proved = prove(&proofs, &mut |s| println!("  {s}")).unwrap();
-        let pin = make_pin(2).unwrap();
+        let pin = make_pin(2, LOG_BLOWUP).unwrap();
         println!("block proof {} bytes, pin {} bytes", proved.proof.len(), pin.len());
         check(&pin, &proved.proof, &proved.statement).unwrap();
         let mut wrong = proved.statement.clone();
@@ -562,11 +601,32 @@ mod tests {
         let first = prover::open(&proofs[0]).unwrap();
         let swapped = statement([&first.public_values[..], &other.public_values[..]]).unwrap();
         assert!(check(&pin, &proved.proof, &swapped).is_err(), "another transfer's statement was accepted");
-        assert!(check(&make_pin(1).unwrap(), &proved.proof, &proved.statement).is_err(), "the pin for 1 transfer took 2");
-        let file = block_file(&proved.publics, &proved.proof);
-        let (publics, proof) = parse_block_file(&file).unwrap();
+        assert!(check(&make_pin(1, LOG_BLOWUP).unwrap(), &proved.proof, &proved.statement).is_err(), "the pin for 1 transfer took 2");
+        let file = block_file(proved.log_blowup, &proved.publics, &proved.proof);
+        let (log_blowup, publics, proof) = parse_block_file(&file).unwrap();
+        assert_eq!(log_blowup, proved.log_blowup);
         assert_eq!(publics, proved.publics);
         assert_eq!(proof, &proved.proof[..]);
+    }
+
+    #[test]
+    fn plan_splits_evenly() {
+        assert_eq!(plan(0, 16), Vec::<usize>::new());
+        assert_eq!(plan(10, 16), vec![10]);
+        assert_eq!(plan(16, 16), vec![16]);
+        assert_eq!(plan(17, 16), vec![9, 8]);
+        assert_eq!(plan(100, 71), vec![50, 50]);
+        assert_eq!(plan(150, 64), vec![50, 50, 50]);
+        assert_eq!(plan(143, 71), vec![48, 48, 47]);
+        for n in 1..300 {
+            for max in 1..80 {
+                let p = plan(n, max);
+                assert_eq!(p.iter().sum::<usize>(), n);
+                assert!(p.iter().all(|&k| k >= 1 && k <= max));
+                assert_eq!(p.len(), n.div_ceil(max));
+                assert!(p.first().unwrap() - p.last().unwrap() <= 1);
+            }
+        }
     }
 
     /// A kept circuit and prover make block proofs for other transfers of the same number, which check with the
@@ -579,8 +639,8 @@ mod tests {
         let mut bp = BlockProver::new(1);
         bp.warm(2, &mut |s| logs.push(s)).unwrap();
         assert_eq!(bp.kept(), vec![2]);
-        let pin2 = make_pin(2).unwrap();
-        let pin1 = make_pin(1).unwrap();
+        let pin2 = make_pin(2, LOG_BLOWUP).unwrap();
+        let pin1 = make_pin(1, LOG_BLOWUP).unwrap();
         for (seeds, pin) in [(&[11u64, 12][..], &pin2), (&[13, 14][..], &pin2), (&[15][..], &pin1), (&[16, 17][..], &pin2)] {
             logs.clear();
             let proofs: Vec<Vec<u8>> = seeds.iter().map(|&s| tx(s)).collect();
@@ -613,7 +673,7 @@ mod tests {
             let t = std::time::Instant::now();
             let bc = circuit(&opened).unwrap();
             let bits = table_bits(&bc, ALU_LANES).unwrap();
-            match choose_log_blowup(&bc, ALU_LANES) {
+            match choose_log_blowup(&bc, ALU_LANES, LOG_BLOWUP) {
                 Ok(lb) => println!("{n} transfers: table heights 2^{bits:?}, blowup {} ({:?})", 1 << lb, t.elapsed()),
                 Err(e) => println!("{n} transfers: table heights 2^{bits:?}, {e} ({:?})", t.elapsed()),
             }
@@ -626,7 +686,8 @@ mod tests {
     #[ignore = "a measurement: needs tens of GB of memory"]
     fn kept_prover_timing() {
         let n: u64 = std::env::var("PQB_TRANSFERS").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
-        let mut bp = BlockProver::new(1);
+        let lb = std::env::var("PQB_MAX_BLOWUP").ok().and_then(|v| v.parse::<usize>().ok()).map_or(LOG_BLOWUP, |b| b.trailing_zeros() as usize);
+        let mut bp = BlockProver::new(1).with_max_log_blowup(lb);
         let t = std::time::Instant::now();
         let pin = bp.pin(n as usize, &mut |s| println!("  {s}")).unwrap();
         println!("prover prepared and pin made ahead of the first block: {:?}", t.elapsed());
