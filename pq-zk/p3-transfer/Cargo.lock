@@ -629,7 +629,7 @@ dependencies = [
 [[package]]
 name = "p3-batch-stark"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde#a499b5710b35b01f2dd568cb666affe323b01dde"
 dependencies = [
  "hashbrown",
  "p3-air",
@@ -703,7 +703,7 @@ dependencies = [
 [[package]]
 name = "p3-blake2s-circuit-air"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=29b7bafca542db8c3b7dc4e142eed6a4e6511dea#29b7bafca542db8c3b7dc4e142eed6a4e6511dea"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=354fe668b260bbc3ced879b51287758fbaf8dbc1#354fe668b260bbc3ced879b51287758fbaf8dbc1"
 dependencies = [
  "itertools 0.15.0",
  "p3-air",
@@ -798,7 +798,7 @@ dependencies = [
 [[package]]
 name = "p3-circuit"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=29b7bafca542db8c3b7dc4e142eed6a4e6511dea#29b7bafca542db8c3b7dc4e142eed6a4e6511dea"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=354fe668b260bbc3ced879b51287758fbaf8dbc1#354fe668b260bbc3ced879b51287758fbaf8dbc1"
 dependencies = [
  "hashbrown",
  "itertools 0.15.0",
@@ -829,7 +829,7 @@ dependencies = [
 [[package]]
 name = "p3-circuit-prover"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=29b7bafca542db8c3b7dc4e142eed6a4e6511dea#29b7bafca542db8c3b7dc4e142eed6a4e6511dea"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=354fe668b260bbc3ced879b51287758fbaf8dbc1#354fe668b260bbc3ced879b51287758fbaf8dbc1"
 dependencies = [
  "hashbrown",
  "p3-air",
@@ -875,7 +875,7 @@ dependencies = [
 [[package]]
 name = "p3-commit"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde#a499b5710b35b01f2dd568cb666affe323b01dde"
 dependencies = [
  "itertools 0.15.0",
  "p3-dft",
@@ -890,7 +890,7 @@ dependencies = [
 [[package]]
 name = "p3-dft"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde#a499b5710b35b01f2dd568cb666affe323b01dde"
 dependencies = [
  "itertools 0.15.0",
  "p3-field",
@@ -920,7 +920,7 @@ dependencies = [
 [[package]]
 name = "p3-fri"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde#a499b5710b35b01f2dd568cb666affe323b01dde"
 dependencies = [
  "itertools 0.15.0",
  "p3-challenger",
@@ -1020,7 +1020,7 @@ dependencies = [
 [[package]]
 name = "p3-matrix"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde#a499b5710b35b01f2dd568cb666affe323b01dde"
 dependencies = [
  "itertools 0.15.0",
  "p3-field",
@@ -1056,7 +1056,7 @@ dependencies = [
 [[package]]
 name = "p3-merkle-tree"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde#a499b5710b35b01f2dd568cb666affe323b01dde"
 dependencies = [
  "itertools 0.15.0",
  "p3-commit",
@@ -1140,7 +1140,7 @@ dependencies = [
 [[package]]
 name = "p3-poseidon-circuit-cols"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=29b7bafca542db8c3b7dc4e142eed6a4e6511dea#29b7bafca542db8c3b7dc4e142eed6a4e6511dea"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=354fe668b260bbc3ced879b51287758fbaf8dbc1#354fe668b260bbc3ced879b51287758fbaf8dbc1"
 
 [[package]]
 name = "p3-poseidon1"
@@ -1173,7 +1173,7 @@ dependencies = [
 [[package]]
 name = "p3-poseidon1-circuit-air"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=29b7bafca542db8c3b7dc4e142eed6a4e6511dea#29b7bafca542db8c3b7dc4e142eed6a4e6511dea"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=354fe668b260bbc3ced879b51287758fbaf8dbc1#354fe668b260bbc3ced879b51287758fbaf8dbc1"
 dependencies = [
  "p3-air",
  "p3-baby-bear",
@@ -1225,7 +1225,7 @@ dependencies = [
 [[package]]
 name = "p3-poseidon2-circuit-air"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=29b7bafca542db8c3b7dc4e142eed6a4e6511dea#29b7bafca542db8c3b7dc4e142eed6a4e6511dea"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=354fe668b260bbc3ced879b51287758fbaf8dbc1#354fe668b260bbc3ced879b51287758fbaf8dbc1"
 dependencies = [
  "p3-air",
  "p3-baby-bear",
@@ -1248,7 +1248,7 @@ dependencies = [
 [[package]]
 name = "p3-recursion"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/Plonky3-recursion?rev=29b7bafca542db8c3b7dc4e142eed6a4e6511dea#29b7bafca542db8c3b7dc4e142eed6a4e6511dea"
+source = "git+https://github.com/plowsof/Plonky3-recursion?rev=354fe668b260bbc3ced879b51287758fbaf8dbc1#354fe668b260bbc3ced879b51287758fbaf8dbc1"
 dependencies = [
  "blake3",
  "hashbrown",
@@ -1479,7 +1479,7 @@ dependencies = [
 [[package]]
 name = "pq-blake2s-hash"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde#a499b5710b35b01f2dd568cb666affe323b01dde"
 dependencies = [
  "blake2s_simd",
  "p3-challenger",
@@ -1490,7 +1490,7 @@ dependencies = [
 [[package]]
 name = "pq-gpu-prover"
 version = "0.1.0"
-source = "git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf#1885d061fa05ddc86a220c1cf51bdc21f3e055cf"
+source = "git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde#a499b5710b35b01f2dd568cb666affe323b01dde"
 dependencies = [
  "cc",
  "p3-batch-stark",
@@ -1502,7 +1502,7 @@ dependencies = [
  "p3-matrix",
  "p3-merkle-tree",
  "p3-symmetric",
- "pq-blake2s-hash 0.1.0 (git+https://github.com/plowsof/pq-gpu-prover?rev=1885d061fa05ddc86a220c1cf51bdc21f3e055cf)",
+ "pq-blake2s-hash 0.1.0 (git+https://github.com/plowsof/pq-gpu-prover?rev=a499b5710b35b01f2dd568cb666affe323b01dde)",
  "rayon",
 ]
 
