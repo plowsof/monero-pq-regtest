@@ -34,6 +34,13 @@ serde = "1"
 rand = { version = "0.10.1", features = ["std_rng", "thread_rng"] }
 
 sha2 = { version = "0.10", features = ["compress"] }
+pq-gpu-prover = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "846e3209db07e62ab40640bb41d60d7b5d3784e9", optional = true }
+
+[features]
+# PQM_GPU=rebuild folds migration proofs through pq-gpu-prover (tests.rs); cuda puts it on an NVIDIA GPU, gpu alone
+# runs the same kernels on the CPU
+gpu = ["dep:pq-gpu-prover"]
+cuda = ["gpu", "pq-gpu-prover/cuda"]
 
 [dev-dependencies]
 pbkdf2 = "0.12"
@@ -45,13 +52,19 @@ tracing-forest = { version = "0.3", features = ["ansi", "smallvec"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # the recursion circuit that verifies a migration proof (branch blake2s-recursion)
-p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5c9a57252f03bc4b60443f414264dbd1120330b8" }
-p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5c9a57252f03bc4b60443f414264dbd1120330b8" }
-p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5c9a57252f03bc4b60443f414264dbd1120330b8" }
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff" }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff" }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff" }
 
 [profile.release]
 debug = false
 
-# p3-batch-stark with the quotient chunk counts kept in the common data (patches/p3-batch-stark)
+# Plonky3 0.9.0-rc.2 with the hooks pq-gpu-prover sets (its vendor/; nothing changes while no hook is set). The tools
+# are built from ../Cargo.toml, with its own p3-batch-stark.
 [patch.crates-io]
-p3-batch-stark = { path = "../patches/p3-batch-stark" }
+p3-dft = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "846e3209db07e62ab40640bb41d60d7b5d3784e9" }
+p3-merkle-tree = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "846e3209db07e62ab40640bb41d60d7b5d3784e9" }
+p3-matrix = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "846e3209db07e62ab40640bb41d60d7b5d3784e9" }
+p3-commit = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "846e3209db07e62ab40640bb41d60d7b5d3784e9" }
+p3-fri = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "846e3209db07e62ab40640bb41d60d7b5d3784e9" }
+p3-batch-stark = { git = "https://github.com/plowsof/pq-gpu-prover", rev = "846e3209db07e62ab40640bb41d60d7b5d3784e9" }
