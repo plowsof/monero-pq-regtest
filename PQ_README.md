@@ -21,12 +21,12 @@ For today's volume (about 42 transactions a block), with a PQ transaction of 1 i
 
 One proof for a whole day (720 blocks) has not been made with these proofs. Where the figures come from:
 [sizes](FCMP-PQ.md#sizes-and-chain-growth), [times](FCMP-PQ.md#measured-by-role-on-one-machine). The earlier version,
-with Poseidon2 proofs, was smaller: 269 KB a transaction ([BENCHMARKS.md](BENCHMARKS.md), kept as a record). The
+with Poseidon2 proofs, was smaller: 269 KB a transaction ([BENCHMARKS-POSEIDON2.md](BENCHMARKS-POSEIDON2.md), kept as a record). The
 recommendation for chain growth and relay: [RECOMMENDATION.md](RECOMMENDATION.md).
 
 hf16_pq specifies the migration; its payment protocol and proof system are still open, and the transfer proofs and
 the block and day proofs are this PoC's attempt at them (see
-[hf16_pq as written](BENCHMARKS.md#hf16_pq-as-written-and-what-this-poc-adds)). Every layer is proven to 128 bits, with
+[hf16_pq as written](BENCHMARKS-POSEIDON2.md#hf16_pq-as-written-and-what-this-poc-adds)). Every layer is proven to 128 bits, with
 a degree-8 extension field and 256-bit BLAKE2s digests ([soundness](FCMP-PQ.md#soundness-and-proving-cost)).
 
 **Proofs:** migrations and transfers are proved with our own Plonky3 STARKs over BLAKE2s, with hiding FRI, so they are
@@ -85,7 +85,7 @@ post-quantum.
   ViewAll, ViewReceived, FindReceived, AddrGen), Blake2b hashing, `xmrq` addresses with an AES-encrypted 16-byte
   index and a 128-bit checksum in base58, one X-Wing (ML-KEM-768 + X25519) ciphertext per transfer, view tags for a
   find-received server, and a change output in every transfer, found with the self key (it looks like any other
-  output). A 2-output transfer carries 1,158 bytes of notes. Where it differs from Jamtis and why: BENCHMARKS.md.
+  output). A 2-output transfer carries 1,158 bytes of notes. Where it differs from Jamtis and why: BENCHMARKS-POSEIDON2.md.
 - `pq-zk/program`: the SP1 guest, one program for migrations, batches and transfers.
 - Tools: `pq-wallet` (keys, scan, migrate, transfer), `pq-kem-bench` (the ML-KEM sizes compared), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
   `pq-exec witness.json` (cycles only), `pq-check witness.json` (native check, no SP1), `pq-keygen <scheme>`.

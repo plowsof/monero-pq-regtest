@@ -1,6 +1,6 @@
 # How the proof of concept got here
 
-The current comparison is in [BENCHMARKS.md](BENCHMARKS.md). This page keeps the earlier stages: SP1 proofs, the
+The current figures are in [BENCHMARKS.md](BENCHMARKS.md). This page keeps the earlier stages: SP1 proofs, the
 rounds of measurements, and the first estimates for one proof per block. Numbers here are as measured at the time
 (the dedicated STARK was then at 100 bits proven; it is now 128).
 
@@ -188,7 +188,7 @@ A transfer proof took 0.1 s on that box; SP1 migrations took as long as in round
 
 ## Degree 4 against degree 8
 
-Measured before the wider (12-element) digest; the final figures are in [BENCHMARKS.md](BENCHMARKS.md).
+Measured before the wider (12-element) digest; the final figures are in [BENCHMARKS-POSEIDON2.md](BENCHMARKS-POSEIDON2.md).
 
 The transaction proof at degree 8, measured ([p3-transfer-d8.txt](bench/results/p3-transfer-d8.txt), laptop, one
 thread, 1 in -> 2 out):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Charts for BENCHMARKS.md: Monero today against the two post-quantum designs, each at its best.
+"""Charts for BENCHMARKS-POSEIDON2.md: Monero today against the two post-quantum designs, each at its best.
 
   Monero today                      CLSAG ring signatures + Bulletproofs+, not post-quantum
   PQ, proof in every transaction    a zero-knowledge STARK (pq-zk/p3-transfer) in each transaction, kept on chain

@@ -413,8 +413,9 @@ namespace cryptonote
       command_line::get_arg(vm, arg_rpc_response_soft_limit)
     );
 
-    // STARK proofs of the PQ migration are megabytes; the PQ RPCs are on the unrestricted port only
-    m_net_server.get_config_object().m_max_content_length = restricted ? MAX_RPC_CONTENT_LENGTH : 64 * 1024 * 1024;
+    // STARK proofs of the PQ migration are megabytes (a Polyseed one 33.5 MB, 67 MB in hex); the PQ RPCs are on the
+    // unrestricted port only
+    m_net_server.get_config_object().m_max_content_length = restricted ? MAX_RPC_CONTENT_LENGTH : 128 * 1024 * 1024;
 
     if (store_ssl_key && inited)
     {

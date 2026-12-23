@@ -59,7 +59,7 @@ fn public_values(airs: &[MigrationAir]) -> Vec<Vec<F>> {
 }
 
 fn prover_data(config: &Config, log_blowup: usize, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
-    let budget = if log_blowup <= 4 { 7 } else { 15 };
+    let budget = crate::prover::lookup_budget(log_blowup);
     let budgets: Vec<usize> = airs.iter().map(|a| if matches!(a, MigrationAir::Pbkdf2(_)) { budget } else { 0 }).collect();
     ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, log_blowup).map_err(|e| format!("{e:?}"))
 }
@@ -231,12 +231,23 @@ fn polyseed_job(batch: &pq_relation::MigrationBatch) -> Option<pbkdf2::Job> {
     })
 }
 
+/// The settings a wallet proves `batch` with. A polyseed migration takes blowup 8, unless PQM_LOG_BLOWUP says
+/// otherwise: at 16 a segment of 500 rounds needs 10 GB of memory, at 8 about 5, in less time and with larger proofs.
+pub fn settings_for(batch: &pq_relation::MigrationBatch) -> Settings {
+    let s = Settings::default();
+    if polyseed_job(batch).is_some() && std::env::var("PQM_LOG_BLOWUP").is_err() {
+        return Settings { log_blowup: 3, ..s };
+    }
+    s
+}
+
 /// Proves `batch` with its polyseed derivation in segments of `piece` rounds: the segment proofs in order, then
-/// the migration proof, which proves the last rounds (at most `piece`). A batch with no polyseed migration, or a
-/// piece as long as the derivation, gives one migration proof and no segments.
+/// the migration proof, which proves only the last round: its other tables already take the most memory, so rounds
+/// there would raise the peak. A batch with no polyseed migration, or a piece as long as the derivation, gives one
+/// migration proof and no segments.
 pub fn prove_batch_in_segments(batch: &pq_relation::MigrationBatch, s: &Settings, piece: usize) -> Result<(Vec<Vec<u8>>, Vec<u8>), String> {
-    if piece == 0 {
-        return Err("a segment has at least one round".into());
+    if piece < 2 {
+        return Err("a segment has at least two rounds".into());
     }
     let Some(job) = polyseed_job(batch) else {
         return Ok((vec![], crate::prover::prove_migrations(batch, s)?));
@@ -245,7 +256,8 @@ pub fn prove_batch_in_segments(batch: &pq_relation::MigrationBatch, s: &Settings
     if piece >= rounds {
         return Ok((vec![], crate::prover::prove_migrations(batch, s)?));
     }
-    let tail_from = rounds - (rounds - 1) % piece;
+    // a segment between two others has at least two rounds, so one left over goes to the migration proof
+    let tail_from = if (rounds - 1) % piece == 1 { rounds - 1 } else { rounds };
     let mut rng = rand::rng();
     let mut segments = vec![];
     let mut start: Option<(pbkdf2::State, [u8; 32])> = None;

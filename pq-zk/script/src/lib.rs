@@ -160,12 +160,11 @@ fn prove_dedicated(t: &pq_relation::transfer::Transfer) -> Result<(Vec<u8>, Gues
 
 /// Migrations proved with our own STARK (BLAKE2s, 128 bits): one proof for the whole batch.
 fn prove_migrations(b: &pq_relation::MigrationBatch) -> Result<(Vec<u8>, GuestPublic, ProveStats), String> {
-    use pq_p3_migration::prover as mp;
     let public = pq_relation::guest(&GuestInput::MigrationBatch(b.clone())).map_err(|e| format!("the relation does not hold: {e}"))?;
-    let settings = mp::Settings::default();
+    let settings = pq_p3_migration::segment::settings_for(b);
     let mut stats = ProveStats::default();
     let start = std::time::Instant::now();
-    // a polyseed derivation in segments of PQ_POLYSEED_PIECE rounds (default 500: about 14 GB of memory), bundled
+    // a polyseed derivation in segments of PQ_POLYSEED_PIECE rounds (default 500: about 5 GB of memory), bundled
     let piece = std::env::var("PQ_POLYSEED_PIECE").ok().and_then(|v| v.parse().ok()).unwrap_or(500);
     let bytes = pq_p3_migration::segment::prove_any(b, &settings, piece)?;
     stats.prove_ms = start.elapsed().as_millis();

@@ -1,5 +1,5 @@
 //! The proof settings: BLAKE2s for every commitment and the transcript, 24 bits of grinding, challenges from the
-//! degree-8 extension of KoalaBear, hiding. The prover picks the blowup, 16, 32 or 64, and writes it in the proof: a
+//! degree-8 extension of KoalaBear, hiding. The prover picks the blowup, 8 to 64, and writes it in the proof: a
 //! larger one gives a smaller proof and needs more memory. The queries follow from the blowup and the grinding, so
 //! every choice keeps the same security.
 
@@ -32,18 +32,19 @@ pub type ChallengeMmcs = ExtensionMmcs<F, Challenge, Mmcs>;
 type Challenger = Blake2sChallenger<F>;
 pub type Config = StarkConfig<HidingFriPcs<F, Dft, Mmcs, ExtensionMmcs<F, Challenge, Mmcs>, StdRng>, Challenge, Challenger>;
 
-/// Bits of security the queries and grinding give together: 2 bits a query at blowup 16 (log2(blowup) / 2 in the
-/// proven list-decoding regime), plus the grinding bits.
+/// Bits of security the queries and grinding give together: 1.5 bits a query at blowup 8, 2 at 16 (log2(blowup) / 2
+/// in the proven list-decoding regime), plus the grinding bits.
 pub const SECURITY_BITS: usize = 131;
 
 fn env_in(name: &str, range: core::ops::RangeInclusive<usize>, default: usize) -> usize {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).filter(|v| range.contains(v)).unwrap_or(default)
 }
 
-/// The blowups (log2) a proof may use: 16, 32 and 64. A worst-case migration proof needs about 7, 14 and 28 GB.
-pub const LOG_BLOWUPS: core::ops::RangeInclusive<usize> = 4..=6;
+/// The blowups (log2) a proof may use: 8, 16, 32 and 64. A worst-case migration proof needs about 4, 7, 14 and 28 GB.
+pub const LOG_BLOWUPS: core::ops::RangeInclusive<usize> = 3..=6;
 
-/// log2 of the blowup the prover picks: 4 (16), so a machine with 8 GB can prove; PQM_LOG_BLOWUP picks 5 or 6.
+/// log2 of the blowup the prover picks: 4 (16), so a machine with 8 GB can prove; PQM_LOG_BLOWUP picks 3, 5 or 6. A
+/// polyseed migration in segments takes 3 (`segment::settings_for`).
 pub fn log_blowup() -> usize {
     env_in("PQM_LOG_BLOWUP", LOG_BLOWUPS, 4)
 }
@@ -54,7 +55,7 @@ pub fn pow_bits() -> usize {
     env_in("PQM_POW", 16..=30, 24)
 }
 
-/// The queries that keep `SECURITY_BITS` with this blowup and the grinding: 54, 43 and 36.
+/// The queries that keep `SECURITY_BITS` with this blowup and the grinding: 72, 54, 43 and 36.
 pub fn queries_for(log_blowup: usize) -> usize {
     (2 * (SECURITY_BITS - pow_bits())).div_ceil(log_blowup)
 }

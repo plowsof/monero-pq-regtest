@@ -1,0 +1,108 @@
+Rented box, 23 December 2026: AMD EPYC 7F52 (16 cores, 32 threads; the container may use 15.4 of them at once), 183 GB
+memory limit, no GPU used. Tests of pq-zk/p3-migration, each on 4 cores (8 threads, taskset). "Alone" runs had the
+box to themselves, so their times count; of the others only the peaks do. Peak is the maximum resident set size.
+
+New: the migration proof proves only the last PBKDF2 round (before: the last 500, one segment's worth), and blowup 8
+(72 queries, 24 bits of grinding, 131.2 bits proven by bench/soundness.py) next to 16 (54 queries, 131.4 bits).
+
+=== the whole migration, 10,000 rounds, alone (a_polyseed_migration_in_segments_full)
+-- before (master ad7c04823), blowup 16, segments of 500
+polyseed in segments of 500: 19 segments of Some(979514) bytes, migration proof 6113182 bytes, 24649034 bytes in all; proved in 260.101828757s, checked in 37.993408266s
+  peak 12.89 GB (12894740 kbytes), wall 298.25 s
+-- new default: blowup 8, segments of 500
+polyseed at blowup 8, in segments of 500: 20 segments of Some(1183224) bytes, migration proof 9266440 bytes, 33506456 bytes in all; proved in 177.038034258s, checked in 37.699302395s
+  peak 5.26 GB (5261996 kbytes), wall 214.89 s
+
+=== the whole migration, side by side with others
+polyseed at blowup 8, in segments of 1000: 10 segments of Some(1213176) bytes, migration proof 9262600 bytes, 21677736 bytes in all; proved in 195.391382089s, checked in 22.068641213s
+  peak 9.14 GB (9136392 kbytes), wall 217.60 s
+polyseed at blowup 16, in segments of 250: 40 segments of Some(983866) bytes, migration proof 6106524 bytes, 45291040 bytes in all; proved in 456.985784572s, checked in 76.472154599s
+  peak 7.22 GB (7221836 kbytes), wall 533.61 s
+
+=== one part at a time, three side by side (one_part_of_a_polyseed_migration)
+migration proof, blowup 16: 6106876 bytes, proved in 14.027294712s
+  peak 6.62 GB (6622400 kbytes), wall 14.11 s
+segment of 500 rounds, blowup 16: 980506 bytes, proved in 15.125270988s
+  peak 10.00 GB (10002008 kbytes), wall 15.17 s
+segment of 250 rounds, blowup 16: 984248 bytes, proved in 12.266068206s
+  peak 6.93 GB (6932356 kbytes), wall 12.33 s
+migration proof, blowup 8: 9257704 bytes, proved in 10.482078935s
+  peak 3.76 GB (3759132 kbytes), wall 10.58 s
+segment of 500 rounds, blowup 8: 1207592 bytes, proved in 10.568763424s
+  peak 5.19 GB (5190572 kbytes), wall 10.63 s
+segment of 1000 rounds, blowup 8: 1239208 bytes, proved in 14.753522174s
+  peak 9.00 GB (8995768 kbytes), wall 14.81 s
+
+=== other wallets at blowup 8 (PQM_LOG_BLOWUP=3), two or three side by side
+-- spend
+blowup 2^3: 8758850 bytes, proved in 8.234213726s
+  peak 3.14 GB (3141604 kbytes), wall 10.61 s
+-- view
+path 1: 8754594 bytes, proved in 10.239943352s
+  peak 3.72 GB (3719716 kbytes), wall 12.60 s
+-- ledger-mymonero
+path 2, ledger, subaddress: 8743202 bytes, proved in 10.298671431s
+path 2, mymonero: 8757090 bytes, proved in 8.288436114s
+  peak 3.63 GB (3628868 kbytes), wall 23.25 s
+-- trezor
+path 2, trezor: 9197779 bytes, proved in 10.041034222s
+  peak 3.76 GB (3755452 kbytes), wall 12.44 s
+-- cake
+path 2, cake: 12104888 bytes, proved in 8.977480605s
+  peak 3.91 GB (3908872 kbytes), wall 11.42 s
+
+=== one segment of 500 rounds folded, whole box (outer proof: the Poseidon2 benchmark configuration)
+1 segment proof(s) of 500 rounds, 970232 bytes in all (proved in 8.434461416s), 5 tables in all, 54 queries at blowup 2^4: circuit built in 7.033910764s, ran in 461.7182ms; 11394 sibling digests, 24442 BLAKE2s compressions
+outer proof (koala_bear benchmark): prepared in 2.896709952s, proved in 11.129811072s, checked in 38.085137ms, 1641999 bytes; statement 16 values
+  peak 10.54 GB (10539884 kbytes), wall 34.46 s
+1 segment proof(s) of 500 rounds, 1190328 bytes in all (proved in 5.912596291s), 5 tables in all, 72 queries at blowup 2^3: circuit built in 7.947593888s, ran in 538.96448ms; 14256 sibling digests, 30571 BLAKE2s compressions
+outer proof (koala_bear benchmark): prepared in 3.47717969s, proved in 19.038014089s, checked in 39.284649ms, 1696188 bytes; statement 16 values
+  peak 15.47 GB (15466092 kbytes), wall 41.08 s
+
+=== one migration proof (spend key) checked in the folding circuit, not proved, side by side
+1 migration proof(s) of 5705294 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 47.787980516s, ran in 2.512590403s; 11556 sibling digests, 98759 BLAKE2s compressions
+1 migration proof(s) of 8757986 bytes, 11 tables in all, 72 queries at blowup 2^3: circuit built in 65.911050873s, ran in 3.527556676s; 14472 sibling digests, 149322 BLAKE2s compressions
+
+=== the test suite of pq-zk/p3-migration with the change
+test result: ok. 23 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 220.61s
+
+=== the full regtest test (tests/pq_migration/zk-e2e.sh) with the change, whole box, block tools included: exit 0
+ok: regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme
+ok: transparent pq_migrate refused (--pq-require-zk)
+ok: every seed scheme of equation 8 holds in the guest
+ok: path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK
+ok: path 3: polyseed (PBKDF2-HMAC-SHA256) and cake (secp256k1) seeds migrated by STARK
+ok: paths 2 and 1: waiting, then migrated after the delay
+ok: 8 legacy outputs migrated by one STARK
+ok: legacy spend of migrated outputs rejected
+ok: PQ transfer 1: Alice paid Bob 4 XMR; both wallets found their outputs by the notes
+ok: PQ transfer 2: Bob paid Alice 1 XMR
+ok: the same transfer again: refused (a key image is used already: 9a3ba63d5bd...)
+ok: rollback of the last PQ merge: transfer 2 undone, the wallet rescans
+ok: the transfer with a changed note: refused
+ok: transfer 2 submitted again after the rollback: accepted
+ok: one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs
+ok: the aggregate again: refused; after a rollback, a changed note refuses only that transfer; the rest stands
+ok: one block proof for 2 dedicated transfers (1833462 bytes, folded in 19033 ms): accepted, checked by monerod in 49 ms; replay refused
+ok: pruning: a block proof (1830393 bytes) covers 2 transfers merged alone; their own proofs (398236 + 396764 bytes) left the log; the same cover again and a transfer proof as a cover refused
+ok: restart: 16 migrations, 8 transfers (2 of them covered by a block proof), an aggregate and rollbacks replayed; every proof verified again in 33082 ms
+Elapsed (wall clock) time (h:mm:ss or m:ss): 14:17.70
+Maximum resident set size (kbytes): 28222276
+
+PQ proof of concept, migration proofs: dedicated, 2026-12-23, 32 CPUs, 251 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB proof (zstd)    raw bytes
+path 3 seed, polyseed, coinbase (execute only)   14423908     16112         -        -            -            -
+path 3 seed, cake, coinbase (execute only)       657589     15262         -        -            -            -
+path 3 seed, trezor, coinbase (execute only)     632133     15348         -        -            -            -
+path 3 seed, mymonero, coinbase (execute only)     619318     15391         -        -            -            -
+path 3 seed, ledger, coinbase (execute only)     619145     14952         -        -            -            -
+path 3 seed (default wallet), RingCT, 2 in one proof          0         -       8.8      8.6      5730365      5730365
+path 3 seed, polyseed, coinbase, 1 in one proof          0         -     104.1      4.9     33503920     33503920
+path 3 seed, cake, coinbase, 1 in one proof           0         -       7.3      6.6      7784784      7784784
+path 2 spend + view key, 1 in one proof               0         -       6.9      6.3      5701198      5701198
+path 1 spend key, 1 in one proof                      0         -       6.3      5.3      5711214      5711214
+path 2 spend + view key, 8 in one proof               0         -      20.8     22.8      5753037      5753037
+PQ transfer, 1 in -> 2 out                            0         -       0.5      0.5       401244       401244
+PQ transfer, 1 in -> 2 out                            0         -       0.4      0.5       397596       397596
+aggregate: 2 transfers + 1 migration proof      1456577         -     108.4     25.7       780006      1273351
