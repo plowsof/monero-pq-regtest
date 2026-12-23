@@ -9,13 +9,17 @@ You prove once that the old coins are yours, without showing your keys or which 
 
 | your wallet | when it takes effect | time | memory | proof | old seed against a quantum computer |
 |---|---|---|---|---|---|
-| **monero-wallet-cli, GUI, RPC** (25 words) | after a wait, 2 years by default | 11-12 s | 5.4-6.6 GB | 5.7 MB | no protection |
+| **monero-wallet-cli, GUI, RPC** (25 words) | after a wait, not decided (see below) | 11-12 s | 5.4-6.6 GB | 5.7 MB | no protection |
 | **Polyseed** (Feather, 16 words) | straight away | 3 min | 5.3 GB | 33.5 MB | at most 89 bits |
 | **Cake** (BIP39) | straight away | 12 s | 6.9 GB | 7.8 MB | at most 128 bits; 12 words: 76 |
 | **Trezor** | straight away | 12 s | 6.6 GB | 6.1 MB | at most 128 bits; 12 words: 76 |
 | **Ledger** (24 words) | straight away | 13 s | 6.7 GB | 5.7 MB | at most 128 bits |
 | **MyMonero** (13 words) | straight away | 11 s | up to 6.7 GB | 5.7 MB | at most 64 bits |
 
+- **The wait is not a Monero rule.** Nobody has agreed on one. This proof of concept uses 2 years because
+  [the code it follows](https://github.com/perfect-daemon/monero-enhanced/blob/be3ec962bccce463e29bb8afbce33f3fc19ed8fad345dabcf972006792b8d1a8/hf16_pq/pq_hf16.hpp#L739-L740)
+  does. The 25 words are the spend key itself, which a quantum computer could find, so they cannot prove who the owner is.
+- To avoid the wait, send the coins to a wallet with one of the other seeds before migrating.
 - One output, on 4 cores of a server CPU, no graphics card. A 2019 laptop took 34 s for a 25-word wallet's proof.
 - 8 GB of RAM should be enough, but no 8 GB computer was tried, and 6-7 GB is tight on one. A setting
   (`PQM_LOG_BLOWUP=3`) brings them to 3.1-3.9 GB, with proofs of 8.7-12.1 MB. Polyseed's 5.3 GB is with it already.

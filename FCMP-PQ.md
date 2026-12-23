@@ -241,8 +241,16 @@ sets the rules, and has two routes:
 
 - **By seed: straight away.** The proof covers how the seed becomes the spend key. That step has to be a hash, which
   a quantum computer cannot undo, so knowing the seed proves ownership even after it has found the spend key.
-- **By keys: after a wait** (`--pq-migration-delay`, 2 years by default). A quantum computer could find these keys,
-  so the new output appears only after the wait, and a migration of the same output by seed takes its place.
+- **By keys: after a wait** (`--pq-migration-delay`). A quantum computer could find these keys, so the new output
+  appears only after the wait, and a migration of the same output by seed takes its place.
+
+**The length of the wait is not a Monero rule, and nobody has agreed on one.** The default here is 2 years because
+[hf16_pq's code](https://github.com/perfect-daemon/monero-enhanced/blob/be3ec962bccce463e29bb8afbce33f3fc19ed8fad345dabcf972006792b8d1a8/hf16_pq/pq_hf16.hpp#L739-L740)
+has that number; it gives no reason for it. During the wait the old output cannot be spent either. That part is ours,
+in monerod: otherwise it could be spent the old way and still appear as a new output later.
+
+The wait does not help the released wallets' 25 words: they have no seed route to step in with. Their owners can
+avoid it by sending their coins to a wallet with another kind of seed (Polyseed, for example) before migrating.
 
 | wallet | route | seed's strength against a quantum computer | proof | time | peak RAM | computer |
 |---|---|---|---|---|---|---|
@@ -296,6 +304,16 @@ perfect-daemon's hf16_pq. They cover different outputs, and Monero could need bo
   step in; there is no date after which these routes close.
 - **The payment side** asks a turnstile only for an owner commitment, an amount commitment and a note, so another one
   should fit in front of it. Not tried.
+
+**Proposals being discussed now** are for a different step, from today's outputs to FCMP++ on larger curves
+([research-lab #170](https://github.com/monero-project/research-lab/issues/170)), which is not post-quantum. The
+question is the same, though: how to count what goes through, and whether the gate ever closes. As of 23 December 2026
+nothing is decided.
+
+- [jeffro256's](https://gist.github.com/jeffro256/7180bc3362cccf9ba7f21e4680e1326f): migrations show their amounts,
+  and nodes keep a running total and refuse blocks that take it over the supply. No end date.
+- [tevador's](https://gist.github.com/tevador/779adf19044683ab610393fd0c06cc5a): the same kind of cap, with a way to
+  split coins into round amounts for privacy. It needs no deadline, but one could be set.
 
 ## Soundness and proving cost
 
