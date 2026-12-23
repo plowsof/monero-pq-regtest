@@ -1267,6 +1267,36 @@ fn a_polyseed_migration_folds_with_its_segments() {
     fold_in_a_recursion_circuit(&what, &inner, lb, s.queries_at(lb));
 }
 
+/// PQM_GPU=rebuild (with the gpu feature) makes the folded proof on the card, its BLAKE2s table rebuilt there from its
+/// inputs whenever read; PQM_GPU=rebuild-check also has the CPU compute the card's quotients and compare. Set after the
+/// proofs to fold are made: those stay on the CPU.
+fn gpu_on() {
+    #[cfg(feature = "gpu")]
+    if let Ok(v) = std::env::var("PQM_GPU") {
+        assert!(v == "rebuild" || v == "rebuild-check", "PQM_GPU is rebuild or rebuild-check");
+        pq_gpu_prover::enable_rebuild_mode();
+        p3_circuit_prover::batch_stark_prover::set_blake2s_bus_trace(pq_gpu_prover::rebuild_min_rows());
+        pq_gpu_prover::check_device_quotients(v == "rebuild-check");
+        println!("the folded proof through pq-gpu-prover, on the GPU: {}", pq_gpu_prover::is_gpu());
+    }
+}
+
+fn gpu_report() {
+    #[cfg(feature = "gpu")]
+    if std::env::var("PQM_GPU").is_ok() {
+        let [commits, declined, downloads, _, peak] = pq_gpu_prover::resident_stats();
+        let (rebuilt, passes, seconds) = pq_gpu_prover::rebuild_stats();
+        println!(
+            "pq-gpu-prover: {commits} commits kept on the card ({declined} declined, {} matrices in host memory, peak \
+             {:.1} GB on the card), {downloads} matrices copied back; {rebuilt} BLAKE2s tables rebuilt from inputs, \
+             {passes} passes over them ({seconds:.2} s); {} quotients equal to the CPU's",
+            pq_gpu_prover::host_backed_mats(),
+            peak as f64 / 1e9,
+            pq_gpu_prover::quotients_checked()
+        );
+    }
+}
+
 /// One inner proof for a recursion circuit, taken apart: a migration proof or a polyseed segment proof.
 struct Inner<'a> {
     airs: &'a [crate::prover::MigrationAir],
@@ -1496,6 +1526,9 @@ fn fold_in_a_recursion_circuit(what: &str, inner: &[Inner], lb: usize, queries: 
                 let lanes = |name: &str, default: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
                 // the statement table has one row; FRI needs more than 2^log_final_poly_len
                 let packing = p3_circuit_prover::TablePacking::new(lanes("PQM_PUBLIC_LANES", 8), lanes("PQM_ALU_LANES", 14))
+                    // PQM_HORNER: steps of a sum chain in one row. Chains fill only the first lane, and a migration
+                    // proof's are long (its tables are wide): at 2 they alone keep the ALU table at 2^20 rows
+                    .with_horner_pack_k(lanes("PQM_HORNER", 2))
                     .with_npo_min_height(NpoTypeId::statement(), 32);
                 let mut prover = BatchStarkProver::new($cfg).with_table_packing(packing);
                 prover.register_table_prover(Box::new(Blake2sCompressProver::<8>));
@@ -1524,7 +1557,9 @@ fn fold_in_a_recursion_circuit(what: &str, inner: &[Inner], lb: usize, queries: 
             }};
         }
         if std::env::var("PQM_OUTER").as_deref() == Ok("blake2s") {
+            gpu_on();
             prove_outer!("blake2s", crate::config::OuterConfig, crate::config::outer_config());
+            gpu_report();
         } else {
             prove_outer!("koala_bear benchmark", config::KoalaBearConfig, config::koala_bear());
         }

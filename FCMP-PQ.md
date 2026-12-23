@@ -1,6 +1,6 @@
 # FCMP-PQ: a regtest proof of concept of the #167 sketch
 
-22 December 2026. Latest changes: [What changed since 19 December](#what-changed-since-19-december); next steps: [Roadmap](#roadmap).
+23 December 2026. Latest changes: [What changed since 19 December](#what-changed-since-19-december); next steps: [Roadmap](#roadmap).
 
 ## In short
 
@@ -14,6 +14,8 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
 - **Notes:** X-Wing (ML-KEM-768 + X25519), laid out as in Jamtis-383 wherever a KEM allows.
 - **Migration:** our own BLAKE2s STARK proves that a legacy output is yours (every seed scheme, view and spend keys)
   and moves it into the PQ tree. It replaced SP1 on 20 December, so no proof monerod checks has Poseidon in it.
+  What each wallet needs: [Migrating a wallet](#migrating-a-wallet). A 25-word seed of today's Monero wallets cannot
+  take the seed route.
 - **Chain bloat:** a block's transaction proofs fold into one recursive STARK, BLAKE2s inside and out: a
   block's 42 transaction proofs (16.7 MB) become one proof of 1.27-1.63 MB folded as a tree, or 4.99 MB in one
   circuit (see [Recursion](#recursion-with-blake2s)). Monerod checks
@@ -53,6 +55,13 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 
 ## What changed since 19 December
 
+- **Migrations measured by wallet** (23 December): on 4 cores every kind takes 11-13 s and under 7 GB, except
+  Polyseed, 261 s and 13.0 GB ([Migrating a wallet](#migrating-a-wallet)).
+- **Folding migrations on a GPU** (23 December): a whole Polyseed migration in 29.0 s and 99 GB against 101.5 s and
+  276 GB on the CPU; eight spend-key migrations in 48.7 s and 183 GB against 126.3 s and 371 GB
+  ([migrations on a GPU](#migrations-on-a-gpu)).
+- **Less memory without a GPU** (23 December): a 42-transaction block proof needs 206 GiB instead of 241 in the same
+  time, or 103 GiB as two halves and a fold, in 135 s instead of 99 ([less memory](#less-memory-on-a-cpu)).
 - **Block and day proofs on a GPU** (22 December). [pq-gpu-prover](https://github.com/plowsof/pq-gpu-prover) (our
   CUDA code, MIT) proves the 42-transaction block in 32.5 s on an RTX 3090, against 95.7 s on a 24-core CPU, in a
   third of the memory. 71 transactions in one proof take 40.2 s (CPU: 111.1 s), and 142, as two proofs folded into
@@ -185,6 +194,42 @@ links of 20 Mbit/s with 20 to 150 ms latency. The v2 figure is close to transact
 they move the push copy count and the times. Not simulated: v2's re-request after a 30 s timeout, and the extra load
 on reachable nodes, which have about three times the peers.
 
+## Migrating a wallet
+
+Migrating means proving that you own your old outputs, so that they move to the PQ tree and cannot be spent the old
+way again. The proof shows neither your keys nor which output it is. [hf16_pq](https://github.com/perfect-daemon/monero-enhanced/tree/master/hf16_pq)
+sets the rules, and has two routes:
+
+- **By seed: straight away.** The proof covers how the seed becomes the spend key. That step has to be a hash, which
+  a quantum computer cannot undo, so knowing the seed proves ownership even after it has found the spend key.
+- **By keys: after a wait** (`--pq-migration-delay`, 2 years by default). A quantum computer could find these keys,
+  so the new output appears only after the wait, and a migration of the same output by seed takes its place.
+
+| wallet | route | seed's strength against a quantum computer | proof | time | peak RAM | computer |
+|---|---|---|---|---|---|---|
+| **monero-wallet-cli, GUI and RPC, as released** (25 words) | keys | none: the words are the spend key itself | 5.7 MB | 10.7-12.0 s | 5.4-6.6 GB | 8 GB |
+| **Polyseed** (Feather, 16 words) | seed | at most 89 bits | 24.6 MB (20 proofs) | 261 s | 13.0 GB | 16 GB |
+| **Cake** (BIP39) | seed | 24 words: at most 128 bits; 12 words: 76 | 7.8 MB | 12.4 s | 6.9 GB | 8 GB |
+| **Trezor** | seed | 24 words: at most 128 bits; 12 words: 76 | 6.1 MB | 12.2 s | 6.6 GB | 8 GB |
+| **Ledger** (24 words) | seed | at most 128 bits | 5.7 MB | 12.9 s | 6.7 GB | 8 GB |
+| **MyMonero** (13 words) | seed | at most 64 bits | 5.7 MB | 11.2 s | up to 6.7 GB (run with Ledger's) | 8 GB |
+| **this PoC's wallet** (25 words, hashed) | seed | at most 128 bits | the same steps as Ledger's | | | 8 GB |
+
+The strengths are from perfect-daemon's [specification](src/pq_migration/MIGRATION_PROOF.md), which lists more seed
+lengths. One output, on 4 cores (8 threads) of an EPYC 7443, 23 December 2026 ([migration-types.txt](bench/results/migration-types.txt)).
+No GPU is used. "Computer" is the RAM to have, with room for the system; no 8 GB or 16 GB machine was tried, and
+phones were not. On a 2019 laptop (2 threads) the spend-key proof took 34 s.
+
+- **More outputs** share one proof, up to 64, at the same size but with more RAM: 8 outputs by keys took 23 GB. With
+  little RAM, prove them one at a time.
+- **Polyseed is the heavy one** because its 10,000 PBKDF2 rounds are in the proof, cut into segments that are proved
+  one after another. The table has the wallet's 500 rounds a segment; at 250 it took 386 s and 10.0 GB, for 44.4 MB of
+  proofs, still too much for 8 GB.
+- **Hardware wallets:** the proof needs the seed's bytes on the computer that makes it. Having the device make it, or
+  hand them over, is not built.
+- **Folding is not the wallet's job.** Whoever builds the block folds migration proofs into one smaller proof, which
+  takes a big machine ([migrations on a GPU](#migrations-on-a-gpu)). monerod does not take folded migrations yet.
+
 ## Soundness and proving cost
 
 Every layer is proven to at least 128 bits. The block-proof figures below are from the Poseidon2 version, which
@@ -198,7 +243,7 @@ unless marked laptop (Intel i5-10210U from 2019, 2 threads).
 | transfer, 1 in, 2 out | 397-400 KB | 0.3-0.4 s; laptop 1.7 s (best of 3) | 0.5 GB | 11-14 ms |
 | migration, spend key or view key, 1 output | 5.7 MB | 6.2-6.5 s; laptop 34 s | 5.3-6.3 GB | 2.3 s |
 | migration, 8 outputs in one proof | 5.8 MB | 17.8 s | 23 GB | 2.6 s |
-| migration from a seed (default wallet, 2 outputs) | 5.7 MB | 8.2 s | 8.7 GB | |
+| migration from a seed (this PoC's 25-word seed, 2 outputs) | 5.7 MB | 8.2 s | 8.7 GB | |
 | migration from a Cake seed (BIP39) | 7.8 MB | 6.7 s | 6.6 GB | |
 | migration from a Polyseed, 20 proofs (19 segments of 500 rounds + the migration) | 24.6 MB | 132 s | 13.0 GB | 20 s |
 | migration from a Polyseed, one proof | 6.6 MB | 71.5 s | 158 GB | |
@@ -219,6 +264,19 @@ Polyseed by segment length ([polyseed-segments.txt](bench/results/polyseed-segme
 
 A segment proof is about 1 MB at any length, the fixed cost of a STARK at 128 bits. Below 500 rounds the migration
 proof itself sets the peak.
+
+Longer segments, on an EPYC 7443, four runs side by side on 11 threads each, so their times compare only with each
+other ([migration-types.txt](bench/results/migration-types.txt)):
+
+| rounds a segment | segments | all proofs | prove | check | peak RAM |
+|---|---|---|---|---|---|
+| 500 | 19 | 24.6 MB | 185 s | 43.8 s | 13.1 GB |
+| **2,000** | 4 | 10.3 MB | 112 s | 11.5 s | **34.9 GB** |
+| 2,500 | 3 | 9.3 MB | 144 s | 9.9 s | 63.6 GB |
+| 4,000 | 2 | 8.3 MB | 103 s | 7.3 s | 60.7 GB |
+
+A round is 128 rows of the SHA-256 table, whose height is a power of two: 500, 2,000 and 4,000 rounds fill 98% of
+theirs, 2,500 only 61%. So 2,000 needs about half the RAM of 2,500 and is faster.
 
 ### What is used
 
@@ -351,7 +409,7 @@ Measured on 32 threads ([recursion-migration.txt](bench/results/recursion-migrat
 | 1 migration proof | 5.71 MB | 8 | 15.7 + 35.6 s | 14 ms | 1,578,256 B | 121 GB | 4,911,287 B, 104 GB |
 | 1 Polyseed segment proof (500 rounds) | 960 KB | 8 | 2.4 + 8.8 s | 13 ms | 1,523,594 B | 30 GB | not run |
 | 9 Polyseed segment proofs (1000 rounds each) | 8.97 MB | 2 | 26.4 + 73.9 s | 33 ms | 4,914,870 B | 126 GB | not run |
-| a Polyseed migration: 19 segments of 500 rounds (the wallet's default) + its migration proof | 24.6 MB | 2 | 90.1 + 273.8 s (another box: 54 older CPUs) | 67 ms | 5,275,196 B | 276 GB | not run |
+| a Polyseed migration: 19 segments of 500 rounds (the wallet's default) + its migration proof | 24.6 MB | 2 | 90.1 + 273.8 s (another box: 54 older CPUs; [101.5 s](#migrations-on-a-gpu) on an EPYC 7443, 29.0 s with a GPU) | 67 ms | 5,275,196 B | 276 GB | not run |
 | a Polyseed migration: 9 segments of 1000 rounds + its migration proof | 15.1 MB | 2 | 44.2 + 83.2 s | 32 ms | 4,991,705 B | 164 GB | not run |
 | a Polyseed migration: 3 segments of 2500 rounds + its migration proof | 9.31 MB | 4 | 27.0 + 49.3 s | 21 ms | 2,652,147 B | 137 GB | not run |
 | 1 transaction proof | 396 KB | 8 | 1.2 + 4.5 s | 12 ms | 1,487,227 B | 15 GB | 4,847,379 B, 13 GB |
@@ -471,8 +529,11 @@ were on another box of the same type, except the one of 71 transactions, which w
   need no more than 71. The card's own 24 GB is not counted.
 - At 142 transactions a block the proof is 43 KB a transaction, against 119 KB at 42.
 - These are runs of the recursion tests (tests/recursion.rs, `PQT_GPU=rebuild`), whose circuit packs 28 arithmetic
-  operations a row (48 at 71 and 142). **`pq-block-aggregate` packs 14 and does not get these times yet:** its
-  8-transaction block took 27.5 s with the card and 16.4 s without.
+  operations a row (48 at 71 and 142).
+- `pq-block-aggregate` packs 28 too since 23 December (14 before), and gets the same: 42 transactions in 32.3 s and
+  79 GiB with the card, 98.9 s and 241 GiB without. For 8 transactions, at its blowup of 8, the card went from 33.3 s
+  and 129 GiB to 11.5 s and 38 GiB; the CPU's 22.4 s and 112 GiB stayed, and the proof grew from 1.56 to 1.89 MB
+  ([block-tool-packing.txt](bench/results/block-tool-packing.txt)).
 
 The block's BLAKE2s table is 66 GB, 132 GB extended, and is never held whole, on the card or off it: the circuit
 hands over 16 of its 1,968 columns (0.5 GB), and the card rebuilds the rest, a slice of columns at a time, whenever
@@ -481,6 +542,49 @@ the prover reads the table. For a table of this size its commitment and opening 
 CPU's. Of the 32.5 s, 10.5 s are the quotients, 7.8 s committing the tables, 6.1 s the openings and 4.2 s FRI. Every
 number, and the logs: [results.md](https://github.com/plowsof/pq-gpu-prover/blob/main/docs/results.md),
 [block-rebuild-3090.txt](https://github.com/plowsof/pq-gpu-prover/blob/main/bench/block-rebuild-3090.txt).
+
+#### Migrations on a GPU
+
+Folding migration proofs, 23 December 2026, same type of box, RTX 3090 at 225 W unless marked
+([migration-fold-gpu.txt](bench/results/migration-fold-gpu.txt)). GB here is 10^9 bytes, as in the tables of
+[Recursion](#recursion-with-blake2s).
+
+| what is folded | outer blowup | CPU | GPU | peak RAM, CPU | peak RAM, GPU | folded proof |
+|---|---|---|---|---|---|---|
+| 1 spend-key migration (5.7 MB) | 8 | 23.0 s | **11.6 s** | 122 GB | **44 GB** | 1.94 MB |
+| 8 spend-key migrations (45.7 MB) | 2 | 126.3 s | **48.7 s** | 371 GB | **183 GB** | 5.45 MB |
+| a Polyseed migration, 19 segments of 500 rounds and its migration proof (24.6 MB) | 2 | 101.5 s | **29.0 s** (300 W) | 276 GB | **99 GB** | 5.28 MB |
+
+- The times are for proving alone. Building and preparing the circuit comes on top, on the CPU: 48 s for one
+  migration, 436 s for eight, 277 s for the Polyseed one.
+- **Long sums need more steps a row.** The card rebuilds the BLAKE2s table only while it is the tallest. A migration
+  proof's wide tables make long sums, which the arithmetic table takes in one lane, 2 steps a row by default. That
+  made it as tall: one migration then took 39.8 s and 162 GB with the card, and eight ran out of memory at 503 GB. At
+  4 steps a row for one migration and 8 for eight (`PQM_HORNER`), it is half as tall.
+- On a CPU the setting does not help a single migration: 14 operations and 2 steps a row take 23.2 s and 121 GB, with
+  a smaller proof (1.57 MB). For eight, at 32 operations a row, it went from 166.7 s and 459 GB to 126.3 s and 371 GB.
+
+#### Less memory on a CPU
+
+Without a card, 23 December 2026, EPYC 7443, 23 threads ([cpu-memory.txt](bench/results/cpu-memory.txt)):
+
+| block proof | peak RAM | proved in | proof |
+|---|---|---|---|
+| 42 transactions, as before | 241 GiB | 98.9 s | 4.99 MB |
+| 42, the BLAKE2s table made once | **206 GiB** | 98.2 s | 4.98 MB |
+| 42, as two proofs of 21 and a fold, the table made once | **103 GiB** | 135.2 s | 4.92 MB |
+| 71, as before (another box of the same type) | 313 GiB | 111.1 s | 6.14 MB |
+| 71, the table made once | **252 GiB** | 112.1 s | 6.13 MB |
+
+- **The table made once** is what `pq-block-aggregate` now does without a card. The circuit hands over 16 of the
+  table's 1,968 columns and the rest are made where the table is committed, so it is not held as the trace as well.
+  The proofs are the same kind and size, and the time does not change. `PQ_WHOLE_TRACE=1` turns it off.
+- **Splitting** needs no new proof system, but only the recursion test does it so far (`PQT_BLOCKS=2 PQT_TRANSFERS=21
+  PQT_DAY_LOG_BLOWUP=1 PQT_ALU_LANES=28 PQT_TABLE_ONCE=1`): `pq-block-aggregate` does not split a block into a fold, and monerod does not take one.
+- **Never extending the table whole** on a CPU, as the card does, saves more in one proof but was far too slow: 8
+  transactions took 24.0 GiB and 127 s with the card's code built for the CPU, against 39.5 GiB and 9.7 s as before.
+
+#### Earlier GPU runs
 
 An earlier version, which sent the whole table through the card in slices, took 70.0 s on an RTX 5080 against 136.6
 s on its box's 48 threads. It also made day proofs, of block proofs that cover one transaction each: 23.4 s against
@@ -523,8 +627,8 @@ In order:
    fewer cells to transform, which is what the DFTs cost: fewer BLAKE2s compressions for each transaction proof
    checked (fewer queries in the transaction proofs, narrower rows); then a narrower BLAKE2s table for a smaller
    block proof. On a GPU proving takes a third of the CPU's time ([on a GPU](#on-a-gpu)); what stays on the CPU
-   there is the arithmetic table's constraints and building the traces. `pq-block-aggregate` does not reach those
-   times yet: its circuit has to pack more arithmetic operations a row, which changes the verifier pins.
+   there is the arithmetic table's constraints and building the traces. For less memory on a CPU:
+   `pq-block-aggregate` splitting a block and folding the halves ([less memory](#less-memory-on-a-cpu)).
 2. **Recursion:** a whole day (720 blocks) folded as a tree of block proofs (the tree code is built and measured on 42
    transaction proofs; 8 block proofs in one circuit took 255 GB);
    monerod keeping block proofs in place of transaction proofs (block proofs through monerod are built and
@@ -533,7 +637,9 @@ In order:
    second, smaller outer layer is not tried.
 4. **Benchmarks by role:** done for the wallet, the node and the prover ([above](#measured-by-role-on-one-machine)); relay
    traffic is still the simulation.
-5. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
+5. **Polyseed migrations on an 8 GB computer:** 13.0 GB now, 10.0 GB at best by shorter segments, where the migration
+   proof itself is what is left. A smaller blowup for these proofs is not tried: less memory, more bytes.
+6. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
    spend authorization and multisig in the STARK; a bridge from FCMP++ on 383-bit curves (for the case where it forks
    first; see question 6).
 

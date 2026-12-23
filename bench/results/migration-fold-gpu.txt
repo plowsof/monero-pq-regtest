@@ -1,0 +1,156 @@
+Rented box, 23 December 2026: AMD EPYC 7443 (24 cores, 48 threads), 503 GB of RAM, NVIDIA RTX 3090.
+Migration proofs folded in the BLAKE2s recursion circuit and the circuit's run proved, on the CPU (23 threads) and
+with pq-gpu-prover (PQM_GPU=rebuild). The card's limit was 300 W up to 01:56 and 225 W from 02:00. PQM_HORNER is the
+steps of a sum in one row (2 unless given), PQM_ALU_LANES the operations a row. Exit 137 is out of memory.
+
+=== 01:31:19 check: polyseed_segments_fold_in_a_recursion_circuit PQM_SEGMENTS=1 PQM_PIECE=500 PQM_OUTER_LOG_BLOWUP=1 PQM_ALU_LANES=28 PQM_GPU=rebuild-check P3GPU_REBUILD_MIN_ROWS=0
+power limit 300.00 W, 2100 MHz
+exit 0
+1 segment proof(s) of 500 rounds, 974424 bytes in all (proved in 7.12558912s), 5 tables in all, 54 queries at blowup 2^4: circuit built in 6.221981681s, ran in 173.135295ms; 11394 sibling digests, 24442 BLAKE2s compressions
+the folded proof through pq-gpu-prover, on the GPU: true
+circuit tables: witness 3557083, const 1504, public 462, alu 2671415 rows
+2026-12-23T01:31:40.067468Z  INFO table_rows: const 1504, public 462, alu ops 2671415; non-primitive (rows, lanes) [(24442, 1), (4155, 1), (1, 1)]; padded (height x width) [(2048, 8), (64, 64), (131072, 920), (262144, 16), (8192, 8), (32, 16)]
+pq-gpu-prover: the quotient's 25 programs: 25 compiled, 0 loaded, in 113.1 s on 25 threads
+outer proof (blake2s): prepared in 1.626059712s, proved in 116.691230188s, checked in 36.369152ms, 4626070 bytes; statement 16 values
+pq-gpu-prover: 4 commits kept on the card (0 declined, 0 matrices in host memory, peak 2.1 GB on the card), 18 matrices copied back; 1 BLAKE2s tables rebuilt from inputs, 6 passes over them (1.56 s); 5 quotients equal to the CPU's
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 2:18.29
+  Maximum resident set size (kbytes): 25818804
+
+=== 01:33:38 poly-gpu: a_polyseed_migration_folds_with_its_segments PQM_PIECE=500 PQM_OUTER_LOG_BLOWUP=1 PQM_ALU_LANES=32 PQM_GPU=rebuild
+power limit 300.00 W, 2100 MHz
+exit 0
+a Polyseed migration: 19 segment proof(s) of 500 rounds and a migration proof of 6106940 bytes, 24607108 bytes in all (proved in 137.221386725s), 108 tables in all, 54 queries at blowup 2^4: circuit built in 227.316824534s, ran in 4.977313578s; 227880 sibling digests, 570675 BLAKE2s compressions
+the folded proof through pq-gpu-prover, on the GPU: true
+circuit tables: witness 87206635, const 189757, public 9701, alu 65845785 rows
+2026-12-23T01:42:20.274914Z  INFO table_rows: const 189757, public 9701, alu ops 65845785; non-primitive (rows, lanes) [(570675, 1), (111471, 1), (1, 1)]; padded (height x width) [(262144, 8), (2048, 64), (2097152, 1048), (8388608, 16), (131072, 8), (32, 16)]
+pq-gpu-prover: the quotient's 25 programs: 0 compiled, 25 loaded, in 0.0 s on 25 threads
+outer proof (blake2s): prepared in 49.495819368s, proved in 28.962447269s, checked in 48.662538ms, 5278300 bytes; statement 16 values
+pq-gpu-prover: 4 commits kept on the card (0 declined, 4 matrices in host memory, peak 4.4 GB on the card), 0 matrices copied back; 1 BLAKE2s tables rebuilt from inputs, 5 passes over them (14.62 s); 0 quotients equal to the CPU's
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 9:12.36
+  Maximum resident set size (kbytes): 99324300
+
+=== 01:46:11 poly-cpu: a_polyseed_migration_folds_with_its_segments PQM_PIECE=500 PQM_OUTER_LOG_BLOWUP=1 PQM_ALU_LANES=32
+power limit 300.00 W, 2100 MHz
+exit 0
+a Polyseed migration: 19 segment proof(s) of 500 rounds and a migration proof of 6104028 bytes, 24611652 bytes in all (proved in 137.811504181s), 108 tables in all, 54 queries at blowup 2^4: circuit built in 226.269772949s, ran in 5.254664764s; 227880 sibling digests, 570675 BLAKE2s compressions
+circuit tables: witness 87206635, const 189757, public 9701, alu 65845785 rows
+2026-12-23T01:54:48.747349Z  INFO table_rows: const 189757, public 9701, alu ops 65845785; non-primitive (rows, lanes) [(570675, 1), (111471, 1), (1, 1)]; padded (height x width) [(262144, 8), (2048, 64), (2097152, 1048), (8388608, 1968), (131072, 8), (32, 16)]
+outer proof (blake2s): prepared in 51.614075825s, proved in 101.485760701s, checked in 34.065517ms, 5280284 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 10:19.45
+  Maximum resident set size (kbytes): 275514556
+
+=== 01:42:51 mig-gpu: a_migration_proof_verifies_in_a_recursion_circuit PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=28 PQM_GPU=rebuild P3GPU_REBUILD_MIN_ROWS=0
+power limit 300.00 W, 2100 MHz
+exit 0
+1 migration proof(s) of 5703758 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 38.41678688s, ran in 1.051348923s; 11556 sibling digests, 98759 BLAKE2s compressions
+the folded proof through pq-gpu-prover, on the GPU: true
+circuit tables: witness 18219401, const 189185, public 617, alu 13957839 rows
+2026-12-23T01:43:53.627504Z  INFO table_rows: const 189185, public 617, alu ops 13957839; non-primitive (rows, lanes) [(98759, 1), (29896, 1), (1, 1)]; padded (height x width) [(262144, 8), (128, 64), (1048576, 920), (1048576, 16), (32768, 8), (32, 16)]
+outer proof (blake2s): prepared in 10.643722823s, proved in 39.812336983s, checked in 18.793127ms, 1873018 bytes; statement 16 values
+pq-gpu-prover: 2 commits kept on the card (0 declined, 0 matrices in host memory, peak 110.9 GB on the card), 14 matrices copied back; 0 BLAKE2s tables rebuilt from inputs, 0 passes over them (0.00 s); 0 quotients equal to the CPU's
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:46.82
+  Maximum resident set size (kbytes): 161765820
+
+=== 01:44:40 mig-cpu: a_migration_proof_verifies_in_a_recursion_circuit PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=28
+power limit 300.00 W, 2100 MHz
+exit 0
+1 migration proof(s) of 5706030 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 37.429050913s, ran in 1.105236963s; 11556 sibling digests, 98759 BLAKE2s compressions
+circuit tables: witness 18219398, const 189183, public 617, alu 13957838 rows
+2026-12-23T01:45:42.557882Z  INFO table_rows: const 189183, public 617, alu ops 13957838; non-primitive (rows, lanes) [(98759, 1), (29896, 1), (1, 1)]; padded (height x width) [(262144, 8), (128, 64), (1048576, 920), (1048576, 1968), (32768, 8), (32, 16)]
+outer proof (blake2s): prepared in 12.172391321s, proved in 28.301024366s, checked in 18.707792ms, 1871418 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:30.77
+  Maximum resident set size (kbytes): 152487928
+
+=== 02:00:21 mig32-gpu: PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=32 PQM_GPU=rebuild P3GPU_REBUILD_MIN_ROWS=0
+exit 0
+1 migration proof(s) of 5709166 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 37.331115443s, ran in 1.091832297s; 11556 sibling digests, 98759 BLAKE2s compressions
+padded (height x width) [(262144, 8), (128, 64), (1048576, 1048), (1048576, 16), (32768, 8), (32, 16)]
+outer proof (blake2s): prepared in 11.158234774s, proved in 41.320146637s, checked in 14.891858ms, 1963610 bytes; statement 16 values
+pq-gpu-prover: 2 commits kept on the card (0 declined, 0 matrices in host memory, peak 117.0 GB on the card), 14 matrices copied back; 0 BLAKE2s tables rebuilt from inputs, 0 passes over them (0.00 s); 0 quotients equal to the CPU's
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:47.41
+  Maximum resident set size (kbytes): 184116116
+
+=== 02:02:09 mig32-cpu: PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=32
+exit 0
+1 migration proof(s) of 5712270 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 37.389621273s, ran in 1.017347604s; 11556 sibling digests, 98759 BLAKE2s compressions
+padded (height x width) [(262144, 8), (128, 64), (1048576, 1048), (1048576, 1968), (32768, 8), (32, 16)]
+outer proof (blake2s): prepared in 12.014413538s, proved in 29.906851866s, checked in 16.284476ms, 1957594 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:31.81
+  Maximum resident set size (kbytes): 161642104
+
+=== 02:42:49 mig-k4-cpu: PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=28 PQM_HORNER=4
+exit 0
+1 migration proof(s) of 5709454 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 37.124891054s, ran in 1.110295913s; 11556 sibling digests, 98759 BLAKE2s compressions
+padded (height x width) [(262144, 8), (128, 64), (524288, 960), (1048576, 1968), (32768, 8), (32, 16)]
+outer proof (blake2s): prepared in 10.731400152s, proved in 23.024173388s, checked in 15.750748ms, 1939627 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:23.34
+  Maximum resident set size (kbytes): 121616772
+
+=== 02:44:14 mig-k4-gpu: PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=28 PQM_HORNER=4 PQM_GPU=rebuild
+exit 0
+1 migration proof(s) of 5704974 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 37.470923197s, ran in 1.084274269s; 11556 sibling digests, 98759 BLAKE2s compressions
+padded (height x width) [(262144, 8), (128, 64), (524288, 960), (1048576, 16), (32768, 8), (32, 16)]
+pq-gpu-prover: the quotient's 25 programs: 0 compiled, 25 loaded, in 0.0 s on 25 threads
+outer proof (blake2s): prepared in 11.180536862s, proved in 11.613956489s, checked in 20.318457ms, 1941195 bytes; statement 16 values
+pq-gpu-prover: 4 commits kept on the card (0 declined, 3 matrices in host memory, peak 5.1 GB on the card), 0 matrices copied back; 1 BLAKE2s tables rebuilt from inputs, 5 passes over them (5.01 s); 0 quotients equal to the CPU's
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:13.89
+  Maximum resident set size (kbytes): 43570188
+
+=== 02:45:28 mig-k8-cpu: PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=28 PQM_HORNER=8
+exit 0
+1 migration proof(s) of 5710414 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 37.650436084s, ran in 1.087490421s; 11556 sibling digests, 98759 BLAKE2s compressions
+padded (height x width) [(262144, 8), (128, 64), (524288, 1040), (1048576, 1968), (32768, 8), (32, 16)]
+outer proof (blake2s): prepared in 11.152369838s, proved in 23.584839111s, checked in 14.846741ms, 1981291 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:24.90
+  Maximum resident set size (kbytes): 124263228
+
+=== 02:46:53 mig-k8-gpu: PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=28 PQM_HORNER=8 PQM_GPU=rebuild
+exit 0
+1 migration proof(s) of 5707662 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 37.511661188s, ran in 1.106230269s; 11556 sibling digests, 98759 BLAKE2s compressions
+padded (height x width) [(262144, 8), (128, 64), (524288, 1040), (1048576, 16), (32768, 8), (32, 16)]
+pq-gpu-prover: the quotient's 25 programs: 0 compiled, 25 loaded, in 0.0 s on 25 threads
+outer proof (blake2s): prepared in 10.867437816s, proved in 12.060537402s, checked in 21.025361ms, 1982123 bytes; statement 16 values
+pq-gpu-prover: 4 commits kept on the card (0 declined, 3 matrices in host memory, peak 5.1 GB on the card), 0 matrices copied back; 1 BLAKE2s tables rebuilt from inputs, 5 passes over them (5.02 s); 0 quotients equal to the CPU's
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:13.93
+  Maximum resident set size (kbytes): 46150176
+
+=== 03:08:44 mig-l14-cpu: PQM_PROVE_OUTER=1 PQM_OUTER=blake2s PQM_OUTER_LOG_BLOWUP=3 PQM_ALU_LANES=14 PQM_HORNER=2
+exit 0
+1 migration proof(s) of 5706318 bytes, 11 tables in all, 54 queries at blowup 2^4: circuit built in 37.183453892s, ran in 881.415241ms; 11556 sibling digests, 98759 BLAKE2s compressions
+padded (height x width) [(262144, 8), (128, 64), (1048576, 472), (1048576, 1968), (32768, 8), (32, 16)]
+outer proof (blake2s): prepared in 10.943023277s, proved in 23.242947257s, checked in 12.509259ms, 1573904 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 1:22.96
+  Maximum resident set size (kbytes): 121012624
+
+=== 02:18:54 mig8-gpu: PQM_MIGRATIONS=8 PQM_OUTER_LOG_BLOWUP=1 PQM_ALU_LANES=32 PQM_GPU=rebuild
+exit 137
+8 migration proof(s) of 5701870 bytes, 88 tables in all, 54 queries at blowup 2^4: circuit built in 345.94101622s, ran in 8.265748969s; 92448 sibling digests, 790067 BLAKE2s compressions
+padded (height x width) [(262144, 8), (1024, 64), (8388608, 1048), (8388608, 16), (262144, 8), (32, 16)]
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 11:42.49
+  Maximum resident set size (kbytes): 506026036
+
+=== 02:30:37 mig8-cpu: PQM_MIGRATIONS=8 PQM_OUTER_LOG_BLOWUP=1 PQM_ALU_LANES=32
+exit 0
+8 migration proof(s) of 5708590 bytes, 88 tables in all, 54 queries at blowup 2^4: circuit built in 346.763221236s, ran in 8.127495359s; 92448 sibling digests, 790067 BLAKE2s compressions
+padded (height x width) [(262144, 8), (1024, 64), (8388608, 1048), (8388608, 1968), (262144, 8), (32, 16)]
+outer proof (blake2s): prepared in 94.506011279s, proved in 166.736095403s, checked in 37.655672ms, 5243226 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 11:39.47
+  Maximum resident set size (kbytes): 458994108
+
+=== 02:48:08 mig8-k8-gpu: PQM_MIGRATIONS=8 PQM_OUTER_LOG_BLOWUP=1 PQM_ALU_LANES=32 PQM_HORNER=8 PQM_GPU=rebuild
+exit 0
+8 migration proof(s) of 5706606 bytes, 88 tables in all, 54 queries at blowup 2^4: circuit built in 345.780316656s, ran in 8.617351614s; 92448 sibling digests, 790067 BLAKE2s compressions
+padded (height x width) [(262144, 8), (1024, 64), (4194304, 1168), (8388608, 16), (262144, 8), (32, 16)]
+pq-gpu-prover: the quotient's 25 programs: 0 compiled, 25 loaded, in 0.0 s on 25 threads
+outer proof (blake2s): prepared in 90.049307572s, proved in 48.692400338s, checked in 47.564605ms, 5453034 bytes; statement 16 values
+pq-gpu-prover: 4 commits kept on the card (0 declined, 4 matrices in host memory, peak 4.8 GB on the card), 0 matrices copied back; 1 BLAKE2s tables rebuilt from inputs, 5 passes over them (19.48 s); 0 quotients equal to the CPU's
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 9:38.12
+  Maximum resident set size (kbytes): 182762672
+
+=== 02:57:47 mig8-k8-cpu: PQM_MIGRATIONS=8 PQM_OUTER_LOG_BLOWUP=1 PQM_ALU_LANES=32 PQM_HORNER=8
+exit 0
+8 migration proof(s) of 5709806 bytes, 88 tables in all, 54 queries at blowup 2^4: circuit built in 348.786861182s, ran in 8.551726389s; 92448 sibling digests, 790067 BLAKE2s compressions
+padded (height x width) [(262144, 8), (1024, 64), (4194304, 1168), (8388608, 1968), (262144, 8), (32, 16)]
+outer proof (blake2s): prepared in 90.325117121s, proved in 126.3499299s, checked in 49.719233ms, 5451114 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 10:56.76
+  Maximum resident set size (kbytes): 371290408
