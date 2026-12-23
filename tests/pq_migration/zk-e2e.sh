@@ -99,6 +99,10 @@ H_ADDR=$(w get_address '{"account_index":0}' | jq -r '.result.address')
 H_SUB=$(w create_address '{"account_index":0}' | jq -r '.result.address')
 H_SEED=$(w query_key '{"key_type":"mnemonic"}' | jq -r '.result.key')
 w close_wallet '{}' >/dev/null
+w create_wallet '{"filename":"s","password":"","language":"English"}' >/dev/null
+S_ADDR=$(w get_address '{"account_index":0}' | jq -r '.result.address')
+S_SEED=$(w query_key '{"key_type":"mnemonic"}' | jq -r '.result.key')
+w close_wallet '{}' >/dev/null
 F=$("$BIN/pq-wallet-seed" wallet2_electrum)
 X=$("$BIN/pq-wallet-seed" wallet2_electrum)
 d generateblocks "{\"amount_of_blocks\":2,\"wallet_address\":\"$(g address "$F")\"}" >/dev/null
@@ -111,11 +115,26 @@ d generateblocks "{\"amount_of_blocks\":100,\"wallet_address\":\"$(g address "$X
 # F pays H's main address and H's subaddress: RingCT outputs, the subaddress one with an additional tx key
 w generate_from_keys "{\"filename\":\"f\",\"address\":\"$(g address "$F")\",\"spendkey\":\"$(g sk_spend "$F")\",\"viewkey\":\"$(g sk_view "$F")\",\"password\":\"\",\"restore_height\":0}" >/dev/null
 w refresh '{}' >/dev/null
-R=$(w transfer "{\"destinations\":[{\"amount\":3000000000000,\"address\":\"$H_ADDR\"},{\"amount\":2000000000000,\"address\":\"$H_SUB\"}],\"priority\":0}")
+R=$(w transfer "{\"destinations\":[{\"amount\":3000000000000,\"address\":\"$H_ADDR\"},{\"amount\":2000000000000,\"address\":\"$H_SUB\"},{\"amount\":1210000000000,\"address\":\"$S_ADDR\"}],\"priority\":0}")
 jq -e '.result.tx_hash' <<<"$R" >/dev/null || { echo "$R"; fail "legacy transfer"; }
 w close_wallet '{}' >/dev/null
 d generateblocks "{\"amount_of_blocks\":1,\"wallet_address\":\"$(g address "$X")\"}" >/dev/null
 ok "regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme"
+
+# S got 1.21 XMR and pays itself round amounts with today's wallet: 1 and 0.2, as the fee does not leave 0.01 whole
+d generateblocks "{\"amount_of_blocks\":10,\"wallet_address\":\"$(g address "$X")\"}" >/dev/null
+w open_wallet '{"filename":"s","password":""}' >/dev/null
+w refresh '{}' >/dev/null
+pqw sam new >/dev/null
+R=$(pqw sam split --wallet-rpc "http://127.0.0.1:$WP" --dry-run)
+[ "$(g pieces "$R")" = "1 0.2" ] && ! grep -q '^sent' <<<"$R" || { echo "$R"; fail "the split shown"; }
+R=$(pqw sam split --wallet-rpc "http://127.0.0.1:$WP")
+[ "$(g pieces "$R")" = "1 0.2" ] && [ "$(grep -c '^sent' <<<"$R")" = 1 ] || { echo "$R"; fail "split"; }
+w close_wallet '{}' >/dev/null
+d generateblocks "{\"amount_of_blocks\":1,\"wallet_address\":\"$(g address "$X")\"}" >/dev/null
+[ "$(d pq_build_witness "{\"path\":\"seed\",\"seed\":\"$S_SEED\"}" | jq -c '[.result.migrations[] | select(.accepted) | .amount] | sort | .[1:]')" \
+  = '[200000000000,1000000000000]' ] || fail "the pieces are not on the chain"
+ok "split: 1.21 XMR paid to itself as 1 and 0.2, what is left stays behind"
 
 if (d pq_migrate "{\"path\":\"seed\",\"seed\":\"$H_SEED\"}" | jq -e 'has("error")' >/dev/null); then
   ok "transparent pq_migrate refused (--pq-require-zk)"
@@ -161,6 +180,15 @@ jq -c 'del(.params.amounts)' "$DATA/mig_seed.req" > "$DATA/mig_hidden.req"
 R=$(dfile "$DATA/mig_hidden.req")
 jq -e '.error.message | test("amount of every migration")' <<<"$R" >/dev/null || { echo "$R" | head -c 800; fail "a migration that hides its amount"; }
 ok "turnstile: 5 XMR counted; a changed amount and a hidden one refused"
+
+# the pieces: one proof each, at random times, and what is not a round amount stays behind
+echo "proving the pieces..."
+timed mig_pieces pqw sam migrate --words "$S_SEED" --pieces --mean-delay 1
+[ "$(grep -c '^batch: 1 migrations' "$DATA/mig_pieces.out")" = 2 ] && [ "$(grep -c '^piece .* in [0-9]* s$' "$DATA/mig_pieces.out")" = 2 ] \
+  && [ "$(grep -c '^skipped .*not a round amount' "$DATA/mig_pieces.out")" = 1 ] || { cat "$DATA/mig_pieces.out"; fail "pieces"; }
+[ "$(bal sam)" = 1200000000000 ] || fail "Sam's balance is not the two pieces"
+[ "$(d pq_migration_info '{}' | jq -r '.result.migrated_amount')" = 6200000000000 ] || fail "turnstile count of the pieces"
+ok "pieces: 1 and 0.2 XMR migrated on their own, 1.2 XMR in the new wallet"
 
 for s in polyseed cake; do
   echo "proving the $s migration..."

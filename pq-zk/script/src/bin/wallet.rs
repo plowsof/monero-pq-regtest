@@ -5,11 +5,18 @@
 //!                                                named address), random, or account:N (a random address of
 //!                                                account N); default: the default address (Nil UUID)
 //!   pq-wallet <file> refresh | balance          scan the PQ outputs of the daemon
+//!   pq-wallet <file> split [--wallet-rpc URL] [--account N] [--dry-run]
+//!                                                before migrating: today's wallet, open in monero-wallet-rpc, pays
+//!                                                itself its balance in round amounts (1, 2 or 5 times a power of
+//!                                                ten); --dry-run only shows them
 //!   pq-wallet <file> migrate (--words "25 words" | --scheme S --seed-derived HEX | --keys SPEND VIEW
 //!                            | --spend-key SPEND VIEW)
-//!                            [--only KEY_IMAGE,...] [--batch N]
+//!                            [--only KEY_IMAGE,...] [--batch N | --pieces [--mean-delay SECONDS]]
 //!                                                prove (STARK) and submit the migration of every legacy output,
 //!                                                N outputs per proof (default and most: 64)
+//!                                                --pieces: only the round amounts, each on its own, in a random
+//!                                                order and after a random wait (4950 s on average, 12 h at most):
+//!                                                nothing in the migrations shows that they are one wallet's
 //!   pq-wallet <file> transfer <PQ address> <amount> [--fee N] [--save-request FILE]
 //!                                                prove (STARK) and submit a PQ transfer
 //!   migrate and transfer: --save-request FILE keeps the request; with --no-submit it is only saved (for
@@ -22,6 +29,7 @@
 //! note is a 40-byte self-note (pq_relation::selfnote) under the self key.
 
 use pq_zk_tools::jamtis::{self as jt, Keys, Network, To};
+use pq_zk_tools::pieces;
 use pq_relation::transfer::{self as tr, NewOutput, Pq, SpentOutput, Transfer};
 use pq_relation::{kdf, keccak, selfnote, GuestInput, GuestPublic, MigrationBatch, MAX_BATCH};
 use serde::{Deserialize, Serialize};
@@ -61,6 +69,10 @@ fn random32() -> [u8; 32] {
     let mut b = [0u8; 32];
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).unwrap_or_else(|e| die(e));
     b
+}
+
+fn random64() -> u64 {
+    u64::from_le_bytes(random32()[..8].try_into().unwrap())
 }
 
 fn h32(s: &str) -> [u8; 32] {
@@ -241,6 +253,56 @@ fn opt2<'a>(args: &'a [String], name: &str) -> Option<(&'a str, &'a str)> {
     Some((args.get(i + 1)?.as_str(), args.get(i + 2)?.as_str()))
 }
 
+fn xmr(amount: u64) -> String {
+    let s = format!("{}.{:012}", amount / 1_000_000_000_000, amount % 1_000_000_000_000);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Today's wallet pays itself its balance in round amounts. The amounts are hidden there, so nobody sees the split.
+fn split(url: &str, account: u32, dry_run: bool) {
+    let balance = rpc(url, "get_balance", json!({"account_index": account})).unwrap_or_else(|e| die(e));
+    let address = rpc(url, "get_address", json!({"account_index": account})).unwrap_or_else(|e| die(e))["address"].clone();
+    let unlocked = balance["unlocked_balance"].as_u64().unwrap_or(0);
+    // the fee is only known once the transactions are made: when it does not fit, split a little less
+    let mut amount = unlocked;
+    let (list, made) = loop {
+        let list = pieces::split(amount);
+        if list.is_empty() {
+            die(format!("nothing to split: {} XMR unlocked", xmr(unlocked)));
+        }
+        let destinations: Vec<Value> = list.iter().map(|p| json!({"amount": p, "address": address})).collect();
+        let request = json!({"destinations": destinations, "account_index": account, "priority": 0, "do_not_relay": true, "get_tx_metadata": true});
+        match rpc(url, "transfer_split", request) {
+            Ok(made) => break (list, made),
+            Err(e) if e.contains("not enough") => amount = list.iter().sum::<u64>() - pieces::SMALLEST,
+            Err(e) => die(e),
+        }
+    };
+    // a payment over several transactions can cut one amount in two: look before sending
+    let mut paid: Vec<u64> = made["amounts_by_dest_list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|t| t["amounts"].as_array().cloned().unwrap_or_default())
+        .filter_map(|a| a.as_u64())
+        .collect();
+    paid.sort_by(|a, b| b.cmp(a));
+    if paid != list {
+        die("today's wallet cannot pay these amounts whole; put its coins together first (sweep_all to itself)");
+    }
+    let fee: u64 = made["fee_list"].as_array().into_iter().flatten().filter_map(Value::as_u64).sum();
+    println!("pieces: {}", list.iter().map(|p| xmr(*p)).collect::<Vec<_>>().join(" "));
+    println!("fee: {}", xmr(fee));
+    println!("left_behind: {}", xmr(unlocked - list.iter().sum::<u64>() - fee));
+    if dry_run {
+        return;
+    }
+    for t in made["tx_metadata_list"].as_array().into_iter().flatten() {
+        let sent = rpc(url, "relay_tx", json!({"hex": t})).unwrap_or_else(|e| die(e));
+        println!("sent: {}", sent["tx_hash"].as_str().unwrap_or("?"));
+    }
+}
+
 fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[String]) {
     let mut params = json!({});
     if let Some(words) = opt(args, "--words") {
@@ -264,7 +326,15 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
     if let Some(m) = opt(args, "--subaddress-minor-max") {
         params["subaddress_minor_max"] = json!(m.parse::<u32>().unwrap_or(50));
     }
-    let batch_size = opt(args, "--batch").map(|b| b.parse::<usize>().unwrap_or_else(|_| die("--batch N"))).unwrap_or(MAX_BATCH);
+    // one proof for several outputs would show that they belong together
+    let in_pieces = args.iter().any(|a| a == "--pieces");
+    if in_pieces && opt(args, "--batch").is_some() {
+        die("--pieces migrates one output a proof: leave out --batch");
+    }
+    let mean_delay = opt(args, "--mean-delay").map(|s| s.parse::<u32>().unwrap_or_else(|_| die("--mean-delay SECONDS")) as f64);
+    let mean_delay = mean_delay.unwrap_or(pieces::MEAN_DELAY);
+    let batch_size = opt(args, "--batch").map(|b| b.parse::<usize>().unwrap_or_else(|_| die("--batch N")));
+    let batch_size = batch_size.unwrap_or(if in_pieces { 1 } else { MAX_BATCH });
     if batch_size == 0 || batch_size > MAX_BATCH {
         die(format!("--batch is 1 to {MAX_BATCH}"));
     }
@@ -273,11 +343,17 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
     let mut todo = Vec::new();
     for e in &entries {
         let ki = e["key_image"].as_str().unwrap_or("").to_string();
-        if e["accepted"].as_bool().unwrap_or(false) {
-            todo.push(ki);
-        } else {
+        let amount = e["amount"].as_u64().unwrap_or(0);
+        if !e["accepted"].as_bool().unwrap_or(false) {
             println!("skipped {ki}: {}", e["reason"].as_str().unwrap_or(""));
+        } else if in_pieces && !pieces::is_piece(amount) {
+            println!("skipped {ki}: {} XMR is not a round amount, see split", xmr(amount));
+        } else {
+            todo.push(ki);
         }
+    }
+    if in_pieces {
+        pieces::shuffle(&mut todo, random64);
     }
     let save = opt(args, "--save-request");
     let no_submit = args.iter().any(|a| a == "--no-submit");
@@ -286,6 +362,13 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
     }
     let mut done = 0;
     for (n, chunk) in todo.chunks(batch_size).enumerate() {
+        // the first one waits too, so that its time does not show when the wallet was started. The proof is made after
+        // the wait, against the outputs there are then. Stopped and started again, it goes on with the pieces left.
+        if in_pieces && !no_submit {
+            let wait = pieces::delay(mean_delay, random64);
+            println!("piece {} of {}: in {:.0} s", n + 1, todo.len(), wait);
+            std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+        }
         // each new output gets its own owner commitment (rho from k and the key image), so they do not look alike
         let mut inputs = Vec::new();
         let mut notes = Vec::new();
@@ -436,7 +519,7 @@ fn transfer(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, to: &str,
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        die("usage: pq-wallet <wallet file> new|address|refresh|balance|migrate|transfer ... (see the source header)");
+        die("usage: pq-wallet <wallet file> new|address|refresh|balance|split|migrate|transfer ... (see the source header)");
     }
     let (path, command) = (&args[1], args[2].as_str());
     let daemon = opt(&args, "--daemon").unwrap_or("http://127.0.0.1:28081").to_string();
@@ -467,6 +550,11 @@ fn main() {
             println!("balance: {b}");
             println!("unspent_outputs: {n}");
             println!("pq_outputs_scanned: {}", w.leaves.len());
+        }
+        "split" => {
+            let url = opt(&args, "--wallet-rpc").unwrap_or("http://127.0.0.1:28083");
+            let account = opt(&args, "--account").map(|a| a.parse().unwrap_or_else(|_| die("--account N"))).unwrap_or(0);
+            split(url, account, args.iter().any(|a| a == "--dry-run"));
         }
         "migrate" => migrate(&mut w, &keys, &daemon, &mode, &args),
         "transfer" => {

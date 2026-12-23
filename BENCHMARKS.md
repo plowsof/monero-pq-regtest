@@ -20,8 +20,10 @@ You prove once that the old coins are yours, without showing your keys or which 
   [the code it follows](https://github.com/perfect-daemon/monero-enhanced/blob/be3ec962bccce463e29bb8afbce33f3fc19ed8fad345dabcf972006792b8d1a8/hf16_pq/pq_hf16.hpp#L739-L740)
   does. The 25 words are the spend key itself, which a quantum computer could find, so they cannot prove who the owner is.
 - To avoid the wait, send the coins to a wallet with one of the other seeds before migrating.
-- **The amount you migrate is public**, so that everyone can count the coins; which coin it was stays hidden. Whoever
-  paid you that amount can recognise it.
+- **The amount you migrate is public**, so that everyone can count the coins; which coin it was stays hidden. So that
+  nobody recognises yours, the wallet can first split it into round amounts (123.45 into 100, 20, 2, 1, 0.2, 0.2 and
+  0.05) and migrate them one by one at random times. Each piece takes the time and proof size in the table: those 7 are
+  about 1.5 minutes and 40 MB, or 21 minutes and 235 MB with Polyseed (worked out, not run).
 - One output, on 4 cores of a server CPU, no graphics card. A 2019 laptop took 34 s for a 25-word wallet's proof.
 - 8 GB of RAM should be enough, but no 8 GB computer was tried, and 6-7 GB is tight on one. A setting
   (`PQM_LOG_BLOWUP=3`) brings them to 3.1-3.9 GB, with proofs of 8.7-12.1 MB. Polyseed's 5.3 GB is with it already.

@@ -91,7 +91,7 @@ post-quantum.
   find-received server, and a change output in every transfer, found with the self key (it looks like any other
   output). A 2-output transfer carries 1,158 bytes of notes. Where it differs from Jamtis and why: BENCHMARKS-POSEIDON2.md.
 - `pq-zk/program`: the SP1 guest, one program for migrations, batches and transfers.
-- Tools: `pq-wallet` (keys, scan, migrate, transfer), `pq-kem-bench` (the ML-KEM sizes compared), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
+- Tools: `pq-wallet` (keys, scan, split, migrate, transfer), `pq-kem-bench` (the ML-KEM sizes compared), `pq-prove witness.json proof [compressed|core]`, `pq-verify`,
   `pq-exec witness.json` (cycles only), `pq-check witness.json` (native check, no SP1), `pq-keygen <scheme>`.
 - `pq-verify` checks a compressed proof with the light `sp1-verifier` crate. The verifying key's hash is computed
   once and cached next to the program (`pq-verify.vkey`). `--sdk` uses the full SP1 SDK instead.
@@ -185,6 +185,10 @@ curl -s localhost:18081/json_rpc -d '{"jsonrpc":"2.0","id":0,"method":"generateb
 ./pq-wallet alice.json new --daemon http://127.0.0.1:18081
 ./pq-wallet alice.json migrate --words "<25 words>" --daemon http://127.0.0.1:18081   # proves, then submits
 ./pq-wallet alice.json balance --daemon http://127.0.0.1:18081
+# or in round amounts: split with today's wallet, open in monero-wallet-rpc --disable-rpc-login --rpc-bind-port 28083,
+# then, once that is in a block, migrate the pieces one by one (--mean-delay 1: without the waits of 82 minutes)
+./pq-wallet alice.json split --wallet-rpc http://127.0.0.1:28083
+./pq-wallet alice.json migrate --words "<25 words>" --pieces --mean-delay 1 --daemon http://127.0.0.1:18081
 ./pq-wallet bob.json new --daemon http://127.0.0.1:18081
 ./pq-wallet alice.json transfer <bob's PQ address> 1000000000000 --daemon http://127.0.0.1:18081
 ```

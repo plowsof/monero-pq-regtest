@@ -160,6 +160,7 @@ jobs:
           cargo test --release -p pq-relation
           (cd p3-transfer && cargo test --release)
           cargo build --release -p pq-zk-tools
+          cargo test --release -p pq-zk-tools --lib pieces
           cargo build --release -p pq-relation --features json --bins
       - uses: actions/download-artifact@v4
         with:
