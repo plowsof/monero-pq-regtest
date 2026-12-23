@@ -1,10 +1,14 @@
 # Post-quantum Monero: keeping the chain and the network small
 
+> **Old figures, from the Poseidon2 version.** Since 19 December 2026 the PoC uses BLAKE2s and its proofs are bigger:
+> the 1.5 KB a transaction and 17 GB a year below do not hold for it, and one proof per day is measured only up to 8
+> blocks. Current figures: [BENCHMARKS.md](BENCHMARKS.md).
+
 A recommendation from this proof of concept, for chain growth and relay traffic. It rests on what was measured here
 (proof sizes and times, the full regtest test, block and day proofs on servers), what monerod's code does today,
 what the P2P observatory saw on mainnet, and a simulation of relay. Each figure says which it is. None of the code is
 audited, and the design is not settled: this is one answer, with its reasons and costs, for MRL to weigh.
-Details and sources: [BENCHMARKS.md](BENCHMARKS.md).
+Details and sources: [BENCHMARKS-POSEIDON2.md](BENCHMARKS-POSEIDON2.md).
 
 ## In short
 
