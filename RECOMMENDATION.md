@@ -156,8 +156,8 @@ unchanged. Provers decide nothing (proof-of-work still picks the chain, and ever
 not a finality layer.
 
 **Who proves.** About 52 hours of 18 CPU cores a day with AVX2, about $4 a day rented, for the whole network
-(Poseidon2 version). With BLAKE2s proofs, as the PoC has them now, proving a 42-transaction block takes 70.0 s on an
-RTX 5080 against 136.6 s on the same box's 48-thread EPYC 7443 (measured,
+(Poseidon2 version). With BLAKE2s proofs, as the PoC has them now, proving a 42-transaction block takes 32.5 s on an
+RTX 3090 against 95.7 s on an EPYC 7443 with 23 threads (measured,
 [FCMP-PQ.md](FCMP-PQ.md#on-a-gpu)). Start with
 funded volunteers; a fee share for the first valid πday of each day can come later, as a consensus change, if they
 prove unreliable.
