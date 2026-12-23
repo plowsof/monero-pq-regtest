@@ -47,8 +47,9 @@ pub const LOG_BLOWUP: usize = 3;
 /// KoalaBear's largest two-adic subgroup: every table's low-degree extension (2^(height bits + blowup bits) points)
 /// must fit in it.
 pub const TWO_ADICITY: usize = 24;
-/// The circuit's ALU packing.
-pub const ALU_LANES: usize = 14;
+/// The circuit's ALU packing. A card rebuilds the BLAKE2s table only while the ALU table is shorter: at 14 it is as
+/// tall for some blocks.
+pub const ALU_LANES: usize = 28;
 #[cfg(feature = "gpu")]
 fn enable_rebuild() {
     pq_gpu_prover::enable_rebuild_mode();
