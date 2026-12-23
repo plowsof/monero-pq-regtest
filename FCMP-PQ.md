@@ -451,6 +451,8 @@ were on another box of the same type, except the one of 71 transactions, which w
 
 ![Proving time by block size, CPU against GPU](bench/charts/block-time-gpu.png)
 
+![Peak RAM by block size, CPU against GPU](bench/charts/block-memory-gpu.png)
+
 | transactions in the block | CPU (Plonky3) | GPU | proof | GPU proof checked in | peak memory, CPU | peak memory, GPU |
 |---|---|---|---|---|---|---|
 | 8, one circuit | 9.3 s | 7.3 s | 4.80 MB | 38 ms | 40 GiB | 20 GiB |
@@ -465,6 +467,8 @@ were on another box of the same type, except the one of 71 transactions, which w
   transactions, 242 + 72 s at 71.
 - 71 is the most one proof holds: past that the BLAKE2s table outgrows 2^23 rows, the most KoalaBear allows at
   blowup 2. It costs little more than 42, whose table is the same size with 41% of its rows padding.
+- RAM follows the size of one proof, not of the block, as the proofs are made one after another: 142 transactions
+  need no more than 71. The card's own 24 GB is not counted.
 - At 142 transactions a block the proof is 43 KB a transaction, against 119 KB at 42.
 - These are runs of the recursion tests (tests/recursion.rs, `PQT_GPU=rebuild`), whose circuit packs 28 arithmetic
   operations a row (48 at 71 and 142). **`pq-block-aggregate` packs 14 and does not get these times yet:** its
