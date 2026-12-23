@@ -1,8 +1,8 @@
 # monerod hf16_pq regtest proof of concept
 
 **Exploratory work, not a design for Monero.** Regtest only, not audited. What works, what does not and what is missing:
-[read this first](FCMP-PQ.md#read-this-first). **No supply check yet:** migrated amounts are hidden and nothing adds them
-up, so inflation through [the turnstile](FCMP-PQ.md#the-turnstile) would go unseen. What it costs wallets, nodes and
+[read this first](FCMP-PQ.md#read-this-first). Migrated amounts are public and counted, so that no more coins can come
+through [the turnstile](FCMP-PQ.md#the-turnstile) than were ever made. What it costs wallets, nodes and
 provers, on one page: [BENCHMARKS.md](BENCHMARKS.md). How to build and run it: [PQ_README.md](PQ_README.md). The rest of this file is the upstream monero README.
 
 # Monero

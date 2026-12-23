@@ -1,7 +1,7 @@
 //! pq-aggregate <out request.json> <request.json>...: one STARK for many. Each input is a request pq-wallet saved
 //! (`--save-request FILE --no-submit`) for pq_submit_migration or pq_submit_transfer. The output is a request for
 //! pq_submit_aggregate: one compressed proof that checks every input proof inside SP1 (deferred proofs), and the
-//! notes of each. This is what a block producer would do: one proof per block, whatever the number of transactions.
+//! notes of each (and the amounts of a migration). This is what a block producer would do: one proof per block, whatever the number of transactions.
 use pq_relation::{Aggregate, GuestInput, MAX_AGGREGATE};
 use serde_json::{json, Value};
 
@@ -29,7 +29,12 @@ fn main() {
         let bytes = hex::decode(hex_proof).unwrap_or_else(|e| die(format!("{path}: {e}")));
         inner_bytes += bytes.len();
         let proof = pq_zk_tools::proof_from_bytes(&bytes).unwrap_or_else(|e| die(format!("{path}: {e}")));
-        items.push(json!({"notes": params["notes"].clone()}));
+        let mut item = json!({"notes": params["notes"].clone()});
+        // a migration also shows its amounts
+        if let Some(amounts) = params.get("amounts") {
+            item["amounts"] = amounts.clone();
+        }
+        items.push(item);
         proofs.push(proof);
     }
     let input = GuestInput::Aggregate(Aggregate {

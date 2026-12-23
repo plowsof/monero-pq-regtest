@@ -145,10 +145,22 @@ BOB=$(g address "$(cat "$DATA/bob.addr")")
 
 # path 3 with the default wallet's 25 words: both RingCT outputs, migrated at once
 echo "proving the seed-path migrations of the default wallet..."
-timed mig_seed pqw alice migrate --words "$H_SEED"
+timed mig_seed pqw alice migrate --words "$H_SEED" --save-request "$DATA/mig_seed.req"
 [ "$(grep -c '^migration .*migrated' "$DATA/mig_seed.out")" = 2 ] || { cat "$DATA/mig_seed.out"; fail "seed migrations"; }
 mig_rows mig_seed "path 3 seed (default wallet), RingCT"
 ok "path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK"
+
+# the turnstile: the amounts shown are counted, and have to be the ones in the proof
+[ "$(jq '[.params.amounts[].amount] | sort' -c "$DATA/mig_seed.req")" = '[2000000000000,3000000000000]' ] || fail "amounts shown"
+[ "$(d pq_migration_info '{}' | jq -r '.result.migrated_amount')" = 5000000000000 ] || fail "turnstile count"
+jq -c '.params.amounts[0].amount += 1' "$DATA/mig_seed.req" > "$DATA/mig_more.req"
+R=$(dfile "$DATA/mig_more.req")
+[ "$(jq -r '.result.migrations[0].reason' <<<"$R")" = "the amount shown is not the one in the proof" ] \
+  && [ "$(jq -r '.result.migrations[1].reason' <<<"$R")" = "already migrated" ] || { echo "$R" | head -c 800; fail "a changed amount"; }
+jq -c 'del(.params.amounts)' "$DATA/mig_seed.req" > "$DATA/mig_hidden.req"
+R=$(dfile "$DATA/mig_hidden.req")
+jq -e '.error.message | test("amount of every migration")' <<<"$R" >/dev/null || { echo "$R" | head -c 800; fail "a migration that hides its amount"; }
+ok "turnstile: 5 XMR counted; a changed amount and a hidden one refused"
 
 for s in polyseed cake; do
   echo "proving the $s migration..."
@@ -269,7 +281,7 @@ R=$(dfile "$DATA/agg.req")
 AGG_VERIFY_MS=$(jq '.result.verify_ms' <<<"$R")
 [ "$(bal carol)" = $(( C0 + 3000000000000 )) ] || fail "Carol did not receive the aggregated transfers"
 [ "$(bal alice)" = $(( A2 - 1000000000000 )) ] && [ "$(bal bob)" = $(( B2 - 2000000000000 )) ] || fail "payers after the aggregate"
-[ "$(d pq_migration_status "{\"key_images\":[\"${X2_KIS%%,*}\"]}" | jq -r '.result.statuses[0].status')" = waiting ] || fail "aggregated migration"
+[ "$(d pq_migration_status "{\"key_images\":[\"${X2_KIS%%,*}\"]}" | jq -r '.result.statuses[0] | .status, (.amount > 0)' | xargs)" = "waiting true" ] || fail "aggregated migration"
 ok "one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs"
 R=$(dfile "$DATA/agg.req")
 [ "$(jq '[.result.results[] | select(.accepted)] | length' <<<"$R")" = 0 ] || fail "a replayed aggregate was accepted"
@@ -338,6 +350,7 @@ else
 fi
 I=$(d pq_migration_info '{}')
 ZK_BEFORE=$(jq '.result.zk_migrations' <<<"$I")
+TURNSTILE=$(jq -c '.result | [.migrated_amount, .waiting_amount]' <<<"$I")
 TX_BEFORE=$(jq '.result.pq_transfers' <<<"$I")
 
 # restart: the log is replayed and every STARK checked again by pq-verify
@@ -348,6 +361,7 @@ I=$(d pq_migration_info '{}')
 replay_ms=$(( ($(date +%s%N) - t) / 1000000 ))
 [ "$(jq '.result.zk_migrations' <<<"$I")" = "$ZK_BEFORE" ] && [ "$(jq '.result.pq_transfers' <<<"$I")" = "$TX_BEFORE" ] || { echo "$I"; fail "replay"; }
 [ "$(bal alice)" = "$A3" ] && [ "$(bal carol)" = "$C1" ] || fail "balances after the restart"
+[ "$(jq -c '.result | [.migrated_amount, .waiting_amount]' <<<"$I")" = "$TURNSTILE" ] || fail "turnstile after the restart"
 [ -z "${COVERED:-}" ] || [ "$(jq '.result.pq_covered' <<<"$I")" = "$COVERED" ] || fail "covered transfers after the restart"
 ok "restart: $ZK_BEFORE migrations, $TX_BEFORE transfers (${COVERED:-0} of them covered by a block proof), an aggregate and rollbacks replayed; every proof verified again in ${replay_ms} ms"
 

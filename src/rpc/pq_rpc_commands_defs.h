@@ -38,6 +38,18 @@ namespace cryptonote
     END_KV_SERIALIZE_MAP()
   };
 
+  // the amount a migration shows, and the randomness (hex) that opens its new amount commitment
+  struct pq_shown_amount
+  {
+    uint64_t amount;
+    std::string randomness;
+
+    BEGIN_KV_SERIALIZE_MAP()
+      KV_SERIALIZE(amount)
+      KV_SERIALIZE(randomness)
+    END_KV_SERIALIZE_MAP()
+  };
+
   struct COMMAND_RPC_PQ_MIGRATE
   {
     struct request_t: public rpc_request_base
@@ -88,12 +100,14 @@ namespace cryptonote
       std::string proof;
       std::string note;
       std::vector<std::string> notes;
+      std::vector<pq_shown_amount> amounts;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_request_base)
         KV_SERIALIZE(proof)
         KV_SERIALIZE_OPT(note, std::string())
         KV_SERIALIZE_OPT(notes, std::vector<std::string>())
+        KV_SERIALIZE(amounts)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<request_t> request;
@@ -117,6 +131,7 @@ namespace cryptonote
     std::string key_image;
     std::string status;
     uint64_t waiting_time_left;
+    uint64_t amount;
     std::string pq_owner_commitment;
     std::string pq_amount_commitment;
 
@@ -124,6 +139,7 @@ namespace cryptonote
       KV_SERIALIZE(key_image)
       KV_SERIALIZE(status)
       KV_SERIALIZE(waiting_time_left)
+      KV_SERIALIZE(amount)
       KV_SERIALIZE(pq_owner_commitment)
       KV_SERIALIZE(pq_amount_commitment)
     END_KV_SERIALIZE_MAP()
@@ -197,6 +213,11 @@ namespace cryptonote
       uint64_t frozen;
       uint64_t time;
       uint64_t delay;
+      std::string supply;
+      std::string migrated_amount;
+      std::string waiting_amount;
+      uint64_t keys_close_height;
+      bool keys_closed;
       std::string legacy_root;
       uint64_t zk_migrations;
       uint64_t pq_merges;
@@ -217,6 +238,11 @@ namespace cryptonote
         KV_SERIALIZE(frozen)
         KV_SERIALIZE(time)
         KV_SERIALIZE(delay)
+        KV_SERIALIZE(supply)
+        KV_SERIALIZE(migrated_amount)
+        KV_SERIALIZE(waiting_amount)
+        KV_SERIALIZE(keys_close_height)
+        KV_SERIALIZE(keys_closed)
         KV_SERIALIZE(legacy_root)
         KV_SERIALIZE(zk_migrations)
         KV_SERIALIZE(pq_merges)
@@ -272,9 +298,12 @@ namespace cryptonote
   struct pq_aggregate_request_item
   {
     std::vector<std::string> notes;
+    // for a migration proof
+    std::vector<pq_shown_amount> amounts;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(notes)
+      KV_SERIALIZE(amounts)
     END_KV_SERIALIZE_MAP()
   };
 

@@ -44,17 +44,21 @@ migration proofs until 20 December; the SP1 sections below describe that earlier
 
 ## What is built in
 
-- `src/pq_migration/pq_hf16.hpp` and `pq_hf16_monero.cpp`: the upstream equations and state machine, with two changes:
+- `src/pq_migration/pq_hf16.hpp` and `pq_hf16_monero.cpp`: the upstream equations and state machine, with three changes:
   - `MigrationConfig::delay` can be set with `--pq-migration-delay <seconds>` (default 2 years).
   - Equation 11, the post-quantum amount commitment, is not written upstream, because no post-quantum primitive is
     chosen yet. Here it is a hash commitment, BLAKE2s `H(AMOUNT; r, a)` (`blake2s.h`, `r` from 32
     bytes), so the PQ transfer proofs can open it inside the STARK.
+  - The turnstile: a migration shows its amount, and is refused if the amount is not the one in the proof or if more
+    coins would come through than were ever made. `pq-turnstile-test` checks these rules on their own.
 - `src/pq_migration/pq_migration.cpp`: builds the legacy state from the node's own chain, in chain order (each block's
   miner tx, then its txs). It scans for the outputs of the given keys the way wallet2 does (main address and
   subaddresses), builds the witness, and merges migrations with `apply_migration_transactions`. Merges are logged and
   replayed after a restart. A time update with the top block's timestamp is applied before each call.
 - Legacy spends of a migrated or waiting key image are refused (`check_tx_inputs`), so they cannot enter the pool or
   a block. The list is kept in `pq_frozen_key_images` in the data directory.
+- `--pq-keys-close-height <height>` (default 0, never): from that block on, old-style spends and migrations without the
+  seed are refused.
 - A post-quantum payment protocol on top: PQ addresses, PQ transfers proved by STARKs, ML-KEM-768 notes, PQ key
   images, and rollback of the last merges.
 - `pq-wallet-seed`: the upstream `wallet_seed` tool, which also prints the view key and the address.
@@ -158,10 +162,10 @@ So ML-KEM-768 stays: the bigger choices change less than 0.5% of a transfer, whi
 |---|---|---|
 | `pq_migrate` | `path`: `seed`, `spend_key_and_view_key` or `spend_key`; `seed` (25 words, path `seed`); `spend_secret_key`, `view_secret_key` (hex, other paths); optional `key_images`, `subaddress_major_max` (1), `subaddress_minor_max` (50), `pq_owner_commitment` (hex, else random) | transparent: `migrations`, per output `accepted` or a `reason`, and the new output |
 | `pq_build_witness` | as `pq_migrate`, plus `scheme` and `seed_derived` for the other seed schemes | per output, `witness_json` for the prover (contains secrets) |
-| `pq_submit_migration` | `proof`: hex of a proof; `notes`: one hex note per migrated output | `migrations`: per output `accepted` or a `reason`; `verify_ms` |
-| `pq_migration_status` | `key_images` | per key image: `spent`, `not_migrated`, `waiting` (+ `waiting_time_left`) or `migrated` |
+| `pq_submit_migration` | `proof`: hex of a proof; `notes`: one hex note per migrated output; `amounts`: per migrated output, its `amount` and the `randomness` (hex) of its new amount commitment | `migrations`: per output `accepted` or a `reason`; `verify_ms` |
+| `pq_migration_status` | `key_images` | per key image: `spent`, `not_migrated`, `waiting` (+ `waiting_time_left`) or `migrated`; `amount` |
 | `pq_time_update` | `time` (seconds; only forward) | |
-| `pq_migration_info` | | counts, `time`, `delay`, `legacy_root`, `zk_migrations` |
+| `pq_migration_info` | | counts, `time`, `delay`, `legacy_root`, `zk_migrations`; the turnstile: `supply`, `migrated_amount`, `waiting_amount` (atomic units, as text); `keys_close_height`, `keys_closed` |
 | `pq_submit_transfer` | `proof`, `notes` (one per new output) | `accepted` or a `reason`, `key_images`, `output_indices`, `fee`, `pq_root`, `verify_ms` |
 | `pq_get_outputs` | `start` (0), `count` (1000) | PQ outputs with their notes |
 | `pq_key_images_spent` | `key_images` | which PQ key images are spent |
@@ -191,7 +195,7 @@ need about 100 blocks first, for unlocked coinbase outputs and ring decoys.
 
 Tests:
 - `tests/pq_migration/e2e.sh <bin dir>`: the transparent flow, including a refused legacy spend of migrated
-  outputs through `monero-wallet-rpc`. CI runs it on every build.
+  outputs through `monero-wallet-rpc`, the turnstile's count and the closing height. CI runs it on every build.
 - `tests/pq_migration/zk-e2e.sh <bin dir> <pq-zk tools dir> <results file>`: the STARK flow. It covers every path
   and seed scheme, a batch, PQ transfers, replay, a changed note, rollback and restart.
 

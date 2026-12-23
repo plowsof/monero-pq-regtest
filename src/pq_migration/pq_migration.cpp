@@ -36,7 +36,7 @@ namespace
 {
   // the log file: every merge that was applied, in order, so the state comes back after a restart
 
-  const char log_magic[8] = {'P', 'Q', 'M', 'I', 'G', 'L', 'O', '4'};
+  const char log_magic[8] = {'P', 'Q', 'M', 'I', 'G', 'L', 'O', '5'};
   // log records: a migration merge, a PQ merge (transfers), a rollback, a block proof that covers transfers
   const std::uint8_t record_migration = 0, record_pq = 1, record_rollback = 2, record_cover = 3;
 
@@ -133,6 +133,8 @@ namespace
     put_bytes(out, m.pq_output.amount_commitment.bytes);
     put_bytes(out, m.pq_output.note.bytes);
     put_u8(out, static_cast<std::uint8_t>(m.path));
+    put_u64(out, m.amount);
+    put_bytes(out, m.amount_randomness.bytes);
     const MigrationProof::Witness& w = m.proof.witness;
     put_u64(out, w.output_index);
     put_array(out, w.output_secret_key.bytes);
@@ -169,6 +171,8 @@ namespace
     r.bytes(m.pq_output.amount_commitment.bytes);
     r.bytes(m.pq_output.note.bytes);
     m.path = static_cast<MigrationPath>(r.u8());
+    m.amount = r.u64();
+    r.bytes(m.amount_randomness.bytes);
     MigrationProof::Witness& w = m.proof.witness;
     w.output_index = r.u64();
     r.array(w.output_secret_key.bytes);
@@ -431,6 +435,14 @@ namespace
       }
     }
     return found;
+  }
+
+  // what a block paid its miner, less the fees in it, is new coins. Not the chain's own already_generated_coins: that
+  // one stops at 2^64 atomic units, which Monero has passed
+  void count_miner_tx(const cryptonote::transaction& miner_tx, LegacyState& state)
+  {
+    for (const cryptonote::tx_out& out : miner_tx.vout)
+      state.supply += out.amount;
   }
 
   void read_legacy_tx(const cryptonote::transaction& tx, LegacyState& state)
@@ -755,6 +767,7 @@ manager::manager(cryptonote::core& core, const std::string& data_dir, std::uint6
   : m_core(core)
   , m_log_path((boost::filesystem::path(data_dir) / "pq_migration.log").string())
   , m_loaded(false)
+  , m_legacy_state()
   , m_legacy_height(0)
   , m_top_timestamp(0)
   , m_data_dir(data_dir)
@@ -795,7 +808,7 @@ bool manager::refresh_legacy_state(std::string& error)
       return true;
 
     // the outputs in chain order: each block's miner tx, then its txs; the Merkle root after every block
-    LegacyState state;
+    LegacyState state = {};
     std::uint64_t timestamp = 0;
     frontier<node32> tree;
     std::vector<node32> leaves;
@@ -804,6 +817,7 @@ bool manager::refresh_legacy_state(std::string& error)
     {
       const cryptonote::block b = chain.get_db().get_block_from_height(h);
       timestamp = b.timestamp;
+      count_miner_tx(b.miner_tx, state);
       read_legacy_tx(b.miner_tx, state);
       for (const crypto::hash& tx_hash : b.tx_hashes)
       {
@@ -813,6 +827,7 @@ bool manager::refresh_legacy_state(std::string& error)
           error = "missing tx " + epee::string_tools::pod_to_hex(tx_hash);
           return false;
         }
+        state.supply -= cryptonote::get_tx_fee(tx);
         read_legacy_tx(tx, state);
       }
       while (leaves.size() < state.outputs.size())
@@ -1410,8 +1425,35 @@ bool manager::apply_rollback(bool by_pq_merge, std::uint64_t merge_id, bool writ
   return true;
 }
 
+bool manager::keys_closed(MigrationPath path, std::string& reason) const
+{
+  if (path == MigrationPath::seed || !pq_frozen::keys_closed(m_legacy_height))
+    return false;
+  reason = "migrations without the seed closed at height " + std::to_string(pq_frozen::close_height());
+  return true;
+}
+
+bool manager::spend_in_pool(const LegacyKeyImage& key_image) const
+{
+  // once old-style spends are closed, one left in the pool can never get into a block
+  if (pq_frozen::keys_closed(m_legacy_height))
+    return false;
+  std::vector<bool> in_pool;
+  return m_core.are_key_images_spent_in_pool({from32<crypto::key_image>(key_image.bytes)}, in_pool)
+      && !in_pool.empty() && in_pool[0];
+}
+
+std::string manager::refusal(const MigrationLegacyOutputTransaction& t, MigrationStatusType before) const
+{
+  if (before == MigrationStatusType::waiting && t.path != MigrationPath::seed)
+    return "already waiting; only the seed path can replace it";
+  if (!fits_supply(m_legacy_state, m_migration_state, t.path, t.amount))
+    return "over the supply: more coins would come through than were ever made";
+  return "refused by the migration state";
+}
+
 bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
-                     std::vector<migrate_item>& items, std::string& error)
+                     const std::vector<shown_amount>& amounts, std::vector<migrate_item>& items, std::string& error)
 {
   std::lock_guard<std::mutex> guard(m_lock);
   if (!prepare(error))
@@ -1429,11 +1471,12 @@ bool manager::submit(const std::vector<std::uint8_t>& proof, const std::vector<s
   std::uint64_t ms = 0;
   if (!run_verifier(proof, root, statements, batch, proved_notes, ms, error))
     return false;
-  return submit_verified(proof, proved_migration{root, statements, batch, proved_notes}, notes, ms, items, error);
+  return submit_verified(proof, proved_migration{root, statements, batch, proved_notes}, notes, amounts, ms, items, error);
 }
 
 bool manager::submit_verified(const std::vector<std::uint8_t>& proof, const proved_migration& proved,
-                              const std::vector<std::vector<std::uint8_t>>& notes, std::uint64_t ms,
+                              const std::vector<std::vector<std::uint8_t>>& notes,
+                              const std::vector<shown_amount>& amounts, std::uint64_t ms,
                               std::vector<migrate_item>& items, std::string& error)
 {
   const node32& root = proved.root;
@@ -1461,6 +1504,11 @@ bool manager::submit_verified(const std::vector<std::uint8_t>& proof, const prov
     error = "a single migration proof takes one note";
     return false;
   }
+  if (amounts.size() != statements.size())
+  {
+    error = "give the amount of every migration of the proof, in order";
+    return false;
+  }
 
   const node32 id = keccak_of(std::string(reinterpret_cast<const char*>(proof.data()), proof.size()));
   // appended: an aggregate proof holds the statements of every migration proof inside it
@@ -1481,6 +1529,21 @@ bool manager::submit_verified(const std::vector<std::uint8_t>& proof, const prov
       item.reason = "the proof is against a legacy root this node does not know";
       continue;
     }
+    MigrationTransaction t = {};
+    t.type = MigrationTransactionType::legacy_output;
+    t.legacy_output.legacy_key_image = statement.legacy_key_image;
+    t.legacy_output.pq_output = statement.pq_output;
+    t.legacy_output.path = statement.path;
+    t.legacy_output.amount = amounts[i].amount;
+    t.legacy_output.amount_randomness.bytes.assign(amounts[i].randomness.begin(), amounts[i].randomness.end());
+    if (!shown_amount_matches(t.legacy_output))
+    {
+      item.reason = "the amount shown is not the one in the proof";
+      continue;
+    }
+    item.amount = t.legacy_output.amount;
+    if (keys_closed(statement.path, item.reason))
+      continue;
     const MigrationStatus before = migration_status(m_legacy_state, m_migration_state, statement.legacy_key_image);
     if (before.type == MigrationStatusType::spent)
     {
@@ -1492,32 +1555,25 @@ bool manager::submit_verified(const std::vector<std::uint8_t>& proof, const prov
       item.reason = "already migrated";
       continue;
     }
-    std::vector<bool> in_pool;
-    if (m_core.are_key_images_spent_in_pool({from32<crypto::key_image>(statement.legacy_key_image.bytes)}, in_pool)
-        && !in_pool.empty() && in_pool[0])
+    if (spend_in_pool(statement.legacy_key_image))
     {
       item.reason = "a legacy spend of this output is in the pool";
       continue;
     }
-    MigrationTransaction t = {};
-    t.type = MigrationTransactionType::legacy_output;
-    t.legacy_output.legacy_key_image = statement.legacy_key_image;
-    t.legacy_output.pq_output = statement.pq_output;
-    t.legacy_output.path = statement.path;
     if (i < notes.size())
       t.legacy_output.pq_output.note.bytes = notes[i];
     t.legacy_output.proof.zk_proof = proof;
     if (apply({t}, true))
       item.accepted = true;
     else
-      item.reason = before.type == MigrationStatusType::waiting ? "already waiting; only the seed path can replace it"
-                                                                : "refused by the migration state";
+      item.reason = refusal(t.legacy_output, before.type);
   }
   return true;
 }
 
 bool manager::submit_aggregate(const std::vector<std::uint8_t>& proof,
                                const std::vector<std::vector<std::vector<std::uint8_t>>>& notes,
+                               const std::vector<std::vector<shown_amount>>& amounts,
                                std::vector<aggregate_item>& items, std::uint64_t& verify_ms, std::string& error)
 {
   std::lock_guard<std::mutex> guard(m_lock);
@@ -1537,7 +1593,7 @@ bool manager::submit_aggregate(const std::vector<std::uint8_t>& proof,
     error = "not an aggregate proof: use pq_submit_migration or pq_submit_transfer";
     return false;
   }
-  if (notes.size() != lines.size())
+  if (notes.size() != lines.size() || amounts.size() != lines.size())
   {
     error = "give the notes of every proof in the aggregate, in order";
     return false;
@@ -1563,7 +1619,7 @@ bool manager::submit_aggregate(const std::vector<std::uint8_t>& proof,
       continue;
     }
     std::string why;
-    if (!submit_verified(proof, migrations[i], notes[i], verify_ms, item.migrations, why))
+    if (!submit_verified(proof, migrations[i], notes[i], amounts[i], verify_ms, item.migrations, why))
     {
       migrate_item refused = {};
       refused.reason = why;
@@ -2048,8 +2104,13 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
       continue;
     }
 
-    std::vector<bool> in_pool;
-    if (m_core.are_key_images_spent_in_pool({o.key_image}, in_pool) && !in_pool.empty() && in_pool[0])
+    if (keys_closed(request.path, item.reason))
+    {
+      items.push_back(item);
+      continue;
+    }
+
+    if (spend_in_pool(I))
     {
       item.reason = "a legacy spend of this output is in the pool";
       items.push_back(item);
@@ -2076,6 +2137,8 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
     w.amount = o.amount;
     w.pq_amount_randomness.bytes.resize(32);
     crypto::generate_random_bytes_thread_safe(32, w.pq_amount_randomness.bytes.data());
+    m.amount = w.amount;
+    m.amount_randomness = w.pq_amount_randomness;
     w.amount_mask.bytes = pod32(o.mask);
     w.amount_mask_valid = o.mask_valid;
 
@@ -2128,8 +2191,7 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
     if (apply({t}, true))
       item.accepted = true;
     else
-      item.reason = before.type == MigrationStatusType::waiting ? "already waiting; only the seed path can replace it"
-                                                                : "refused by the migration state";
+      item.reason = refusal(t.legacy_output, before.type);
     items.push_back(item);
   }
   return true;
@@ -2153,6 +2215,7 @@ bool manager::status(const std::vector<std::string>& key_images, std::vector<sta
     item.key_image = hex;
     item.status = status_name(s.type);
     item.waiting_time_left = s.waiting_time_left;
+    item.amount = s.amount;
     item.pq_owner_commitment = to_hex(s.pq_output.owner_commitment.bytes);
     item.pq_amount_commitment = to_hex(s.pq_output.amount_commitment.bytes);
     items.push_back(item);
@@ -2190,6 +2253,11 @@ bool manager::get_info(info& result, std::string& error)
   result.frozen = pq_frozen::size();
   result.time = m_migration_state.time;
   result.delay = MigrationConfig::delay;
+  result.supply = m_legacy_state.supply.str();
+  result.migrated_amount = migrated_total(m_migration_state).str();
+  result.waiting_amount = waiting_total(m_migration_state).str();
+  result.keys_close_height = pq_frozen::close_height();
+  result.keys_closed = pq_frozen::keys_closed(m_legacy_height);
   result.legacy_root = to_hex(m_root);
   result.zk_migrations = m_zk_migrations;
   result.pq_merges = m_pq_state.applied_transactions.size();

@@ -27,6 +27,24 @@ namespace cryptonote
       }
       return true;
     }
+
+    template <class Error>
+    bool read_amounts(const std::vector<pq_shown_amount>& in, std::vector<pq_migration::shown_amount>& out, Error& error_resp)
+    {
+      for (const pq_shown_amount& a : in)
+      {
+        pq_migration::shown_amount shown = {};
+        shown.amount = a.amount;
+        if (!epee::string_tools::hex_to_pod(a.randomness, shown.randomness))
+        {
+          error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+          error_resp.message = "the randomness of an amount must be 64 hex characters";
+          return false;
+        }
+        out.push_back(shown);
+      }
+      return true;
+    }
   }
 
   bool core_rpc_server::on_pq_migrate(const COMMAND_RPC_PQ_MIGRATE::request& req, COMMAND_RPC_PQ_MIGRATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
@@ -65,9 +83,12 @@ namespace cryptonote
       }
       notes.emplace_back(note.begin(), note.end());
     }
+    std::vector<pq_migration::shown_amount> amounts;
+    if (!read_amounts(req.amounts, amounts, error_resp))
+      return false;
     std::vector<pq_migration::migrate_item> items;
     std::string error;
-    if (!m_pq->submit(std::vector<std::uint8_t>(bin.begin(), bin.end()), notes, items, error))
+    if (!m_pq->submit(std::vector<std::uint8_t>(bin.begin(), bin.end()), notes, amounts, items, error))
     {
       error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
       error_resp.message = error;
@@ -77,6 +98,7 @@ namespace cryptonote
     {
       pq_migration_entry e = {};
       e.key_image = item.key_image;
+      e.amount = item.amount;
       e.accepted = item.accepted;
       e.reason = item.reason;
       e.pq_owner_commitment = item.pq_owner_commitment;
@@ -174,6 +196,7 @@ namespace cryptonote
       e.key_image = i.key_image;
       e.status = i.status;
       e.waiting_time_left = i.waiting_time_left;
+      e.amount = i.amount;
       e.pq_owner_commitment = i.pq_owner_commitment;
       e.pq_amount_commitment = i.pq_amount_commitment;
       res.statuses.push_back(e);
@@ -218,6 +241,11 @@ namespace cryptonote
     res.frozen = info.frozen;
     res.time = info.time;
     res.delay = info.delay;
+    res.supply = info.supply;
+    res.migrated_amount = info.migrated_amount;
+    res.waiting_amount = info.waiting_amount;
+    res.keys_close_height = info.keys_close_height;
+    res.keys_closed = info.keys_closed;
     res.legacy_root = info.legacy_root;
     res.zk_migrations = info.zk_migrations;
     res.pq_merges = info.pq_merges;
@@ -311,9 +339,13 @@ namespace cryptonote
       return false;
     }
     std::vector<std::vector<std::vector<std::uint8_t>>> notes;
+    std::vector<std::vector<pq_migration::shown_amount>> amounts;
     for (const pq_aggregate_request_item& item : req.items)
     {
       notes.emplace_back();
+      amounts.emplace_back();
+      if (!read_amounts(item.amounts, amounts.back(), error_resp))
+        return false;
       for (const std::string& hex : item.notes)
       {
         std::string n;
@@ -329,7 +361,7 @@ namespace cryptonote
     std::vector<pq_migration::aggregate_item> items;
     std::uint64_t verify_ms = 0;
     std::string error;
-    if (!m_pq->submit_aggregate(std::vector<std::uint8_t>(bin.begin(), bin.end()), notes, items, verify_ms, error))
+    if (!m_pq->submit_aggregate(std::vector<std::uint8_t>(bin.begin(), bin.end()), notes, amounts, items, verify_ms, error))
     {
       error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
       error_resp.message = error;
@@ -354,6 +386,7 @@ namespace cryptonote
         {
           pq_migration_entry e = {};
           e.key_image = m.key_image;
+          e.amount = m.amount;
           e.accepted = m.accepted;
           e.reason = m.reason;
           e.pq_owner_commitment = m.pq_owner_commitment;

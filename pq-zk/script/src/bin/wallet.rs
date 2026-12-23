@@ -290,6 +290,8 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
         let mut inputs = Vec::new();
         let mut notes = Vec::new();
         let mut amounts = Vec::new();
+        // the turnstile: each migration shows its amount, with the randomness that opens its new commitment
+        let mut shown = Vec::new();
         for ki in chunk {
             let ki_bytes = h32(ki);
             let mut p = params.clone();
@@ -304,12 +306,13 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
             input.statement.pq_amount_commitment = tr::amount_commitment(amount, &input.witness.pq_amount_randomness);
             notes.push(selfnote::make(&keys.self_key, &ki_bytes, amount));
             amounts.push(amount);
+            shown.push(json!({"amount": amount, "randomness": hex::encode(input.witness.pq_amount_randomness)}));
             inputs.push(input);
         }
         let batch = MigrationBatch { inputs, notes_hash: tr::notes_hash(&notes) };
         let (proof, _, stats) = pq_zk_tools::prove(&GuestInput::MigrationBatch(batch), mode).unwrap_or_else(|e| die(e));
         let notes_hex: Vec<String> = notes.iter().map(hex::encode).collect();
-        let request = json!({"proof": hex::encode(&proof), "notes": notes_hex});
+        let request = json!({"proof": hex::encode(&proof), "notes": notes_hex, "amounts": shown});
         if let Some(path) = save {
             let path = if n == 0 { path.to_string() } else { format!("{path}.{n}") };
             std::fs::write(&path, json!({"jsonrpc": "2.0", "id": 0, "method": "pq_submit_migration", "params": request}).to_string())
