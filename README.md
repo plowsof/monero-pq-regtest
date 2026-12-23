@@ -1,6 +1,7 @@
 # monerod hf16_pq regtest proof of concept
 
-Regtest only. Read [PQ_README.md](PQ_README.md) first. The rest of this file is the upstream monero README.
+**Exploratory work, not a design for Monero.** Regtest only, not audited. What works, what does not and what is missing:
+[read this first](FCMP-PQ.md#read-this-first). How to build and run it: [PQ_README.md](PQ_README.md). The rest of this file is the upstream monero README.
 
 # Monero
 

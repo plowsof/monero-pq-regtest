@@ -4,7 +4,8 @@ This is monero v0.18.5.5 with the migration of
 [perfect-daemon/monero-enhanced `hf16_pq`](https://github.com/perfect-daemon/monero-enhanced/tree/master/hf16_pq)
 built into the daemon, so it can be tried on a local regtest chain.
 
-**Regtest only.** `monerod` refuses to start without `--regtest`.
+**Regtest only.** `monerod` refuses to start without `--regtest`. This is exploratory work, not a design for Monero: what
+works, what does not and what is missing is in [FCMP-PQ.md](FCMP-PQ.md#read-this-first).
 
 ## Post-quantum vs today's Monero
 
