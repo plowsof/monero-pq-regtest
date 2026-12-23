@@ -1,5 +1,39 @@
 # FCMP-PQ: a regtest proof of concept of the #167 sketch
 
+## Read this first
+
+**This is exploratory work, not a design for Monero.** Its purpose is to find out, with running code and measurements,
+whether a fully post-quantum Monero like the sketch in
+[research-lab #167](https://github.com/monero-project/research-lab/issues/167) can work, and what it costs wallets,
+nodes and block provers in size, time and memory. It runs on one node, on regtest. Nothing is audited. Never use real
+keys or seeds.
+
+**Works**, on one regtest node:
+
+- migrating today's outputs by seed (Polyseed, Cake, Trezor, Ledger, MyMonero, this PoC's own 25 words), or by keys
+  after a wait
+- private payments with hidden amounts; wallets find their own outputs
+- refusing double spends, changed transactions, and old-style spends of migrated outputs
+- undoing merges, and checking every proof again after a restart
+- one proof for a block's transactions, checked by monerod (tested with 2 transfers), made on a CPU or a GPU
+
+**Does not work yet:**
+
+- **Network:** migrations and payments are not relayed or put in blocks, so nodes cannot agree on them. They are
+  handed to one node by RPC. Chain reorganisations do not undo them.
+- **Folding:** monerod does not take folded blocks or folded migrations.
+- **Wallets:** only the command-line tool here, `pq-wallet`; not monero-wallet-cli or the GUI. A hardware wallet's seed
+  has to be on the computer.
+
+**Missing from the design:**
+
+- **A supply check.** Migrated amounts are hidden and nothing adds them up, so inflation would not be seen
+  ([the turnstile](#the-turnstile)).
+- **An end to the key routes.** They are not safe once a quantum computer can break today's keys, and nothing closes
+  them. The 25-word seeds of released Monero wallets have no other route.
+- **FCMP++ and Carrot outputs.** Only today's outputs can migrate. The roadmap in #167 has FCMP++ first.
+- **SPHINCS+ signatures, multisig, and one running proof for the whole chain**, all in the sketch.
+
 23 December 2026. Latest changes: [What changed since 19 December](#what-changed-since-19-december); next steps: [Roadmap](#roadmap).
 
 ## In short
@@ -229,6 +263,29 @@ phones were not. On a 2019 laptop (2 threads) the spend-key proof took 34 s.
   hand them over, is not built.
 - **Folding is not the wallet's job.** Whoever builds the block folds migration proofs into one smaller proof, which
   takes a big machine ([migrations on a GPU](#migrations-on-a-gpu)). monerod does not take folded migrations yet.
+
+### The turnstile
+
+A turnstile is the one-way gate between the old outputs and the new ones. #167 names
+[jeffro256's design](https://gist.github.com/jeffro256/146bfd5306ea3a8a2a0ea4d660cd2243); this PoC follows
+perfect-daemon's hf16_pq. They cover different outputs, and Monero could need both:
+
+| | this PoC (hf16_pq) | jeffro256's |
+|---|---|---|
+| outputs it takes | today's | FCMP++ ones, received by Carrot accounts |
+| amount | hidden | public |
+| which output moves | hidden | public |
+| total migrated | cannot be added up | can be tracked (optional in the design) |
+| proof | a STARK, 5.7-24.6 MB | the values themselves and a signature |
+
+- **Supply:** with hidden amounts, more coins could come out than ever went in and nobody would see it. Making each
+  migrated amount public would allow a running total, at a cost in privacy. Not built.
+- **The key routes** rest on today's keys. In the [specification](src/pq_migration/MIGRATION_PROOF.md), proving with
+  the spend key alone does not pin a hidden amount, so whoever breaks the discrete logarithm could claim more than the
+  output holds. Adding the view key pins the amount, but not who owns it. The wait gives an owner with a seed time to
+  step in; there is no date after which these routes close.
+- **The payment side** asks a turnstile only for an owner commitment, an amount commitment and a note, so another one
+  should fit in front of it. Not tried.
 
 ## Soundness and proving cost
 
@@ -639,7 +696,9 @@ In order:
    traffic is still the simulation.
 5. **Polyseed migrations on an 8 GB computer:** 13.0 GB now, 10.0 GB at best by shorter segments, where the migration
    proof itself is what is left. A smaller blowup for these proofs is not tried: less memory, more bytes.
-6. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
+6. **The turnstile:** a supply check with public migrated amounts, an end date for the key routes, and FCMP++/Carrot
+   outputs ([the turnstile](#the-turnstile)).
+7. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
    spend authorization and multisig in the STARK; a bridge from FCMP++ on 383-bit curves (for the case where it forks
    first; see question 6).
 

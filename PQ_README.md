@@ -4,25 +4,30 @@ This is monero v0.18.5.5 with the migration of
 [perfect-daemon/monero-enhanced `hf16_pq`](https://github.com/perfect-daemon/monero-enhanced/tree/master/hf16_pq)
 built into the daemon, so it can be tried on a local regtest chain.
 
-**Regtest only.** `monerod` refuses to start without `--regtest`.
+**Regtest only.** `monerod` refuses to start without `--regtest`. This is exploratory work, not a design for Monero: what
+works, what does not and what is missing is in [FCMP-PQ.md](FCMP-PQ.md#read-this-first).
 
 ## Post-quantum vs today's Monero
 
-All benchmarks, with charts: [BENCHMARKS.md](BENCHMARKS.md). The recommendation for chain growth and relay: [RECOMMENDATION.md](RECOMMENDATION.md). In short, for today's volume (about 42 transactions a
-block), with a PQ transaction of 1 input and 2 outputs:
+For today's volume (about 42 transactions a block), with a PQ transaction of 1 input and 2 outputs, on one AMD EPYC
+7443 server, 21 December 2026:
 
-| | Monero today | PQ, proof in every transaction | PQ, one proof per block | PQ, one proof per day |
-|---|---|---|---|---|
-| on chain per transaction | 1.5 KB | 269 KB | 18.8 KB | **1.5 KB** |
-| chain growth a year | 28 GB | 3.0 TB | 208 GB | **17 GB** |
-| a wallet makes a transaction in | **0.06 s** | 0.37 s | 0.37 s | 0.37 s |
-| a node checks | **13 ms** a transaction | 14 ms a transaction | 54 ms a block | 54 ms a block; 40 ms a day when syncing |
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block (not in monerod's chain yet) |
+|---|---|---|---|
+| on chain per transaction | **1.5 KB** | 400 KB | 120 KB |
+| chain growth a year | **28 GB** | 4.4 TB | 1.3 TB |
+| a wallet makes a transaction in | **0.04 s** (1 thread) | 0.3 s (48 threads), 1.0 s (2 threads) | the same |
+| a node checks | 9.0 ms a transaction | **5.8-6.7 ms** a transaction's proof | 29 ms a block of 42 |
+
+One proof for a whole day (720 blocks) has not been made with these proofs. Where the figures come from:
+[sizes](FCMP-PQ.md#sizes-and-chain-growth), [times](FCMP-PQ.md#measured-by-role-on-one-machine). The earlier version,
+with Poseidon2 proofs, was smaller: 269 KB a transaction ([BENCHMARKS.md](BENCHMARKS.md), kept as a record). The
+recommendation for chain growth and relay: [RECOMMENDATION.md](RECOMMENDATION.md).
 
 hf16_pq specifies the migration; its payment protocol and proof system are still open, and the transfer proofs and
 the block and day proofs are this PoC's attempt at them (see
-[hf16_pq as written](BENCHMARKS.md#hf16_pq-as-written-and-what-this-poc-adds)). Every proof is proven to
-128 bits or more on every layer, with a degree-8 extension field and 12-element digests
-([Getting to 128 bits proven](BENCHMARKS.md#getting-to-128-bits-proven)).
+[hf16_pq as written](BENCHMARKS.md#hf16_pq-as-written-and-what-this-poc-adds)). Every layer is proven to 128 bits, with
+a degree-8 extension field and 256-bit BLAKE2s digests ([soundness](FCMP-PQ.md#soundness-and-proving-cost)).
 
 **Proofs:** migrations and transfers are proved with our own Plonky3 STARKs over BLAKE2s, with hiding FRI, so they are
 zero-knowledge ([pq-zk/p3-migration](pq-zk/p3-migration), [pq-zk/p3-transfer](pq-zk/p3-transfer)). SP1 made the
