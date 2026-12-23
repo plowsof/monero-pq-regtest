@@ -1,0 +1,113 @@
+Rented box, 23 December 2026: AMD EPYC 7443 (24 cores, 48 threads), 503 GB of RAM, NVIDIA RTX 3090.
+pq-block-aggregate at 14, 28 and 48 arithmetic operations a row, with the card at 225 W (g*, PQ_GPU=rebuild) and on
+the CPU (c*, 23 threads).
+
+=== 03:24:49 g8-14: pq-block-aggregate, 8 transfers, 14 operations a row, PQ_GPU=rebuild
+power limit 225.00 W
+exit 0
+block file 1564549 bytes
+  circuit for 8 transfers built in 21.144126821s
+  prover prepared in 14.070253302s (blowup 8)
+  circuit ran in 937.226365ms
+  block proof made in 33.348920523s
+  Maximum resident set size (kbytes): 135715232
+
+=== 03:26:04 c8-14: pq-block-aggregate, 8 transfers, 14 operations a row, A=1
+power limit 225.00 W
+exit 0
+block file 1564549 bytes
+  circuit for 8 transfers built in 21.493138482s
+  prover prepared in 14.798567125s (blowup 8)
+  circuit ran in 903.711203ms
+  block proof made in 22.750171666s
+  Maximum resident set size (kbytes): 118196684
+
+=== 03:27:04 g8-28: pq-block-aggregate, 8 transfers, 28 operations a row, PQ_GPU=rebuild
+power limit 225.00 W
+exit 0
+block file 1894368 bytes
+  circuit for 8 transfers built in 21.828648418s
+  prover prepared in 15.000380836s (blowup 8)
+  circuit ran in 930.850559ms
+rebuilt BLAKE2s table 2^23 x 1968, 128-column slices, leaves: 1.363 s
+rebuilt BLAKE2s table 2^20 x 1968, quotient over 2^21 rows by 25 groups (3116 columns rebuilt): 2.353 s, of which rebuilding 2.006 s, laying out 0.000 s
+rebuilt BLAKE2s table 2^23 x 1968, 128-column slices, opening sums: 0.097 s
+rebuilt BLAKE2s table 2^23 x 1968, 128-column slices, row sums for the reduction: 0.076 s
+rebuilt BLAKE2s table 2^23 x 1968, 128-column slices, rows: 1.181 s
+  block proof made in 11.450283663s
+  Maximum resident set size (kbytes): 40247568
+
+=== 03:27:55 c8-28: pq-block-aggregate, 8 transfers, 28 operations a row, A=1
+power limit 225.00 W
+exit 0
+block file 1891520 bytes
+  circuit for 8 transfers built in 20.976661721s
+  prover prepared in 14.160739426s (blowup 8)
+  circuit ran in 902.77848ms
+  block proof made in 22.356204132s
+  Maximum resident set size (kbytes): 117552912
+
+=== 03:28:54 g8-48: pq-block-aggregate, 8 transfers, 48 operations a row, PQ_GPU=rebuild
+power limit 225.00 W
+exit 0
+block file 2295631 bytes
+  circuit for 8 transfers built in 22.162459817s
+  prover prepared in 14.659057986s (blowup 8)
+  circuit ran in 919.356376ms
+rebuilt BLAKE2s table 2^23 x 1968, 128-column slices, leaves: 1.351 s
+rebuilt BLAKE2s table 2^20 x 1968, quotient over 2^21 rows by 25 groups (3116 columns rebuilt): 2.336 s, of which rebuilding 1.989 s, laying out 0.000 s
+rebuilt BLAKE2s table 2^23 x 1968, 128-column slices, opening sums: 0.097 s
+rebuilt BLAKE2s table 2^23 x 1968, 128-column slices, row sums for the reduction: 0.078 s
+rebuilt BLAKE2s table 2^23 x 1968, 128-column slices, rows: 1.170 s
+  block proof made in 10.999405692s
+  Maximum resident set size (kbytes): 35114992
+
+=== 03:29:44 c8-48: pq-block-aggregate, 8 transfers, 48 operations a row, A=1
+power limit 225.00 W
+exit 0
+block file 2295631 bytes
+  circuit for 8 transfers built in 21.835180887s
+  prover prepared in 14.303230422s (blowup 8)
+  circuit ran in 911.526836ms
+  block proof made in 22.053351333s
+  Maximum resident set size (kbytes): 112355308
+
+=== 03:30:44 g42-28: pq-block-aggregate, 42 transfers, 28 operations a row, PQ_GPU=rebuild
+power limit 225.00 W
+exit 0
+block file 4993070 bytes
+  circuit for 42 transfers built in 137.680705531s
+  prover prepared in 84.900528789s (blowup 2)
+  circuit ran in 4.719067908s
+rebuilt BLAKE2s table 2^24 x 1968, 128-column slices, leaves: 4.132 s
+rebuilt BLAKE2s table 2^23 x 1968, quotient over 2^24 rows by 25 groups (3116 columns rebuilt): 9.608 s, of which rebuilding 6.772 s, laying out 0.000 s
+rebuilt BLAKE2s table 2^24 x 1968, 96-column slices, opening sums: 0.709 s
+rebuilt BLAKE2s table 2^24 x 1968, 96-column slices, row sums for the reduction: 0.522 s
+rebuilt BLAKE2s table 2^24 x 1968, 112-column slices, rows: 3.828 s
+  block proof made in 32.341519798s
+  Maximum resident set size (kbytes): 82495824
+
+=== 03:35:07 g42-48: pq-block-aggregate, 42 transfers, 48 operations a row, PQ_GPU=rebuild
+power limit 225.00 W
+exit 0
+block file 6122926 bytes
+  circuit for 42 transfers built in 141.459544459s
+  prover prepared in 82.655540006s (blowup 2)
+  circuit ran in 4.769011753s
+rebuilt BLAKE2s table 2^24 x 1968, 112-column slices, leaves: 4.193 s
+rebuilt BLAKE2s table 2^23 x 1968, quotient over 2^24 rows by 25 groups (3116 columns rebuilt): 9.641 s, of which rebuilding 6.801 s, laying out 0.000 s
+rebuilt BLAKE2s table 2^24 x 1968, 96-column slices, opening sums: 0.715 s
+rebuilt BLAKE2s table 2^24 x 1968, 96-column slices, row sums for the reduction: 0.518 s
+rebuilt BLAKE2s table 2^24 x 1968, 112-column slices, rows: 3.857 s
+  block proof made in 37.338595819s
+  Maximum resident set size (kbytes): 114861584
+
+=== 03:39:36 c42-28: pq-block-aggregate, 42 transfers, 28 operations a row, A=1
+power limit 225.00 W
+exit 0
+block file 5006446 bytes
+  circuit for 42 transfers built in 139.007429871s
+  prover prepared in 83.713658127s (blowup 2)
+  circuit ran in 3.999615601s
+  block proof made in 98.944688336s
+  Maximum resident set size (kbytes): 253038248

@@ -1,0 +1,72 @@
+Rented box, 23 December 2026: AMD EPYC 7443 (24 cores, 48 threads), 503 GB of RAM, NVIDIA RTX 3090.
+Migrations by wallet type: tests of pq-zk/p3-migration, one output each, on 4 cores (8 threads, taskset), no GPU;
+the Polyseed runs were beside others on separate cores. The tests also check that a changed witness is refused: those
+refusals panic inside the test, and the exit code is the test's. Then Polyseed by segment length, four runs side by
+side on 11 threads each. "Maximum resident set size" is the peak.
+
+=== 03:58:08 types: Polyseed on CPUs 0,1,2,3,24,25,26,27, the others on 12,13,14,15,36,37,38,39
+
+=== 03:58:30 type spend-key, exit 0
+migration proof: 5705678 bytes, proved in 10.686261217s, checked in 2.185899798s
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 0:21.42
+  Maximum resident set size (kbytes): 5383136
+
+=== 03:58:44 type view-key, exit 0
+path 1: 5700334 bytes, proved in 12.022023014s
+thread 'tests::a_view_key_migration_proves_and_verifies' (286050) panicked at src/scan.rs:185:13:
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 0:14.34
+  Maximum resident set size (kbytes): 6592728
+
+=== 03:59:13 type ledger-mymonero, exit 0
+path 2, ledger, subaddress: 5711952 bytes, proved in 12.913214532s
+path 2, mymonero: 5698606 bytes, proved in 11.162435978s
+thread 'tests::seed_migrations_prove_and_verify' (286177) panicked at src/scan.rs:185:13:
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 0:29.11
+  Maximum resident set size (kbytes): 6654868
+
+=== 03:59:28 type trezor, exit 0
+path 2, trezor: 6054271 bytes, proved in 12.195489378s
+thread 'tests::a_trezor_migration_proves_and_verifies' (286363) panicked at src/scan.rs:185:13:
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 0:14.56
+  Maximum resident set size (kbytes): 6639868
+
+=== 03:59:43 type cake, exit 0
+path 2, cake: 7779280 bytes, proved in 12.437045091s
+thread 'tests::a_cake_migration_proves_and_verifies' (286468) panicked at src/scan.rs:185:13:
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 0:15.43
+  Maximum resident set size (kbytes): 6874828
+
+=== 04:01:58 type polyseed, exit 0
+polyseed in segments of 1000: 9 segments of Some(999096) bytes, migration proof 6144584 bytes, 15140804 bytes in all; proved in 204.211298292s, checked in 25.151283498s
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 3:49.54
+  Maximum resident set size (kbytes): 20450820
+
+=== 04:07:52 type polyseed, 500 rounds, exit 0
+polyseed in segments of 500: 19 segments of Some(973560) bytes, migration proof 6105532 bytes, 24625124 bytes in all; proved in 261.043595977s, checked in 42.063017379s
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 5:03.27
+  Maximum resident set size (kbytes): 13012824
+
+=== 04:10:49 type polyseed, 250 rounds, exit 0
+polyseed in segments of 250: 39 segments of Some(975448) bytes, migration proof 6132456 bytes, 44361908 bytes in all; proved in 386.348191648s, checked in 94.109623321s
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 8:00.68
+  Maximum resident set size (kbytes): 9964844
+
+=== 04:02:48 polyseed on 4 cores
+
+=== 01:56:32 segments: 500 2000 2500 4000 side by side, 11 threads each
+
+=== 02:00:07 CPU BUILD 0
+4
+-- 500
+polyseed in segments of 500: 19 segments of Some(971224) bytes, migration proof 6108700 bytes, 24640074 bytes in all; proved in 184.957383988s, checked in 43.799106046s
+  Maximum resident set size (kbytes): 13121464
+-- 2000
+polyseed in segments of 2000: 4 segments of Some(1016196) bytes, migration proof 6162932 bytes, 10249956 bytes in all; proved in 111.798103486s, checked in 11.476452468s
+  Maximum resident set size (kbytes): 34883120
+-- 2500
+polyseed in segments of 2500: 3 segments of Some(1039236) bytes, migration proof 6190548 bytes, 9322336 bytes in all; proved in 144.470930604s, checked in 9.906167217s
+  Maximum resident set size (kbytes): 63591096
+-- 4000
+polyseed in segments of 4000: 2 segments of Some(1041476) bytes, migration proof 6169588 bytes, 8255964 bytes in all; proved in 103.481094244s, checked in 7.277842306s
+  Maximum resident set size (kbytes): 60681568
+225.00 W

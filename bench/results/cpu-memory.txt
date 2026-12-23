@@ -1,0 +1,135 @@
+Rented box, 23 December 2026: AMD EPYC 7443 (24 cores, 48 threads), 503 GB of RAM, NVIDIA RTX 3090.
+Block proofs on the CPU alone, 23 threads: as before (base, c42-28, *-whole), with the BLAKE2s table made once (once*,
+split42), and with pq-gpu-prover's kernels built for the CPU, which never hold the extended table (slices*). split42
+is two block proofs of 21 transfers folded into one. PQT_GPU=table-once was the test's switch for the first runs;
+once-c* are pq-block-aggregate itself.
+
+=== 02:15:27 base8: PQT_TRANSFERS=8
+exit 0
+8 transfer proof(s) of 402236 bytes (proved in 2.51390998s): circuit built in 21.839482266s, ran in 902.031999ms; 53568 sibling digests, 93700 BLAKE2s compressions; alu 10658960 ops, witness 13942181
+padded (height x width) [(1024, 8), (1024, 64), (524288, 920), (1048576, 1968), (16384, 8), (32, 16)]
+outer proof (blake2s, 8 transfers): prepared in 7.370322164s, proved in 9.701076653s, checked in 27.900224ms, 4802135 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 0:42.94
+  Maximum resident set size (kbytes): 41465900
+
+=== 02:03:41 once8: PQT_TRANSFERS=8 PQT_GPU=table-once
+exit 0
+8 transfer proof(s) of 401020 bytes (proved in 2.405354541s): circuit built in 21.874077703s, ran in 932.618818ms; 53568 sibling digests, 93700 BLAKE2s compressions; alu 10658960 ops, witness 13942181
+padded (height x width) [(1024, 8), (1024, 64), (524288, 920), (1048576, 16), (16384, 8), (32, 16)]
+outer proof (blake2s, 8 transfers): prepared in 7.567917599s, proved in 9.533853665s, checked in 27.32121ms, 4798583 bytes; statement 16 values
+pq-gpu-prover: 0 LDEs (0 in column slices), 0 trees (0 with leaves from the slices), 0 quotients (0.00 s), 0 handed back to the CPU; seconds summed over threads: LDE 0.0, tree rows gathered 0.0, tree 0.0, waiting for a slot 0.0
+pq-gpu-prover: 0 commits kept on the card (0 declined, 0 matrices in host memory, peak 0.0 GB on the card), 0 matrices copied back, 0 reductions there; 0 BLAKE2s tables rebuilt from inputs, 0 passes over them (0.00 s)
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 0:42.93
+  Maximum resident set size (kbytes): 34311588
+
+=== 02:04:25 slices2: PQT_TRANSFERS=2 PQT_GPU=rebuild-check P3GPU_REBUILD_MIN_ROWS=0
+exit 0
+2 transfer proof(s) of 398268 bytes (proved in 674.812172ms): circuit built in 3.920706907s, ran in 243.739911ms; 13392 sibling digests, 23425 BLAKE2s compressions; alu 2664746 ops, witness 3486287
+padded (height x width) [(1024, 8), (256, 64), (131072, 920), (262144, 16), (4096, 8), (32, 16)]
+pq-gpu-prover: 25 of the quotient's 25 programs did not compile; the interpreter runs them
+outer proof (blake2s, 2 transfers): prepared in 1.895496687s, proved in 42.655828717s, checked in 36.989966ms, 4637750 bytes; statement 16 values
+pq-gpu-prover: 0 LDEs (0 in column slices), 5 trees (0 with leaves from the slices), 5 quotients (17.86 s), 0 handed back to the CPU; seconds summed over threads: LDE 7.3, tree rows gathered 0.0, tree 0.4, waiting for a slot 0.0
+pq-gpu-prover: 4 commits kept on the card (0 declined, 0 matrices in host memory, peak 2.1 GB on the card), 18 matrices copied back, 6 reductions there; 1 BLAKE2s tables rebuilt from inputs, 6 passes over them (37.18 s)
+pq-gpu-prover: 5 quotients equal to the CPU's
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 0:49.70
+  Maximum resident set size (kbytes): 16065604
+
+=== 02:16:11 slices8: PQT_TRANSFERS=8 PQT_GPU=rebuild
+exit 0
+8 transfer proof(s) of 400636 bytes (proved in 2.453134758s): circuit built in 22.292665961s, ran in 900.924928ms; 53568 sibling digests, 93700 BLAKE2s compressions; alu 10658960 ops, witness 13942181
+padded (height x width) [(1024, 8), (1024, 64), (524288, 920), (1048576, 16), (16384, 8), (32, 16)]
+pq-gpu-prover: 25 of the quotient's 25 programs did not compile; the interpreter runs them
+outer proof (blake2s, 8 transfers): prepared in 9.29132735s, proved in 126.96586084s, checked in 38.44289ms, 4806007 bytes; statement 16 values
+pq-gpu-prover: 2 LDEs (2 in column slices), 6 trees (0 with leaves from the slices), 5 quotients (64.89 s), 0 handed back to the CPU; seconds summed over threads: LDE 27.4, tree rows gathered 0.0, tree 0.9, waiting for a slot 0.0
+pq-gpu-prover: 4 commits kept on the card (0 declined, 2 matrices in host memory, peak 4.1 GB on the card), 2 matrices copied back, 5 reductions there; 1 BLAKE2s tables rebuilt from inputs, 5 passes over them (110.60 s)
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 2:42.61
+  Maximum resident set size (kbytes): 25119852
+
+=== 02:05:15 base42: PQT_TRANSFERS=42
+exit 0
+42 transfer proof(s) of 403740 bytes (proved in 12.833435904s): circuit built in 143.076815075s, ran in 4.223636428s; 281232 sibling digests, 491925 BLAKE2s compressions; alu 55959506 ops, witness 73192458
+padded (height x width) [(2048, 8), (8192, 64), (2097152, 920), (8388608, 1968), (131072, 8), (32, 16)]
+outer proof (blake2s, 42 transfers): prepared in 43.723101026s, proved in 98.757895712s, checked in 38.43477ms, 4988443 bytes; statement 16 values
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 5:05.48
+  Maximum resident set size (kbytes): 253274952
+
+=== 02:10:21 once42: PQT_TRANSFERS=42 PQT_GPU=table-once
+exit 0
+42 transfer proof(s) of 401724 bytes (proved in 12.916772347s): circuit built in 140.739246567s, ran in 4.294974684s; 281232 sibling digests, 491925 BLAKE2s compressions; alu 55959506 ops, witness 73192458
+padded (height x width) [(2048, 8), (8192, 64), (2097152, 920), (8388608, 16), (131072, 8), (32, 16)]
+outer proof (blake2s, 42 transfers): prepared in 41.989035063s, proved in 98.026943584s, checked in 43.19567ms, 4982811 bytes; statement 16 values
+pq-gpu-prover: 0 LDEs (0 in column slices), 0 trees (0 with leaves from the slices), 0 quotients (0.00 s), 0 handed back to the CPU; seconds summed over threads: LDE 0.0, tree rows gathered 0.0, tree 0.0, waiting for a slot 0.0
+pq-gpu-prover: 0 commits kept on the card (0 declined, 0 matrices in host memory, peak 0.0 GB on the card), 0 matrices copied back, 0 reductions there; 0 BLAKE2s tables rebuilt from inputs, 0 passes over them (0.00 s)
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 5:00.72
+  Maximum resident set size (kbytes): 215721216
+
+=== 03:10:08 split42: PQT_BLOCKS=2 PQT_TRANSFERS=21 PQT_DAY_LOG_BLOWUP=1 PQT_ALU_LANES=28 PQT_GPU=table-once
+exit 0
+padded (height x width) [(2048, 8), (4096, 64), (1048576, 920), (4194304, 16), (65536, 8), (32, 16)]
+block 0: 21 transfers, outer proof 4906329 bytes, proved in 45.222045257s
+padded (height x width) [(2048, 8), (4096, 64), (1048576, 920), (4194304, 16), (65536, 8), (32, 16)]
+block 1: 21 transfers, outer proof 4921689 bytes, proved in 45.114843042s
+day circuit, 2 blocks of 21 transfers (blocks made in 261.564359606s): built in 45.215535694s, ran in 1.641664644s; 238612 BLAKE2s compressions; alu 17987199 ops, witness 27275159
+padded (height x width) [(2048, 8), (128, 64), (1048576, 920), (4194304, 16), (32768, 8), (32, 16)]
+day proof (blake2s, 2 blocks of 21 transfers, blowup 2^1): prepared in 14.592947375s, proved in 44.857149171s, checked in 34.240328ms, 4922713 bytes (block proofs 9828018 bytes in all)
+pq-gpu-prover: 0 LDEs (0 in column slices), 0 trees (0 with leaves from the slices), 0 quotients (0.00 s), 0 handed back to the CPU; seconds summed over threads: LDE 0.0, tree rows gathered 0.0, tree 0.0, waiting for a slot 0.0
+pq-gpu-prover: 0 commits kept on the card (0 declined, 0 matrices in host memory, peak 0.0 GB on the card), 0 matrices copied back, 0 reductions there; 0 BLAKE2s tables rebuilt from inputs, 0 passes over them (0.00 s)
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 6:09.44
+  Maximum resident set size (kbytes): 107845000
+
+=== 03:16:18 once71: PQT_TRANSFERS=71 PQT_ALU_LANES=48 PQT_GPU=table-once
+exit 0
+71 transfer proof(s) of 400860 bytes (proved in 22.117339281s): circuit built in 243.674825876s, ran in 6.950477695s; 475416 sibling digests, 831588 BLAKE2s compressions; alu 94598207 ops, witness 123729288
+padded (height x width) [(2048, 8), (16384, 64), (2097152, 1560), (8388608, 16), (131072, 8), (32, 16)]
+outer proof (blake2s, 71 transfers): prepared in 72.242426236s, proved in 112.090301928s, checked in 53.256974ms, 6132092 bytes; statement 16 values
+pq-gpu-prover: 0 LDEs (0 in column slices), 0 trees (0 with leaves from the slices), 0 quotients (0.00 s), 0 handed back to the CPU; seconds summed over threads: LDE 0.0, tree rows gathered 0.0, tree 0.0, waiting for a slot 0.0
+pq-gpu-prover: 0 commits kept on the card (0 declined, 0 matrices in host memory, peak 0.0 GB on the card), 0 matrices copied back, 0 reductions there; 0 BLAKE2s tables rebuilt from inputs, 0 passes over them (0.00 s)
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 7:41.70
+  Maximum resident set size (kbytes): 264649144
+
+=== 03:47:45 once-c8-whole: CPU-only pq-block-aggregate, 8 transfers, 14 operations a row, PQ_WHOLE_TRACE=1
+exit 0
+  circuit for 8 transfers built in 22.11581862s
+  prover prepared in 13.983347927s (blowup 8)
+  circuit ran in 904.547478ms
+  block proof made in 22.910438207s
+  Maximum resident set size (kbytes): 118138228
+
+=== 03:48:45 once-c8: CPU-only pq-block-aggregate, 8 transfers, 14 operations a row, A=1
+exit 0
+  circuit for 8 transfers built in 22.076167409s
+  prover prepared in 14.026386963s (blowup 8)
+  circuit ran in 915.993216ms
+  block proof made in 22.037758752s
+  Maximum resident set size (kbytes): 110985124
+FAIL cannot read the proof: No such file or directory (os error 2)
+
+=== 03:49:45 once-c42: CPU-only pq-block-aggregate, 42 transfers, 28 operations a row, A=1
+exit 0
+  circuit for 42 transfers built in 136.830343749s
+  prover prepared in 81.988272029s (blowup 2)
+  circuit ran in 4.713057603s
+  block proof made in 98.158908282s
+  Maximum resident set size (kbytes): 215602396
+
+=== 03:39:36 c42-28: pq-block-aggregate, 42 transfers, 28 operations a row, A=1
+power limit 225.00 W
+exit 0
+block file 5006446 bytes
+  circuit for 42 transfers built in 139.007429871s
+  prover prepared in 83.713658127s (blowup 2)
+  circuit ran in 3.999615601s
+  block proof made in 98.944688336s
+  Maximum resident set size (kbytes): 253038248
+
+=== 04:02:23 a_block_proof_checks_with_a_pin exit 0
+
+=== 04:11:14 a_block_proof_checks_with_a_pin at 28 a row, exit 0
+block proof 1827766 bytes, pin 155 bytes
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 24.64s
+
+=== 04:02:48 a_kept_prover_proves_later_blocks exit 0
+
+=== 04:11:37 a_kept_prover_proves_later_blocks at 28 a row, exit 0
+2 transfers, kept: false: circuit for 2 transfers built in 3.602630682s; prover prepared in 2.554260058s (blowup 8); circuit ran in 223.843696ms; block proof made in 4.481913271s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 47.79s
