@@ -355,7 +355,12 @@ fn transfer_proofs_verify_in_a_recursion_circuit() {
 /// compute every quotient the hook makes and panics on a difference. PQT_GPU=rebuild keeps the proof on the card,
 /// the BLAKE2s table rebuilt from its inputs whenever read and matrices with no room in host memory;
 /// PQT_GPU=rebuild-check also has the CPU compute those quotients and compare.
+/// PQT_TABLE_ONCE=1 (with the block feature), for no card: the BLAKE2s table in memory once, not twice.
 fn gpu_on() {
+    #[cfg(feature = "block")]
+    if std::env::var_os("PQT_TABLE_ONCE").is_some() {
+        pq_p3_transfer::block::table_once();
+    }
     #[cfg(feature = "gpu")]
     if let Ok(v) = std::env::var("PQT_GPU") {
         match v.as_str() {

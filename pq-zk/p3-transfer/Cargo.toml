@@ -12,6 +12,7 @@ blake2 = "0.10.6"
 pq-blake2s-hash = { path = "../blake2s-hash" }
 pq-relation = { path = "../relation" }
 p3-air = "0.9.0-rc.2"
+p3-batch-stark = { version = "0.9.0-rc.2", optional = true }
 p3-challenger = "0.9.0-rc.2"
 p3-commit = "0.9.0-rc.2"
 p3-dft = { version = "0.9.0-rc.2", features = ["parallel"] }
@@ -27,9 +28,9 @@ bincode = { version = "2", features = ["serde"] }
 zstd = "0.13"
 serde = "1"
 # block proofs (feature "block"): the BLAKE2s recursion circuit that checks transfer proofs (branch blake2s-recursion)
-p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5b39900a29e5360cd2794c73b2f34250e706c000", optional = true }
-p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5b39900a29e5360cd2794c73b2f34250e706c000", optional = true }
-p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5b39900a29e5360cd2794c73b2f34250e706c000", optional = true }
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff", optional = true }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff", optional = true }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff", optional = true }
 serde_json = { version = "1", optional = true }
 hex = { version = "0.4", optional = true }
 p3-monty-31 = { version = "0.9.0-rc.2", optional = true }
@@ -45,7 +46,7 @@ d8 = []
 blowup64 = ["d8"]
 blowup256 = ["d8"]
 # one proof for a block's transfers, and the pq-block-aggregate and pq-block-verify tools
-block = ["d8", "dep:p3-recursion", "dep:p3-circuit", "dep:p3-circuit-prover", "dep:serde_json", "dep:hex"]
+block = ["d8", "dep:p3-batch-stark", "dep:p3-recursion", "dep:p3-circuit", "dep:p3-circuit-prover", "dep:serde_json", "dep:hex"]
 # the DFT of the block proofs in tests/recursion.rs (default Radix2DitParallel), to compare them
 dft-dit = []
 dft-bowers = []
@@ -68,9 +69,9 @@ required-features = ["block"]
 
 [dev-dependencies]
 # the recursion circuit that verifies transfer proofs (branch blake2s-recursion): block proofs
-p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5b39900a29e5360cd2794c73b2f34250e706c000" }
-p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5b39900a29e5360cd2794c73b2f34250e706c000" }
-p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "5b39900a29e5360cd2794c73b2f34250e706c000" }
+p3-recursion = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff" }
+p3-circuit = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff" }
+p3-circuit-prover = { git = "https://github.com/plowsof/Plonky3-recursion", rev = "1b2a5da191002316c07cb7fb9e79f262029cb6ff" }
 p3-lookup = "0.9.0-rc.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 p3-blake3-air = "0.9.0-rc.2"

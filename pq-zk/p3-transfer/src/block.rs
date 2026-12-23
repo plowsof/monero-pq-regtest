@@ -61,25 +61,59 @@ fn enable_rebuild() {
 /// `resident` with the LDEs kept on the card from commit to opening; `rebuild` the same for tables bigger than the
 /// card: the BLAKE2s table rebuilt from its inputs whenever read, other matrices with no room kept in host memory
 /// (`rebuild-check` also has the CPU compute those quotients and compare). The proofs are the same either way.
-fn gpu_setup() {
-    #[cfg(feature = "gpu")]
-    {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| match std::env::var("PQ_GPU").as_deref() {
-            Ok("1") => pq_gpu_prover::enable(),
-            Ok("check") => {
-                pq_gpu_prover::enable();
-                pq_gpu_prover::check_quotients(true);
-            }
-            Ok("resident") => pq_gpu_prover::enable_resident(),
-            Ok("rebuild") => enable_rebuild(),
-            Ok("rebuild-check") => {
-                enable_rebuild();
-                pq_gpu_prover::check_device_quotients(true);
-            }
-            _ => {}
-        });
+/// False if PQ_GPU asks for none of these.
+#[cfg(feature = "gpu")]
+fn gpu_setup() -> bool {
+    match std::env::var("PQ_GPU").as_deref() {
+        Ok("1") => pq_gpu_prover::enable(),
+        Ok("check") => {
+            pq_gpu_prover::enable();
+            pq_gpu_prover::check_quotients(true);
+        }
+        Ok("resident") => pq_gpu_prover::enable_resident(),
+        Ok("rebuild") => enable_rebuild(),
+        Ok("rebuild-check") => {
+            enable_rebuild();
+            pq_gpu_prover::check_device_quotients(true);
+        }
+        _ => return false,
     }
+    true
+}
+
+/// Sets up the card if PQ_GPU asks for it, and the CPU's prover otherwise.
+fn setup() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        #[cfg(feature = "gpu")]
+        if gpu_setup() {
+            return;
+        }
+        table_once();
+    });
+}
+
+/// For proving on the CPU: the BLAKE2s table, most of a block proof's memory, is made once, where it is committed,
+/// and not also as the circuit's trace. The circuit hands over the table's bus columns, which determine the others.
+/// The proofs are the same. PQ_WHOLE_TRACE set: not done, for comparison.
+pub fn table_once() {
+    if std::env::var_os("PQ_WHOLE_TRACE").is_none() {
+        p3_batch_stark::gpu_hook::set_trace_expand(Some(table_from_bus));
+        p3_circuit_prover::batch_stark_prover::set_blake2s_bus_trace(0);
+    }
+}
+
+/// Writes the whole BLAKE2s table of a trace that holds only its bus columns.
+fn table_from_bus(t: &p3_batch_stark::gpu_hook::TraceSource<'_>, out: &mut [u32]) -> bool {
+    const _: () = assert!(size_of::<F>() == size_of::<u32>() && align_of::<F>() == align_of::<u32>());
+    // The words are field elements' own (gpu_hook::words made them from the trace), and `out` starts as zeros.
+    let (bus, out) = unsafe {
+        (
+            core::slice::from_raw_parts(t.values.as_ptr().cast::<F>(), t.values.len()),
+            core::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<F>(), out.len()),
+        )
+    };
+    p3_circuit_prover::air::Blake2sCompressAir::<F, 8>::trace_from_bus(bus, out)
 }
 
 /// The most transfers one block proof holds: its BLAKE2s table reaches KoalaBear's 2^24-point limit past this, even at a
@@ -397,7 +431,7 @@ pub struct BlockProver {
 impl BlockProver {
     /// Keeps the `keep` most recently used sizes (0: builds every time, as [`prove`]).
     pub fn new(keep: usize) -> Self {
-        gpu_setup();
+        setup();
         Self { keep, max_log_blowup: LOG_BLOWUP, ready: Vec::new() }
     }
 
