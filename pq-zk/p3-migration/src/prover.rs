@@ -45,7 +45,7 @@ const FIRST_SHA: usize = FIELDMUL + FIELDMUL_TABLES;
 const FIELDMUL_TABLES: usize = 3;
 const FIELDMUL: usize = FIXEDMUL + 1;
 const FIXEDMUL: usize = 8;
-/// 19 at blowup 16, 18 at 32, 17 at 64.
+/// 20 at blowup 8, 19 at 16, 18 at 32, 17 at 64.
 fn max_log_rows(log_blowup: usize) -> usize {
     24 - 1 - log_blowup
 }
@@ -285,9 +285,13 @@ pub fn traces(batch: &MigrationBatch, s: &Settings, tail: Option<&Tail>) -> Resu
 }
 
 /// Bus messages packed per lookup column: more lowers the proof size (each column is 8 base columns) and raises
-/// the quotient's degree, up to the blowup. 7 at blowup 16, 15 at 32 and 64 (measured best).
-fn lookup_budget(log_blowup: usize) -> usize {
-    if log_blowup <= 4 { 7 } else { 15 }
+/// the quotient's degree, up to the blowup. 3 at blowup 8, 7 at 16, 15 at 32 and 64 (measured best).
+pub(crate) fn lookup_budget(log_blowup: usize) -> usize {
+    match log_blowup {
+        ..=3 => 3,
+        4 => 7,
+        _ => 15,
+    }
 }
 
 fn prover_data(config: &Config, log_blowup: usize, present: u32, airs: &[MigrationAir], degrees: &[usize]) -> Result<ProverData<Config>, String> {
@@ -295,7 +299,7 @@ fn prover_data(config: &Config, log_blowup: usize, present: u32, airs: &[Migrati
     // the tables that range-check many bytes: leaf, both scalar multiplications, field multiplication, PBKDF2,
     // migration
     let budgets: Vec<usize> =
-        indices(present).into_iter().map(|i| match i { 4 => 5, 6 | FIXEDMUL | SECP | PBKDF2 | MIGRATION => budget,
+        indices(present).into_iter().map(|i| match i { 4 => budget.min(5), 6 | FIXEDMUL | SECP | PBKDF2 | MIGRATION => budget,
             i if (FIELDMUL..FIRST_SHA).contains(&i) => budget, _ => 0 }).collect();
     Ok(ProverData::from_airs_and_degrees_with_lookup_budgets(config, airs, degrees, &budgets, log_blowup).map_err(|e| format!("{e:?}"))?)
 }
