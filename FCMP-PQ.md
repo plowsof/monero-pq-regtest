@@ -43,7 +43,7 @@ The proof side follows the sketch closely. The key exchange and spend authorizat
 | key exchange: X448 + MIKE, one ephemeral pair for all outputs, 136 B a transaction | X-Wing (X25519 + ML-KEM-768), one ciphertext per recipient, 1,120 B | **differs** |
 | no view tags; scan by recomputing `C`, about 5 ms a transaction | 3-byte view tags from the whole X-Wing secret (X25519 and ML-KEM), so solving X25519 does not find outputs; 65 µs to scan a transaction that is not yours ([notes.txt](bench/results/notes.txt)) | differs |
 | encrypted payment ID (Twofish), addresses of 250-300 characters | Jamtis-383 layout: AES-192 address index (a UUID, as in its appendix B), 1,765 characters (the ML-KEM key is 1,184 B) | differs |
-| one recursive proof that trails the chain tip, folding each new block into the last | block proofs over BLAKE2s built and measured (up to 42 transaction proofs, a whole block at today's volume, in one); folding block proofs into one trailing proof not built | **not yet** |
+| one recursive proof that trails the chain tip, folding each new block into the last | block proofs over BLAKE2s built and measured (up to 71 transaction proofs in one, 142 as two folded into one; a block at today's volume is about 42); folding block proofs into one trailing proof not built | **not yet** |
 
 **Hash:** BLAKE2s for everything inside the transaction and migration proofs (tree, commitments, key images, FRI
 and Merkle commitments, transcript). Blake2b only for the wallet's own derivations outside the proofs, as in Jamtis.
@@ -54,10 +54,9 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 ## What changed since 19 December
 
 - **Block and day proofs on a GPU** (22 December). [pq-gpu-prover](https://github.com/plowsof/pq-gpu-prover) (our
-  CUDA code, MIT) proves the 42-transaction block in 70.0 s on an RTX 5080, against 136.6 s on the same box's
-  48-thread CPU, with the same proof (it verifies like the CPU's, checked in 31 ms). Its 66 GB BLAKE2s table goes
-  through the 16 GB card in column slices. Day proofs: 23.4 s against 41.4 s for 2 blocks, 59.4 s against 113.1 s
-  for 8 ([on a GPU](#on-a-gpu)).
+  CUDA code, MIT) proves the 42-transaction block in 32.5 s on an RTX 3090, against 95.7 s on a 24-core CPU, in a
+  third of the memory. 71 transactions in one proof take 40.2 s (CPU: 111.1 s), and 142, as two proofs folded into
+  one, 103.0 s: proving alone, inside Monero's 120 s block time ([on a GPU](#on-a-gpu)).
 - **SP1 is out of the migrations.** Our migration STARK ([pq-zk/p3-migration](pq-zk/p3-migration): BLAKE2s,
   Keccak, SHA-256, SHA-512, field-product, fixed-base scalar-multiplication and secp256k1 tables) proves every seed
   scheme SP1 did and is now the default in the wallet and monerod. A migration proof went from about 17 MB to
@@ -269,8 +268,8 @@ that time. CPU: AMD EPYC 9654, 32 threads. GPU: RTX 4090.
   ([recursion-block.txt](bench/results/recursion-block.txt)).
   Building the circuit depends only on the block's shape, so a prover can keep it. The Poseidon2 fold took about
   0.9 s a transaction on 32 threads; with BLAKE2s, proving a block takes about 5.4 s a transaction.
-- Block proofs with BLAKE2s on a GPU: a block's 42 transaction proofs are proved in 70.0 s on an RTX 5080 against
-  136.6 s on the same box's EPYC 7443 (48 threads); see [on a GPU](#on-a-gpu).
+- Block proofs with BLAKE2s on a GPU: a block's 42 transaction proofs are proved in 32.5 s on an RTX 3090 against
+  95.7 s on an EPYC 7443 (23 threads); see [on a GPU](#on-a-gpu).
 
 ## BLAKE2s against Poseidon2
 
@@ -446,31 +445,46 @@ that keeps its circuits saves that part. A full day (720 blocks) was not run.
 
 #### On a GPU
 
-The same block and day proofs with [pq-gpu-prover](https://github.com/plowsof/pq-gpu-prover), and without it, on one
-rented box: NVIDIA RTX 5080 (16 GB), AMD EPYC 7443 (48 threads, the CPU of the table above), 503 GB of RAM;
-22 December 2026, the same build for both ([block-gpu-5080.txt](bench/results/block-gpu-5080.txt)).
+Block proofs with [pq-gpu-prover](https://github.com/plowsof/pq-gpu-prover) and without it, 22 December 2026: NVIDIA
+RTX 3090 (24 GB) held to 225 W by its host (default 350 W), AMD EPYC 7443 on 23 threads, 503 GB of RAM. The CPU runs
+were on another box of the same type, except the one of 71 transactions, which was on the GPU's box.
 
-| job | CPU (Plonky3, 48 threads) | GPU (pq-gpu-prover) |
-|---|---|---|
-| a block of 42 transactions, one circuit: **proving** | **136.6 s**, 136.3 s | **70.0 s** |
-| the same: preparing the prover (once for each circuit shape) | 67.9 s | 68.2 s |
-| the same: building the circuit (CPU in both) | 191.0 s | 190.9 s |
-| the same: proof, checked in | 4,980,667 B, 34 ms | 4,977,819 B, 31 ms |
-| the same: peak memory | 253 GB | 299 GB |
-| 2 block proofs into a day proof: proving | 41.4 s | 23.4 s |
-| 8 block proofs into a day proof: proving | 113.1 s | 59.4 s |
+![Proving time by block size, CPU against GPU](bench/charts/block-time-gpu.png)
 
-Proofs differ by a few KB from run to run (salts and grinding); every one verifies and refuses a changed statement.
-The GPU's extensions, Merkle trees and constraints equal Plonky3's word for word (pq-gpu-prover's tests, run on
-the card; `PQT_GPU=check` compares every constraint result with the CPU's). The block's BLAKE2s table is 66 GB,
-132 GB extended, on a 16 GB card: it goes through in slices of 32 columns, copied through small page-locked buffers
-while the card works, and each row's BLAKE2s state is absorbed on the card, so the tree that commits the table takes
-its leaves from there. Where the GPU proof's time goes (Plonky3's timers, 71.0 s in that run): 23.4 s committing
-the traces (extensions and trees, on the card, limited by PCIe and host copies), 13.0 s the constraints of the two
-biggest tables and 12.0 s the openings, both on the CPU because they read all of the extension in host memory, and
-the rest building and copying traces on the CPU. Sending the big tables' constraints to the card in pieces of rows
-was slower (104 s), so it is off by default.
+![Peak RAM by block size, CPU against GPU](bench/charts/block-memory-gpu.png)
 
+| transactions in the block | CPU (Plonky3) | GPU | proof | GPU proof checked in | peak memory, CPU | peak memory, GPU |
+|---|---|---|---|---|---|---|
+| 8, one circuit | 9.3 s | 7.3 s | 4.80 MB | 38 ms | 40 GiB | 20 GiB |
+| 42, one circuit | 95.7 s | **32.5 s** | 4.99 MB | 44 ms | 242 GiB | 79 GiB |
+| 71, one circuit | 111.1 s | **40.2 s** | 6.15 MB | 56 ms | 313 GiB | 128 GiB |
+| 142, two of 71 and a fold | not run | **103.0 s** | 6.06 MB | 51 ms | - | 128 GiB |
+| 160, four of 40 and a fold | 478.6 s | 158.4 s | 5.04 MB | 43 ms | 238 GiB | 79 GiB |
+
+- The times are for proving alone, one proof after another on one card. Running the circuits comes on top: 4.7 s at
+  42 transactions; at 142, 7.9 s for each 71 and 2.0 s for the fold, which brings 103 s to about 121 s if nothing
+  overlaps. Building a circuit and preparing its prover is paid once for each block size: 142 + 43 s at 42
+  transactions, 242 + 72 s at 71.
+- 71 is the most one proof holds: past that the BLAKE2s table outgrows 2^23 rows, the most KoalaBear allows at
+  blowup 2. It costs little more than 42, whose table is the same size with 41% of its rows padding.
+- RAM follows the size of one proof, not of the block, as the proofs are made one after another: 142 transactions
+  need no more than 71. The card's own 24 GB is not counted.
+- At 142 transactions a block the proof is 43 KB a transaction, against 119 KB at 42.
+- These are runs of the recursion tests (tests/recursion.rs, `PQT_GPU=rebuild`), whose circuit packs 28 arithmetic
+  operations a row (48 at 71 and 142). **`pq-block-aggregate` packs 14 and does not get these times yet:** its
+  8-transaction block took 27.5 s with the card and 16.4 s without.
+
+The block's BLAKE2s table is 66 GB, 132 GB extended, and is never held whole, on the card or off it: the circuit
+hands over 16 of its 1,968 columns (0.5 GB), and the card rebuilds the rest, a slice of columns at a time, whenever
+the prover reads the table. For a table of this size its commitment and opening proof are byte for byte Plonky3's
+(pq-gpu-prover's `rebuild_pcs`), and `PQT_GPU=rebuild-check` compares every quotient made on the card with the
+CPU's. Of the 32.5 s, 10.5 s are the quotients, 7.8 s committing the tables, 6.1 s the openings and 4.2 s FRI. Every
+number, and the logs: [results.md](https://github.com/plowsof/pq-gpu-prover/blob/main/docs/results.md),
+[block-rebuild-3090.txt](https://github.com/plowsof/pq-gpu-prover/blob/main/bench/block-rebuild-3090.txt).
+
+An earlier version, which sent the whole table through the card in slices, took 70.0 s on an RTX 5080 against 136.6
+s on its box's 48 threads. It also made day proofs, of block proofs that cover one transaction each: 23.4 s against
+41.4 s for 2 of them, 59.4 s against 113.1 s for 8 ([block-gpu-5080.txt](bench/results/block-gpu-5080.txt)).
 
 Where proving time goes ([block-profile.txt](bench/results/block-profile.txt), EPYC 7402P, Plonky3's own timers):
 for a block of 16 transactions, 35.2 of the 45.2 s of proving are the low-degree extension (the DFTs of every
@@ -497,7 +511,7 @@ the GPU gives the same proof (its LDEs equal the CPU's, checked on the card) in 
 matrices go to the card and back for each LDE. The decision then was to keep the block prover on the CPU, with
 Radix2DitParallel and the AVX2 build; a newer CPU helps (Zen 4 against Zen 2: 24-35 s against 50 s). **Since 22
 December: a GPU when there is one.** pq-gpu-prover keeps each extension on the card for its Merkle tree and streams
-the tables too big for the card, and proves the 42-transaction block in half the CPU's time
+the tables too big for the card, or rebuilds them there, and proves the 42-transaction block in a third of the CPU's time
 ([on a GPU](#on-a-gpu)); without a GPU the CPU path is unchanged and gives the same proofs.
 
 ## Roadmap
@@ -508,8 +522,9 @@ In order:
    and prepared prover between blocks (236 of the 460 s of a 42-transaction block are building and preparing them);
    fewer cells to transform, which is what the DFTs cost: fewer BLAKE2s compressions for each transaction proof
    checked (fewer queries in the transaction proofs, narrower rows); then a narrower BLAKE2s table for a smaller
-   block proof. On a GPU proving takes half the CPU's time ([on a GPU](#on-a-gpu)); what stays on the CPU there is
-   the constraints and openings of the tables bigger than the card, and building the traces.
+   block proof. On a GPU proving takes a third of the CPU's time ([on a GPU](#on-a-gpu)); what stays on the CPU
+   there is the arithmetic table's constraints and building the traces. `pq-block-aggregate` does not reach those
+   times yet: its circuit has to pack more arithmetic operations a row, which changes the verifier pins.
 2. **Recursion:** a whole day (720 blocks) folded as a tree of block proofs (the tree code is built and measured on 42
    transaction proofs; 8 block proofs in one circuit took 255 GB);
    monerod keeping block proofs in place of transaction proofs (block proofs through monerod are built and
@@ -536,7 +551,7 @@ What the PoC uses, what else was measured, and why. Every figure is from a run i
 | migration prover | our BLAKE2s STARK | SP1: 790-805 KB a proof, 3 min and 27 GB on 44 threads, not zero-knowledge, Poseidon2 inside ([round8-full.txt](bench/results/round8-full.txt)). Ours: 5.7 MB, 6-8 s, 5-9 GB ([e2e-polyseed-bundle.txt](bench/results/e2e-polyseed-bundle.txt)) | no Poseidon, zero-knowledge, and 178 s against 6-8 s (on different servers, 44 and 32 threads); the larger proof matters little for a one-time migration, and the recursion is meant to fold it |
 | Polyseed (10,000 PBKDF2 rounds) | segment proofs of 500 rounds, chained by BLAKE2s commitments | one proof: 158 GB of RAM; segments of 250 to 2,500 rounds: 10.6 to 64 GB ([polyseed-segments.txt](bench/results/polyseed-segments.txt)) | at 500 rounds the peak is 13.8 GB; shorter segments barely lower it (10.6 GB at 250) while the proofs nearly double (44 MB against 25 MB) |
 | transcript sampling | 24 bytes reduced mod p, no rejection | rejection sampling, as Plonky3's default | the recursive verifier needs a fixed shape; the bias is about 2^-160 |
-| block prover hardware | a GPU when there is one (pq-gpu-prover), else the CPU: Radix2DitParallel, AVX2 build | the 42-transaction block on one box: 70.0 s on an RTX 5080 against 136.6 s on its EPYC 7443, the same proofs ([block-gpu-5080.txt](bench/results/block-gpu-5080.txt)). Earlier: GPU coset LDEs alone (RTX 6000 Ada): 29.7-31.2 s against 23.9-34.8 s on the CPU for 16 transactions; AVX-512: no measurable difference; four other DFTs: none faster ([block-dft-gpu.txt](bench/results/block-dft-gpu.txt)) | the DFTs are 78% of CPU proving; moving them alone to a GPU cost as much in copies as it saved, and keeping each extension on the card for its Merkle tree, with the tables bigger than the card streamed in column slices, halves proving time |
+| block prover hardware | a GPU when there is one (pq-gpu-prover), else the CPU: Radix2DitParallel, AVX2 build | the 42-transaction block: 32.5 s and 79 GiB on an RTX 3090 against 95.7 s and 242 GiB on an EPYC 7443 ([on a GPU](#on-a-gpu)). Earlier: GPU coset LDEs alone (RTX 6000 Ada): 29.7-31.2 s against 23.9-34.8 s on the CPU for 16 transactions; AVX-512: no measurable difference; four other DFTs: none faster ([block-dft-gpu.txt](bench/results/block-dft-gpu.txt)) | the DFTs are 78% of CPU proving; moving them alone to a GPU cost as much in copies as it saved, and keeping each extension on the card for its Merkle tree, with the BLAKE2s table rebuilt on the card from its inputs, cuts proving time to a third |
 | recursion | extend Plonky3-recursion with BLAKE2s | writing our own verifier circuit | reuses a maintained verifier; the changes are on a public branch |
 | key exchange | X-Wing (ML-KEM-768 + X25519) | ML-KEM-512 and -1024 ([notes.txt](bench/results/notes.txt)): notes of 856 and 1,656 B against 1,176 B | X-Wing is a published combiner at NIST level 3, and stays safe if either half breaks. MIKE, the sketch's choice, is not tried yet (question 1) |
 | view tags | from the whole X-Wing secret | from X25519 alone, as Jamtis-383 does with its curve secret | tevador's review: a quantum attacker who solves X25519 would find a wallet's outputs. Scanning a transaction that is not yours takes 65 µs ([notes.txt](bench/results/notes.txt)) |
