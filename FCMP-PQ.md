@@ -535,7 +535,7 @@ compared with each other: AMD EPYC 7443 (24 cores, 48 threads, up to 4.0 GHz), 2
 | scan a transfer that is not yours | 92.6 us (derivation + 2 view tags) | 61.0 us (view tags + self view tags) |
 | scan a transfer that pays you | - | 62.1 us (decapsulate, open, decrypt the address tag) |
 | address | 95 characters | 1,765 characters |
-| move legacy outputs to PQ (a migration proof) | - | 5.1-6.5 s and 5.4-8.8 GB for one proof of 1-2 outputs, 5.7 MB; 8 outputs in one proof 14.5 s, 23.1 GB, 5.76 MB; a Polyseed seed 107.5 s, 13.3 GB, 24.6 MB (its key derivation is in the proof) |
+| move legacy outputs to PQ (a migration proof) | - | 5.1-6.5 s and 5.4-8.8 GB for one proof of 1-2 outputs, 5.7 MB; 8 outputs in one proof 14.5 s, 23.1 GB, 5.76 MB; a Polyseed seed 107.5 s, 13.3 GB, 24.6 MB (its key derivation is in the proof; [5.3 GB since 23 December](#migrating-a-wallet)) |
 
 Phones were not measured.
 
@@ -772,4 +772,4 @@ Each question lists the data the PoC has for it so far.
    *Data:* tevador's appendix C mnemonics decode with the flag set, and the migration's PBKDF2 gives their s_m
    (a test in [kdf.rs](pq-zk/relation/src/kdf.rs)). The migration today does not look at the flag.
 
-More detail: [BENCHMARKS.md](BENCHMARKS.md) and the raw results in [bench/results/](bench/results/).
+The main figures on one page: [BENCHMARKS.md](BENCHMARKS.md). The raw results are in [bench/results/](bench/results/).

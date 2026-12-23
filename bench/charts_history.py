@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Charts for HISTORY.md: how the proof of concept got here (SP1, rounds 1-5, the first per-block design).
 
-Every number below comes from a file in bench/results/ or from Monero mainnet (see BENCHMARKS.md for each source).
+Every number below comes from a file in bench/results/ or from Monero mainnet (see BENCHMARKS-POSEIDON2.md for each source).
 Run: python3 bench/charts_history.py   (writes bench/charts/history/*.png)
 """
 import os
