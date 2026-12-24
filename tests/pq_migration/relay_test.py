@@ -28,6 +28,7 @@ import urllib.request
 PORT = int(os.environ.get("PORT", 28961))
 DELAY = 1800
 SEED, KEYS = 2, 1
+NOT_ROUND = "only round amounts may migrate: 1, 2 or 5 times a power of ten, from 0.01 to 10,000 XMR (pq-wallet split)"
 
 VERIFIER = r"""#!/bin/bash
 # stands in for pq-verify: the lines of the "proof" up to "--" are what it states
@@ -99,9 +100,9 @@ def until(check, why, seconds=60):
 
 
 class Node:
-    def __init__(self, name, at, peers):
+    def __init__(self, name, at, peers, extra=()):
         self.name, self.rpc_port, self.p2p_port = name, PORT + 10 * at, PORT + 10 * at + 1
-        self.peers, self.process = peers, None
+        self.peers, self.extra, self.process = peers, extra, None
         self.dir = os.path.join(DATA, name)
         os.mkdir(self.dir)
         self.verifier = os.path.join(self.dir, "verify.sh")
@@ -120,6 +121,7 @@ class Node:
             "--max-connections-per-ip", "20", "--pq-require-zk", "--pq-verifier", self.verifier, "--pq-migration-delay",
             str(DELAY), "--pq-block-max-mb", "50", "--max-concurrency", "4", "--log-file", self.log, "--log-level", "0,net.cn:DEBUG",
         ]
+        args += self.extra
         args += ["--offline"] if alone else [f"--add-exclusive-node=127.0.0.1:{p.p2p_port}" for p in self.peers]
         with open(os.path.join(self.dir, "stdout.log"), "a") as out:
             self.process = subprocess.Popen(args, stdout=out, stderr=out)
@@ -485,6 +487,31 @@ def main():
     a.start()
     agree(a, b, c)
     ok("a block with a wrong proof: refused; the node that made it follows the others again")
+
+    # a node on its own that only takes round amounts, until the closing height
+    e = Node("E", 3, [], ["--pq-round-amounts", "--pq-keys-close-height", "8"])
+    NODES.append(e)
+    e.start(alone=True)
+    e.mine(5)
+    xmr = 10**12
+    for amount in (3 * xmr, xmr + 1, xmr // 200, 11):
+        migrate(e, amount, expect=NOT_ROUND)
+    _, first = migrate(e, 5 * xmr)
+    _, second = migrate(e, xmr // 100)
+    e.mine()
+    e.mine()
+    if e.status(first, second) != ["migrated"] * 2 or not e.info()["round_amounts"] or not e.info()["keys_closed"]:
+        fail("round amounts")
+    # nobody can split coins any more, so every amount goes
+    _, third = migrate(e, 3 * xmr)
+    e.mine()
+    state = e.state()
+    e.stop()
+    e.start(alone=True)
+    if e.status(third) != ["migrated"] or e.state() != state or state["migrated_amount"] != str(8 * xmr + xmr // 100):
+        fail(f"round amounts after a restart: {e.state()}")
+    e.stop()
+    ok("only round amounts migrate, until the closing height")
 
     # all of it again from the disk
     state = c.state()

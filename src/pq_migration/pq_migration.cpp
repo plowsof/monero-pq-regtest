@@ -1551,7 +1551,7 @@ std::string manager::apply_migration(const MigrationTransaction& t, bool for_poo
   std::string reason;
   if (!shown_amount_matches(m))
     return "the amount shown is not the one in the proof";
-  if (keys_closed(m.path, reason))
+  if (keys_closed(m.path, reason) || not_round(m.amount, reason))
     return reason;
   const MigrationStatus before = migration_status(m_legacy_state, m_migration_state, m.legacy_key_image);
   if (before.type == MigrationStatusType::spent)
@@ -1601,6 +1601,15 @@ bool manager::keys_closed(MigrationPath path, std::string& reason) const
   if (path == MigrationPath::seed || !pq_frozen::keys_closed(m_legacy_height))
     return false;
   reason = "migrations without the seed closed at height " + std::to_string(pq_frozen::close_height());
+  return true;
+}
+
+bool manager::not_round(std::uint64_t amount, std::string& reason) const
+{
+  // after the closing height nobody can split coins any more, so the rule would shut out all who did not
+  if (!pq_frozen::round_amounts() || pq_frozen::keys_closed(m_legacy_height) || is_round_amount(amount))
+    return false;
+  reason = "only round amounts may migrate: 1, 2 or 5 times a power of ten, from 0.01 to 10,000 XMR (pq-wallet split)";
   return true;
 }
 
@@ -2736,7 +2745,7 @@ bool manager::migrate(const migrate_request& request, std::vector<migrate_item>&
       continue;
     }
 
-    if (keys_closed(request.path, item.reason))
+    if (keys_closed(request.path, item.reason) || not_round(o.amount, item.reason))
     {
       items.push_back(item);
       continue;
@@ -2926,6 +2935,7 @@ bool manager::get_info(info& result, std::string& error)
   result.waiting_amount = waiting_total(m_migration_state).str();
   result.keys_close_height = pq_frozen::close_height();
   result.keys_closed = pq_frozen::keys_closed(m_legacy_height);
+  result.round_amounts = pq_frozen::round_amounts();
   result.legacy_root = to_hex(m_root);
   result.zk_migrations = count_zk_migrations(m_migration_state);
   result.pq_merges = m_pq_state.applied_transactions.size();

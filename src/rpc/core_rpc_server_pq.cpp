@@ -233,6 +233,7 @@ namespace cryptonote
     res.waiting_amount = info.waiting_amount;
     res.keys_close_height = info.keys_close_height;
     res.keys_closed = info.keys_closed;
+    res.round_amounts = info.round_amounts;
     res.legacy_root = info.legacy_root;
     res.zk_migrations = info.zk_migrations;
     res.pq_merges = info.pq_merges;

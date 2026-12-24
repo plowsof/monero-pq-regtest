@@ -18,6 +18,7 @@ namespace pq_frozen
     std::unordered_set<crypto::key_image> waits;
     std::string file_path;
     std::atomic<std::uint64_t> closes_at{0};
+    std::atomic<bool> only_round{false};
 
     bool save_locked()
     {
@@ -103,5 +104,15 @@ namespace pq_frozen
   {
     const std::uint64_t at = closes_at;
     return at != 0 && height >= at;
+  }
+
+  void set_round_amounts(bool only)
+  {
+    only_round = only;
+  }
+
+  bool round_amounts()
+  {
+    return only_round;
   }
 }

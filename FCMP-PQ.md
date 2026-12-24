@@ -15,7 +15,7 @@ seeds.
 - a supply check: migrated amounts are public, and no more coins can come through than were ever made
 - a closing height, off by default, after which today's keys no longer move coins ([the turnstile](#the-turnstile))
 - splitting coins into round amounts and migrating them at random times, so that they do not lead back to you
-  ([round amounts](#round-amounts))
+  ([round amounts](#round-amounts)); nodes can refuse all other amounts, off by default
 - private payments with hidden amounts; wallets find their own outputs
 - refusing double spends, changed transactions, and old-style spends of migrated outputs
 - migrations and payments go from node to node, wait in every node's pool, and are listed in blocks, so all nodes
@@ -34,7 +34,6 @@ seeds.
 - **Paying miners:** the fee of a payment is taken from the sender, but no miner gets it.
 - **Hiding where a payment came from:** no Dandelion++ and no Tor for migrations and payments, so a node's peers can
   see that it sent one first.
-- **Enforcing round amounts:** the wallet can split coins into them, but nodes take any amount.
 - **Wallets:** only the command-line tool here, `pq-wallet`; not monero-wallet-cli or the GUI. A hardware wallet's seed
   has to be on the computer.
 
@@ -102,6 +101,8 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 - **Migrations and payments in every node's pool and in blocks, and block proofs sent between nodes** (24 December):
   a new node caught up, and checked everything, when no node had the payments' own proofs any more
   ([the network](#the-network)).
+- **A rule for round amounts** (24 December): with `--pq-round-amounts` nodes refuse migrations of any other amount,
+  until the closing height ([round amounts](#round-amounts)).
 - **A supply check and a closing height** (23 December): migrated amounts are shown and counted against all coins ever
   made, and `--pq-keys-close-height` ends old-style spends and migrations by keys ([the turnstile](#the-turnstile)).
 - **Migrating in round amounts** (23 December): `pq-wallet split` and `migrate --pieces`, as Zcash's draft ZIP 318 does
@@ -356,9 +357,12 @@ Somebody watching sees that someone moved 20, not whose it was, nor which other 
   of today's payments.
 
 The price is a proof for every piece, 5.7 MB or more, 33.5 MB with Polyseed. Folding them per block would shrink that;
-monerod does not take folded migrations yet. monerod accepts amounts that are not round, so a wallet that does not split
-stands out; a rule against them would be easy to add. The split is an old-style payment, so it has to be made before the
-closing height.
+monerod does not take folded migrations yet. The split is an old-style payment, so it has to be made before the closing
+height.
+
+By default monerod takes amounts that are not round, so a wallet that does not split stands out. With
+`--pq-round-amounts`, the same on every node, it refuses them. From the closing height on it takes every amount again:
+nobody can split any more then, and the rule would shut out all who had not.
 
 **Proposals being discussed now** are for a different step, from today's outputs to FCMP++ on larger curves
 ([research-lab #170](https://github.com/monero-project/research-lab/issues/170)), which is not post-quantum. The
@@ -823,8 +827,8 @@ In order:
 5. **Folding the new Polyseed proofs:** at blowup 8 each proof costs the folding circuit more hashing: a segment 30,571
    BLAKE2s compressions instead of 24,442, a migration proof 149,322 instead of 98,759. The whole migration is not
    folded again yet.
-6. **The turnstile:** FCMP++/Carrot outputs, and a rule that only takes round amounts ([the turnstile](#the-turnstile)).
-   The supply check, the closing height and migrating in round amounts are built.
+6. **The turnstile:** FCMP++/Carrot outputs ([the turnstile](#the-turnstile)). The supply check, the closing height, and
+   round amounts with a rule for them are built.
 7. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
    spend authorization and multisig in the STARK; a bridge from FCMP++ on 383-bit curves (for the case where it forks
    first; see question 6).

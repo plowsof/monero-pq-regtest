@@ -140,6 +140,10 @@ namespace cryptonote
   , "From this block height on, refuse old-style spends and PQ migrations without the seed; 0 means never (regtest proof of concept)"
   , 0
   };
+  static const command_line::arg_descriptor<bool> arg_pq_round_amounts = {
+    "pq-round-amounts"
+  , "Only take PQ migrations of round amounts, until the closing height; the same on every node (regtest proof of concept)"
+  };
   static const command_line::arg_descriptor<uint64_t> arg_test_drop_download_height = {
     "test-drop-download-height"
   , "Like test-drop-download but discards only after around certain height"
@@ -329,6 +333,7 @@ namespace cryptonote
     command_line::add_arg(desc, arg_regtest_on);
     command_line::add_arg(desc, arg_keep_fakechain);
     command_line::add_arg(desc, arg_pq_keys_close_height);
+    command_line::add_arg(desc, arg_pq_round_amounts);
     command_line::add_arg(desc, arg_fixed_difficulty);
     command_line::add_arg(desc, arg_dns_checkpoints);
     command_line::add_arg(desc, arg_prep_blocks_threads);
@@ -489,6 +494,7 @@ namespace cryptonote
       return false;
     }
     pq_frozen::set_close_height(command_line::get_arg(vm, arg_pq_keys_close_height));
+    pq_frozen::set_round_amounts(command_line::get_arg(vm, arg_pq_round_amounts));
     m_disable_dns_checkpoints |= not allow_dns;
 
     std::string db_sync_mode = command_line::get_arg(vm, cryptonote::arg_db_sync_mode);

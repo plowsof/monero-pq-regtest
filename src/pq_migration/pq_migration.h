@@ -219,6 +219,8 @@ namespace pq_migration
     // --pq-keys-close-height, and whether the chain is there
     std::uint64_t keys_close_height;
     bool keys_closed;
+    // --pq-round-amounts
+    bool round_amounts;
     std::string legacy_root;
     std::uint64_t zk_migrations;
     std::uint64_t pq_merges;
@@ -360,6 +362,8 @@ namespace pq_migration
                             std::uint64_t& ms, std::string& error, bool* wrong = nullptr);
     // whether a migration on this path comes too late (--pq-keys-close-height)
     bool keys_closed(PQHF16::MigrationPath path, std::string& reason) const;
+    // whether this amount may not migrate (--pq-round-amounts)
+    bool not_round(std::uint64_t amount, std::string& reason) const;
     bool spend_in_pool(const PQHF16::LegacyKeyImage& key_image) const;
     // why the state refused a migration
     std::string refusal(const PQHF16::MigrationLegacyOutputTransaction& t, PQHF16::MigrationStatusType before) const;
