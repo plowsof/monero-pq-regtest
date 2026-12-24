@@ -62,6 +62,8 @@ migration proofs until 20 December; the SP1 sections below describe that earlier
   a block. The list is kept in `pq_frozen_key_images` in the data directory.
 - `--pq-keys-close-height <height>` (default 0, never): from that block on, old-style spends and migrations without the
   seed are refused.
+- `--pq-round-amounts` (off by default, the same on every node): only [round amounts](FCMP-PQ.md#round-amounts) may
+  migrate, until the closing height. After it nobody can split coins any more, so every amount goes.
 - A post-quantum payment protocol on top: PQ addresses, PQ transfers proved by STARKs, ML-KEM-768 notes and PQ key
   images.
 - `pq-wallet-seed`: the upstream `wallet_seed` tool, which also prints the view key and the address.
@@ -169,7 +171,7 @@ So ML-KEM-768 stays: the bigger choices change less than 0.5% of a transfer, whi
 | `pq_migration_status` | `key_images` | per key image: `spent`, `not_migrated`, `in_pool` (until a block has it), `waiting` (+ `waiting_time_left`) or `migrated`; `amount` |
 | `pq_get_pool` | | `items` that wait for a block: `id`, `kind`, `bytes`, `received`, `key_images` |
 | `pq_get_block_items` | `height` | `ids` of the items the block lists |
-| `pq_migration_info` | | counts, `time`, `delay`, `legacy_root`, `zk_migrations`; the turnstile: `supply`, `migrated_amount`, `waiting_amount` (atomic units, as text); `keys_close_height`, `keys_closed`; `pool_items`, `block_items` |
+| `pq_migration_info` | | counts, `time`, `delay`, `legacy_root`, `zk_migrations`; the turnstile: `supply`, `migrated_amount`, `waiting_amount` (atomic units, as text); `keys_close_height`, `keys_closed`, `round_amounts`; `pool_items`, `block_items` |
 | `pq_submit_transfer` | `proof`, `notes` (one per new output) | `accepted` or a `reason`, `key_images`, `fee`, `pq_root`, `id`, `verify_ms` |
 | `pq_submit_cover` | `proof`: hex of a block proof (`pq-block-aggregate`) for transfers in the chain | `covered`: how many own proofs it replaces, here and on the other nodes; `bundle_bytes`: what nodes send each other; `store_bytes_before`, `store_bytes_after`, `verify_ms` |
 | `pq_get_outputs` | `start` (0), `count` (1000) | PQ outputs with their notes |

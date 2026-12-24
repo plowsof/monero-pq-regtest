@@ -896,6 +896,21 @@ inline bool shown_amount_matches(const MigrationLegacyOutputTransaction& legacy_
                                 legacy_output.amount_randomness);
 }
 
+// 1, 2 or 5 times a power of ten, from 0.01 to 10,000 XMR: what pq-wallet split pays (pieces.rs)
+inline bool is_round_amount(std::uint64_t amount)
+{
+  constexpr std::uint64_t smallest = 10000000000ull, largest = 10000000000000000ull;
+  if (amount < smallest || amount > largest)
+  {
+    return false;
+  }
+  while (amount % 10 == 0)
+  {
+    amount /= 10;
+  }
+  return amount == 1 || amount == 2 || amount == 5;
+}
+
 // no more coins come through than were ever made. A migration without a seed also leaves room for the ones that wait.
 // One with a seed does not: a false claim that waits must not keep an owner out
 inline bool fits_supply(

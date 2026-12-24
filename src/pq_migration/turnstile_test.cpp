@@ -131,6 +131,22 @@ int main()
           "the count goes past 2^64 without wrapping");
   }
 
+  {
+    const std::uint64_t cent = 10000000000ull;
+    bool good = true, bad = false;
+    for (std::uint64_t unit = cent; unit <= 1000000 * cent; unit *= 10)
+    {
+      good = good && is_round_amount(unit) && (unit == 1000000 * cent || (is_round_amount(2 * unit) && is_round_amount(5 * unit)));
+      for (const std::uint64_t n : {3, 4, 6, 7, 8, 9, 11, 12, 15, 25})
+        bad = bad || is_round_amount(n * unit);
+      bad = bad || is_round_amount(unit + 1) || is_round_amount(unit - 1);
+    }
+    check(good, "round amounts: 1, 2 and 5 times a power of ten, from 0.01 to 10,000 XMR");
+    for (const std::uint64_t n : {std::uint64_t(0), std::uint64_t(1), cent / 10, cent / 2, 2000000 * cent, 5000000 * cent, 10000000 * cent, ~std::uint64_t(0)})
+      bad = bad || is_round_amount(n);
+    check(!bad, "no other amount is round");
+  }
+
   std::printf("all turnstile tests passed\n");
   return 0;
 }

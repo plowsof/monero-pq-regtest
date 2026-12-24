@@ -30,4 +30,8 @@ namespace pq_frozen
   std::uint64_t close_height();
   // whether that holds for a block at this height
   bool keys_closed(std::uint64_t height);
+
+  // whether only round amounts may migrate
+  void set_round_amounts(bool only);
+  bool round_amounts();
 }

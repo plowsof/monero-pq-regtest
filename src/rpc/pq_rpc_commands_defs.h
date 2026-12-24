@@ -199,6 +199,7 @@ namespace cryptonote
       std::string waiting_amount;
       uint64_t keys_close_height;
       bool keys_closed;
+      bool round_amounts;
       std::string legacy_root;
       uint64_t zk_migrations;
       uint64_t pq_merges;
@@ -226,6 +227,7 @@ namespace cryptonote
         KV_SERIALIZE(waiting_amount)
         KV_SERIALIZE(keys_close_height)
         KV_SERIALIZE(keys_closed)
+        KV_SERIALIZE(round_amounts)
         KV_SERIALIZE(legacy_root)
         KV_SERIALIZE(zk_migrations)
         KV_SERIALIZE(pq_merges)
