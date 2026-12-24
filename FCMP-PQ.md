@@ -19,14 +19,21 @@ seeds.
 - private payments with hidden amounts; wallets find their own outputs
 - refusing double spends, changed transactions, and old-style spends of migrated outputs
 - migrations and payments go from node to node, wait in every node's pool, and are listed in blocks, so all nodes
-  agree on them; when a block is undone, so is what it lists ([the network](#the-network))
+  agree on them ([the network](#the-network)); tested with real proofs on three nodes
+- a new node, or one that was away, gets all of them from the others; when a block is undone, what it lists goes back
+  to the pool
 - one proof for a block's transactions, checked by monerod (tested with 2 transfers), made on a CPU or a GPU
 
 **Does not work yet:**
 
 - **Block proofs on the network:** a node takes a block proof and drops the proofs it covers, but does not send it to
-  others, and a new node still needs every single proof.
-- **Folding:** monerod does not take folded blocks or folded migrations.
+  others. A new node needs every single proof, and cannot get those that all others have dropped.
+- **Folding:** monerod does not take folded blocks or folded migrations. So a block can be proved in several smaller
+  proofs to save memory ([how much](#less-memory-on-a-cpu)), but they are not made into one again.
+- **Paying miners:** the fee of a payment is taken from the sender, but no miner gets it.
+- **Hiding where a payment came from:** no Dandelion++ and no Tor for migrations and payments, so a node's peers can
+  see that it sent one first.
+- **Enforcing round amounts:** the wallet can split coins into them, but nodes take any amount.
 - **Wallets:** only the command-line tool here, `pq-wallet`; not monero-wallet-cli or the GUI. A hardware wallet's seed
   has to be on the computer.
 
