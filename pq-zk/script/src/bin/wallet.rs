@@ -19,6 +19,7 @@
 //!                                                nothing in the migrations shows that they are one wallet's
 //!   pq-wallet <file> transfer <PQ address> <amount> [--fee N] [--save-request FILE]
 //!                                                prove (STARK) and submit a PQ transfer
+//!   What migrate and transfer submit waits in the nodes' pool until a block has it.
 //!   migrate and transfer: --save-request FILE keeps the request; with --no-submit it is only saved (for
 //!   pq-aggregate, which proves many requests as one)
 //! Options: --daemon http://127.0.0.1:28081 (the unrestricted RPC port), --mode dedicated|compressed|core (migrations; dedicated: our BLAKE2s STARK, the default),
@@ -165,9 +166,21 @@ fn take_group(w: &mut WalletFile, keys: &Keys, group: &mut Vec<Seen>) {
 }
 
 fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
+    scan(w, keys, daemon);
+    // another chain can have the same last output and differ before it
+    let info = rpc(daemon, "pq_migration_info", json!({})).unwrap_or_else(|e| die(e));
+    let leaves: Vec<Pq> = w.leaves.iter().map(|l| hpq(l)).collect();
+    if !leaves.is_empty() && info["pq_root"].as_str() != Some(hex::encode(tr::merkle_root(&leaves)).as_str()) {
+        w.leaves.clear();
+        w.outputs.clear();
+        scan(w, keys, daemon);
+    }
+}
+
+fn scan(w: &mut WalletFile, keys: &Keys, daemon: &str) {
     let first = rpc(daemon, "pq_get_outputs", json!({"start": 0, "count": 1})).unwrap_or_else(|e| die(e));
     let total = first["total"].as_u64().unwrap_or(0);
-    // after a rollback of the PQ state, or another chain: scan again from the start
+    // blocks were undone, or it is another chain: scan again from the start
     let mut rescan = (total as usize) < w.leaves.len();
     if !rescan && !w.leaves.is_empty() {
         let o = &rpc(daemon, "pq_get_outputs", json!({"start": w.leaves.len() - 1, "count": 1})).unwrap_or_else(|e| die(e))["outputs"][0];
@@ -210,16 +223,13 @@ fn refresh(w: &mut WalletFile, keys: &Keys, daemon: &str) {
         }
     }
     take_group(w, keys, &mut group);
-    let unspent: Vec<String> = w.outputs.iter().filter(|o| !o.spent).map(|o| o.key_image.clone()).collect();
-    if !unspent.is_empty() {
-        let r = rpc(daemon, "pq_key_images_spent", json!({"key_images": unspent})).unwrap_or_else(|e| die(e));
+    // all of them: a payment that did not get into the chain gives its inputs back
+    let key_images: Vec<String> = w.outputs.iter().map(|o| o.key_image.clone()).collect();
+    if !key_images.is_empty() {
+        let r = rpc(daemon, "pq_key_images_spent", json!({"key_images": key_images})).unwrap_or_else(|e| die(e));
         let spent: Vec<bool> = r["spent"].as_array().map(|a| a.iter().map(|b| b.as_bool().unwrap_or(false)).collect()).unwrap_or_default();
-        for (ki, s) in unspent.iter().zip(spent) {
-            if s {
-                if let Some(o) = w.outputs.iter_mut().find(|o| &o.key_image == ki) {
-                    o.spent = true;
-                }
-            }
+        for (o, s) in w.outputs.iter_mut().zip(spent) {
+            o.spent = s;
         }
     }
 }
@@ -435,7 +445,7 @@ fn migrate(w: &mut WalletFile, keys: &Keys, daemon: &str, mode: &str, args: &[St
     if no_submit {
         return;
     }
-    println!("migrated: {done}");
+    println!("sent: {done}, waiting for a block");
     refresh(w, keys, daemon);
 }
 

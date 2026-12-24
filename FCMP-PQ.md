@@ -5,10 +5,10 @@
 **This is exploratory work, not a design for Monero.** Its purpose is to find out, with running code and measurements,
 whether a fully post-quantum Monero like the sketch in
 [research-lab #167](https://github.com/monero-project/research-lab/issues/167) can work, and what it costs wallets,
-nodes and block provers in size, time and memory. It runs on one node, on regtest. Nothing is audited. Never use real
-keys or seeds.
+nodes and block provers in size, time and memory. It runs on regtest only. Nothing is audited. Never use real keys or
+seeds.
 
-**Works**, on one regtest node:
+**Works**, on regtest:
 
 - migrating today's outputs by seed (Polyseed, Cake, Trezor, Ledger, MyMonero, this PoC's own 25 words), or by keys
   after a wait
@@ -18,14 +18,22 @@ keys or seeds.
   ([round amounts](#round-amounts))
 - private payments with hidden amounts; wallets find their own outputs
 - refusing double spends, changed transactions, and old-style spends of migrated outputs
-- undoing merges, and checking every proof again after a restart
+- migrations and payments go from node to node, wait in every node's pool, and are listed in blocks, so all nodes
+  agree on them ([the network](#the-network)); tested with real proofs on three nodes
+- a new node, or one that was away, gets all of them from the others; when a block is undone, what it lists goes back
+  to the pool
 - one proof for a block's transactions, checked by monerod (tested with 2 transfers), made on a CPU or a GPU
 
 **Does not work yet:**
 
-- **Network:** migrations and payments are not relayed or put in blocks, so nodes cannot agree on them. They are
-  handed to one node by RPC. Chain reorganisations do not undo them.
-- **Folding:** monerod does not take folded blocks or folded migrations.
+- **Block proofs on the network:** a node takes a block proof and drops the proofs it covers, but does not send it to
+  others. A new node needs every single proof, and cannot get those that all others have dropped.
+- **Folding:** monerod does not take folded blocks or folded migrations. So a block can be proved in several smaller
+  proofs to save memory ([how much](#less-memory-on-a-cpu)), but they are not made into one again.
+- **Paying miners:** the fee of a payment is taken from the sender, but no miner gets it.
+- **Hiding where a payment came from:** no Dandelion++ and no Tor for migrations and payments, so a node's peers can
+  see that it sent one first.
+- **Enforcing round amounts:** the wallet can split coins into them, but nodes take any amount.
 - **Wallets:** only the command-line tool here, `pq-wallet`; not monero-wallet-cli or the GUI. A hardware wallet's seed
   has to be on the computer.
 
@@ -36,7 +44,7 @@ keys or seeds.
 - **FCMP++ and Carrot outputs.** Only today's outputs can migrate. The roadmap in #167 has FCMP++ first.
 - **SPHINCS+ signatures, multisig, and one running proof for the whole chain**, all in the sketch.
 
-23 December 2026. Latest changes: [What changed since 19 December](#what-changed-since-19-december); next steps: [Roadmap](#roadmap).
+24 December 2026. Latest changes: [What changed since 19 December](#what-changed-since-19-december); next steps: [Roadmap](#roadmap).
 
 ## In short
 
@@ -55,13 +63,13 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
 - **Chain bloat:** a block's transaction proofs fold into one recursive STARK, BLAKE2s inside and out: a
   block's 42 transaction proofs (16.7 MB) become one proof of 1.27-1.63 MB folded as a tree, or 4.99 MB in one
   circuit (see [Recursion](#recursion-with-blake2s)). Monerod checks
-  block proofs and can drop the transaction proofs one covers (tested with 2 transfers); its chain of blocks does
-  not carry them yet. Day proofs fold block proofs again: 8 block
+  block proofs and can drop the transaction proofs one covers (tested with 2 transfers); nodes do not send each other
+  block proofs yet. Day proofs fold block proofs again: 8 block
   proofs (11.9 MB) become one 2.26 MB proof (bench/results/recursion-day.txt).
 - **Security:** STARKs only (no pairings, no trusted setup), 131 bits *proven* on every layer, not conjectured
   (128 bits with the 256-bit digests).
 - **Status:** the full regtest test passes with real proofs: migrations of every seed scheme (Polyseed included),
-  transfers, rollback, and a restart that checks every proof again. Nothing is audited.
+  transfers, undone blocks, a restart, and a new node that gets it all from another one. Nothing is audited.
 
 ## The #167 sketch, part by part
 
@@ -339,8 +347,8 @@ Somebody watching sees that someone moved 20, not whose it was, nor which other 
 
 - **The crowd:** it only hides you among others who migrate. Few do with 5,000 XMR.
 - **The kind of wallet:** the route is public, and proofs of different seeds differ in size, Polyseed's the most.
-- **Your address on the network:** pieces sent from one IP address belong together. Nothing is relayed here yet; a real
-  wallet should send them over Tor.
+- **Your address on the network:** pieces sent from one IP address belong together. The nodes here do not hide where a
+  migration came from ([the network](#the-network)); a real wallet should send them over Tor.
 - **A quantum computer, later:** it could match each piece to the old payment that made it, as it could undo the privacy
   of today's payments.
 
@@ -358,6 +366,35 @@ nothing is decided.
   and nodes keep a running total and refuse blocks that take it over the supply. No end date.
 - [tevador's](https://gist.github.com/tevador/779adf19044683ab610393fd0c06cc5a): the same kind of cap, with a way to
   split coins into round amounts for privacy. It needs no deadline, but one could be set.
+
+## The network
+
+A migration or a payment with its proof is one *item*. It is too big for a Monero transaction (at most 1 MB): 0.4 MB
+for a payment, 5.7 MB for most migrations, 33.5 MB for a Polyseed's.
+
+1. **Sending.** A node that gets an item checks it, keeps it in its pool, and tells its peers the item's ID, 32 bytes.
+   A peer that lacks it asks one node for it, and another if that one does not answer. So each node downloads an item
+   once. Whoever sends a wrong proof is dropped.
+2. **Mining.** A block lists the IDs of its items in its miner transaction, not the items, so its proof of work covers
+   the list. All nodes apply the items of a block in the same order. A node that gets a block with items it lacks asks
+   for them first, and one that lists a wrong item is refused.
+3. **Undoing.** What the PQ side looks like follows from the chain's blocks alone. When a block is undone, its items
+   go back to the pool and into a later block.
+4. **Catching up.** A node that was away, or is new, asks for the items of the blocks it downloads, and checks every
+   proof.
+
+The limits, the first two for a real network to agree on:
+
+- The items of one block may be 100 MB together (`--pq-block-max-mb`, the same on every node), at most 1,024 of them.
+- An item may be 45 MB. A pool holds 1 GB of them, for 3 days.
+- Fees of PQ payments do not go to the miner yet, so nothing pays for the space.
+- Where an item came from is not hidden: there is no Dandelion++ for them, and they are not sent over Tor or I2P.
+- After a block is undone the new outputs can land in another order. A payment proved against the old one then has to
+  be proved again.
+- A node that dropped proofs for a block proof cannot send them to others any more.
+
+`tests/pq_migration/relay_test.py` tries all of this with up to four nodes and made-up proofs, including a chain split
+and a node that sends wrong proofs; `zk-e2e.sh` runs three nodes with real ones.
 
 ## Soundness and proving cost
 
@@ -377,9 +414,12 @@ unless marked laptop (Intel i5-10210U from 2019, 2 threads).
 | migration from a Polyseed before 23 December, 20 proofs (19 segments of 500 rounds + the migration) | 24.6 MB | 132 s | 13.0 GB | 20 s |
 | migration from a Polyseed, one proof | 6.6 MB | 71.5 s | 158 GB | |
 
-The whole regtest test (16 migrations, 4 transfers, rollback, restart) ran in 12 minutes. On a restart, monerod
-checked every proof in the log again in 37 s. Migrations are rare (once per legacy wallet), so their size matters
-less than a transfer's; the recursion is meant to fold them and their segments into one proof each.
+The whole regtest test (16 migrations, 4 transfers, rollback, restart) ran in 12 minutes. On a restart, monerod checked
+every proof again in 37 s; since 24 December it does not have to. With three nodes, on another machine (30 CPUs, 24
+December), the test took 27 minutes, and a new node got 140 blocks and their 12 items from another node, about 80 MB,
+and checked every proof, in 61 s ([three-nodes.txt](bench/results/three-nodes.txt)). Migrations are rare (once per
+legacy wallet), so their size matters less than a transfer's; the recursion is meant to fold them and their segments
+into one proof each.
 
 Polyseed by segment length ([polyseed-segments.txt](bench/results/polyseed-segments.txt)):
 
@@ -762,8 +802,8 @@ In order:
    `pq-block-aggregate` splitting a block and folding the halves ([less memory](#less-memory-on-a-cpu)).
 2. **Recursion:** a whole day (720 blocks) folded as a tree of block proofs (the tree code is built and measured on 42
    transaction proofs; 8 block proofs in one circuit took 255 GB);
-   monerod keeping block proofs in place of transaction proofs (block proofs through monerod are built and
-   tested with 2 transfers; a chain of blocks with them is not measured yet), for the chain growth that is left out above. SP1 then goes from the repository.
+   nodes sending each other block proofs, so that a new node needs no transaction proofs (one node taking a block proof
+   is built and tested with 2 transfers), for the chain growth that is left out above. SP1 then goes from the repository.
 3. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
    second, smaller outer layer is not tried.
 4. **Benchmarks by role:** done for the wallet, the node and the prover ([above](#measured-by-role-on-one-machine)); relay

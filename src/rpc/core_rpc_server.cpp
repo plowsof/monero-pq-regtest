@@ -157,6 +157,7 @@ namespace cryptonote
     command_line::add_arg(desc, arg_pq_migration_delay);
     command_line::add_arg(desc, arg_pq_verifier);
     command_line::add_arg(desc, arg_pq_require_zk);
+    command_line::add_arg(desc, arg_pq_block_max_mb);
     command_line::add_arg(desc, arg_restricted_rpc);
     command_line::add_arg(desc, arg_bootstrap_daemon_address);
     command_line::add_arg(desc, arg_bootstrap_daemon_login);
@@ -309,7 +310,8 @@ namespace cryptonote
         verifier = ec ? std::string("pq-verify") : (self.parent_path() / "pq-verify").string();
       }
       m_pq.reset(new pq_migration::manager(m_core, data_dir, command_line::get_arg(vm, arg_pq_migration_delay),
-                                           verifier, command_line::get_arg(vm, arg_pq_require_zk)));
+                                           verifier, command_line::get_arg(vm, arg_pq_require_zk),
+                                           command_line::get_arg(vm, arg_pq_block_max_mb) * 1000000));
     }
     std::string address = command_line::get_arg(vm, arg_rpc_payment_address);
     if (!address.empty() && allow_rpc_payment)
@@ -3781,6 +3783,12 @@ namespace cryptonote
       "pq-require-zk"
     , "Refuse transparent PQ migrations (pq_migrate); take only STARK proofs through pq_submit_migration"
     , false
+    };
+
+  const command_line::arg_descriptor<uint64_t> core_rpc_server::arg_pq_block_max_mb = {
+      "pq-block-max-mb"
+    , "How many MB the PQ migrations and payments of one block may have together, proofs included; the same on every node of a chain"
+    , 100
     };
 
   const command_line::arg_descriptor<uint64_t> core_rpc_server::arg_pq_migration_delay = {

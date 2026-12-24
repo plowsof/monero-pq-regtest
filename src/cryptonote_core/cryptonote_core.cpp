@@ -548,7 +548,7 @@ namespace cryptonote
     {
       // a new regtest chain starts with no PQ migrations either
       boost::system::error_code pq_ec;
-      boost::filesystem::remove(boost::filesystem::path(m_config_folder) / "pq_migration.log", pq_ec);
+      boost::filesystem::remove_all(boost::filesystem::path(m_config_folder) / "pq_items", pq_ec);
       boost::filesystem::remove(boost::filesystem::path(m_config_folder) / "pq_frozen_key_images", pq_ec);
       if (!pq_frozen::load(m_config_folder))
       {

@@ -1,0 +1,75 @@
+Full regtest test (tests/pq_migration/zk-e2e.sh) with real proofs and three nodes: node 1 takes the migrations and payments,
+node 2 makes the blocks, node 3 joins late. Rented EPYC 7763, held to 30 CPUs (the host has 256) and shared with others,
+24 December 2026. 26 min 51 s, 29.1 GB peak, all passed.
+
+ok: regtest chain: default-wallet RingCT outputs, legacy outputs, a coinbase for each seed scheme
+ok: split: 1.21 XMR paid to itself as 1 and 0.2, what is left stays behind
+ok: transparent pq_migrate refused (--pq-require-zk)
+ok: every seed scheme of equation 8 holds in the guest
+ok: a second node has the same chain
+ok: path 3: the default wallet's RingCT outputs (main address, subaddress) migrated by STARK, with the next block
+ok: turnstile: 5 XMR counted; a changed amount and a hidden one refused
+ok: pieces: 1 and 0.2 XMR migrated on their own, 1.2 XMR in the new wallet
+ok: path 3: polyseed (PBKDF2-HMAC-SHA256) and cake (secp256k1) seeds migrated by STARK
+ok: paths 2 and 1: waiting, then migrated after the delay
+ok: 8 legacy outputs migrated by one STARK
+ok: legacy spend of migrated outputs rejected
+ok: PQ transfer 1: Alice paid Bob 4 XMR; both wallets found their outputs by the notes
+ok: PQ transfer 2: Bob paid Alice 1 XMR
+ok: the same transfer again: refused (a key image is used already: b5315fd35ac...)
+ok: the block with transfer 2 undone: the transfer is back in the pool, the wallet scans again
+ok: the transfer with a changed note: refused
+ok: the next block has transfer 2 again
+ok: one aggregate STARK for 2 transfers and 2 migrations: all accepted, wallets found their outputs
+ok: the aggregate again, or with a changed note: refused
+ok: one block proof for 2 dedicated transfers (1828406 bytes, folded in 39900 ms): accepted, checked by monerod in 55 ms; replay refused
+ok: a new node got 140 blocks with 12 items from node 2, and checked every proof, in 61 s
+ok: pruning: a block proof (1832473 bytes) covers 2 transfers sent alone; their own proofs (396732 + 397500 bytes) are gone; the same cover again and a transfer proof as a cover refused
+ok: restart: 18 migrations, 8 transfers (2 of them covered by a block proof), and an aggregate, the same as before, in 17 ms
+
+PQ proof of concept, migration proofs: dedicated, 2026-12-24, 256 CPUs, 1007 GB RAM
+
+proof                                            cycles   exec ms   prove s  peak GB proof (zstd)    raw bytes
+path 3 seed, polyseed, coinbase (execute only)   14424476     31218         -        -            -            -
+path 3 seed, cake, coinbase (execute only)       658143     38712         -        -            -            -
+path 3 seed, trezor, coinbase (execute only)     632129     31841         -        -            -            -
+path 3 seed, mymonero, coinbase (execute only)     619281     31978         -        -            -            -
+path 3 seed, ledger, coinbase (execute only)     619075     46214         -        -            -            -
+path 3 seed (default wallet), RingCT, 2 in one proof          0         -      14.5      8.5      5728443      5728443
+path 3 seed, polyseed, coinbase, 1 in one proof          0         -     225.0      4.9     33532208     33532208
+path 3 seed, cake, coinbase, 1 in one proof           0         -      13.4      6.5      7781968      7781968
+path 2 spend + view key, 1 in one proof               0         -      12.2      6.2      5703342      5703342
+path 1 spend key, 1 in one proof                      0         -      10.7      5.2      5710798      5710798
+path 2 spend + view key, 8 in one proof               0         -      34.6     22.6      5755693      5755693
+PQ transfer, 1 in -> 2 out                            0         -       1.0      0.5       403580       403580
+PQ transfer, 1 in -> 2 out                            0         -       0.6      0.5       398044       398044
+aggregate: 2 transfers + 1 migration proof      1456577         -     154.1     25.4       784297      1273351
+
+Compressed STARKs are hash-based, so post-quantum. A migration proof covers equations 1-11 with a Merkle path
+(depth 32) over all legacy outputs; a transfer proof covers Merkle paths over all PQ outputs, ownership, key
+images and the amount balance. A transfer carries one X-Wing ciphertext and 11 bytes per output (1,158 bytes for 2 outputs);
+a migration output has a 40-byte self-note (the default wallet's two: 80 bytes), bound by the proof.
+monerod checks a proof by running pq-verify (program start and check, verifying key cached): 2550 ms.
+Restart with 18 migrations and 8 transfers in the chain: 17 ms; the proofs are not checked again.
+Aggregate: one proof checks 3 proofs (2 transfers, 1 migration of 2 outputs) inside SP1. The 3 proofs were
+2393551 bytes together; the aggregate is 784297 bytes. monerod checks it in 118 ms.
+For comparison, a standard 1 in -> 2 out legacy tx is 1507 bytes; its RingCT signature takes about 50-60 ms
+to make and 10-13 ms to check (pq-bench, one thread).
+
+The relay test (tests/pq_migration/relay_test.py): up to four nodes, made-up proofs, the seconds since its start
+
+ok: three nodes in a line, one chain (10 s)
+ok: a migration sent to one node is in every node's pool (10 s)
+ok: another node's block has it, and all nodes have the same state (12 s)
+ok: a payment and a migration by keys go the same way; the same coin twice is refused (13 s)
+ok: a migration of 40 MB, as big as a Polyseed's and more (23 s)
+ok: a block takes only as many MB as allowed; the rest waits for the next (37 s)
+ok: a node that was away gets the pool, and the blocks with what they list (46 s)
+ok: a new node gets the whole chain and every migration and payment in it (68 s)
+ok: a chain split: the longer side counts, and what only the other side had is mined again (78 s)
+ok: a node that cannot check a proof keeps its peers, and tries again once a block needs it (79 s)
+ok: a node that could not check a proof asks for it again after the next block (80 s)
+ok: a wrong proof: refused, and its sender dropped (80 s)
+ok: a block with a wrong proof: refused; the node that made it follows the others again (84 s)
+ok: the same state after a restart (86 s)
+all PQ relay tests passed

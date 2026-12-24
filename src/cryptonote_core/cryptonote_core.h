@@ -854,6 +854,10 @@ namespace cryptonote
       */
      bool offline() const { return m_offline; }
 
+     // locks the transaction pool and the chain, in the order in which adding a block locks them
+     void lock_pool_and_chain() { m_mempool.lock(); m_blockchain_storage.lock(); }
+     void unlock_pool_and_chain() { m_blockchain_storage.unlock(); m_mempool.unlock(); }
+
      /**
       * @brief get the blockchain pruning seed
       *

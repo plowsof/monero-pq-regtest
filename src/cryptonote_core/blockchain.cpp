@@ -40,6 +40,7 @@
 #include "tx_pool.h"
 #include "blockchain.h"
 #include "pq_frozen.h"
+#include "pq_items.h"
 #include "blockchain_db/blockchain_db.h"
 #include "cryptonote_basic/cryptonote_boost_serialization.h"
 #include "cryptonote_basic/events.h"
@@ -629,6 +630,10 @@ block Blockchain::pop_block_from_blockchain()
 
   // make sure the hard fork object updates its current version
   m_hardfork->on_block_popped(1);
+
+  // before the transactions go back to the pool: some may spend what this block's PQ items had frozen
+  if (pq_items::handler* const pq = pq_items::get())
+    pq->follow_chain();
 
   // return transactions from popped block to the tx_pool
   size_t pruned = 0;
@@ -1485,6 +1490,10 @@ bool Blockchain::create_block_template(block& b, const crypto::hash *from_block,
   size_t median_weight;
   uint64_t already_generated_coins;
   uint64_t pool_cookie;
+  // the PQ items of a block on top of the main chain
+  pq_items::handler* const pq = from_block ? nullptr : pq_items::get();
+  // both numbers only grow, so their sum changes when either does
+  const auto cookie = [this, pq]() { return m_tx_pool.cookie() + (pq ? pq->cookie() : 0); };
 
   seed_hash = crypto::null_hash;
 
@@ -1497,7 +1506,7 @@ bool Blockchain::create_block_template(block& b, const crypto::hash *from_block,
     // this would be the case anyway if we'd lock, and the change happened
     // just after the block template was created
     if (!memcmp(&miner_address, &m_btc_address, sizeof(cryptonote::account_public_address)) && m_btc_nonce == ex_nonce
-      && m_btc_pool_cookie == m_tx_pool.cookie() && m_btc.prev_id == get_tail_id()
+      && m_btc_pool_cookie == cookie() && m_btc.prev_id == get_tail_id()
       && m_btc_include_sensitive == include_sensitive) {
       MDEBUG("Using cached template");
       const uint64_t now = time(NULL);
@@ -1511,7 +1520,7 @@ bool Blockchain::create_block_template(block& b, const crypto::hash *from_block,
       seed_hash = m_btc_seed_hash;
       return true;
     }
-    MDEBUG("Not using cached template: address " << (!memcmp(&miner_address, &m_btc_address, sizeof(cryptonote::account_public_address))) << ", nonce " << (m_btc_nonce == ex_nonce) << ", cookie " << (m_btc_pool_cookie == m_tx_pool.cookie()) << ", from_block " << (!!from_block));
+    MDEBUG("Not using cached template: address " << (!memcmp(&miner_address, &m_btc_address, sizeof(cryptonote::account_public_address))) << ", nonce " << (m_btc_nonce == ex_nonce) << ", cookie " << (m_btc_pool_cookie == cookie()) << ", from_block " << (!!from_block));
     invalidate_block_template_cache();
   }
 
@@ -1627,7 +1636,23 @@ bool Blockchain::create_block_template(block& b, const crypto::hash *from_block,
   {
     return false;
   }
-  pool_cookie = m_tx_pool.cookie();
+  std::vector<crypto::hash> pq_ids;
+  if (pq)
+  {
+    std::vector<crypto::key_image> spent;
+    for (const crypto::hash& tx_hash : b.tx_hashes)
+    {
+      cryptonote::blobdata tx_blob;
+      cryptonote::transaction_prefix tx;
+      CHECK_AND_ASSERT_MES(m_tx_pool.get_transaction(tx_hash, tx_blob, relay_category::all)
+          && parse_and_validate_tx_prefix_from_blob(tx_blob, tx), false, "Failed to read a transaction of the block template");
+      for (const txin_v& in : tx.vin)
+        if (in.type() == typeid(txin_to_key))
+          spent.push_back(boost::get<txin_to_key>(in).k_image);
+    }
+    pq_ids = pq->pick(spent);
+  }
+  pool_cookie = cookie();
 #if defined(DEBUG_CREATE_BLOCK_TEMPLATE)
   size_t real_txs_weight = 0;
   uint64_t real_fee = 0;
@@ -1688,7 +1713,11 @@ bool Blockchain::create_block_template(block& b, const crypto::hash *from_block,
   //make blocks coin-base tx looks close to real coinbase tx to get truthful blob weight
   uint8_t hf_version = b.major_version;
   size_t max_outs = hf_version >= 4 ? 1 : 11;
-  bool r = construct_miner_tx(height, median_weight, already_generated_coins, txs_weight, fee, miner_address, b.miner_tx, ex_nonce, max_outs, hf_version);
+  const auto make_miner_tx = [&](size_t block_weight) {
+    return construct_miner_tx(height, median_weight, already_generated_coins, block_weight, fee, miner_address, b.miner_tx, ex_nonce, max_outs, hf_version)
+        && (pq_ids.empty() || add_pq_items_to_tx_extra(b.miner_tx.extra, pq_ids));
+  };
+  bool r = make_miner_tx(txs_weight);
   CHECK_AND_ASSERT_MES(r, false, "Failed to construct miner tx, first chance");
   size_t cumulative_weight = txs_weight + get_transaction_weight(b.miner_tx);
 #if defined(DEBUG_CREATE_BLOCK_TEMPLATE)
@@ -1697,7 +1726,7 @@ bool Blockchain::create_block_template(block& b, const crypto::hash *from_block,
 #endif
   for (size_t try_count = 0; try_count != 10; ++try_count)
   {
-    r = construct_miner_tx(height, median_weight, already_generated_coins, cumulative_weight, fee, miner_address, b.miner_tx, ex_nonce, max_outs, hf_version);
+    r = make_miner_tx(cumulative_weight);
 
     CHECK_AND_ASSERT_MES(r, false, "Failed to construct miner tx, second chance");
     size_t coinbase_weight = get_transaction_weight(b.miner_tx);
@@ -1976,6 +2005,15 @@ bool Blockchain::handle_alternative_block(const block& b, const crypto::hash& id
     {
       MERROR_VER("Block with id: " << epee::string_tools::pod_to_hex(id) << " (as alternative) has incorrect miner transaction.");
       bvc.m_verifivation_failed = true;
+      return false;
+    }
+
+    // keep no block without its PQ items: they are needed the moment its chain becomes the main one
+    pq_items::handler* const pq = pq_items::get();
+    if (pq && !pq->missing(b).empty())
+    {
+      bvc.m_verifivation_failed = true;
+      bvc.m_missing_pq_items = true;
       return false;
     }
 
@@ -4089,6 +4127,11 @@ leave:
     return false;
   }
 
+  // the PQ state as of the chain's top: what it froze cannot be spent in this block
+  pq_items::handler* const pq = pq_items::get();
+  if (pq)
+    pq->follow_chain();
+
   // warn users if they're running an old version
   if (!seen_future_version && bl.major_version > m_hardfork->get_ideal_version())
   {
@@ -4216,6 +4259,15 @@ leave:
   {
     MERROR_VER("Block with id: " << id << " failed to pass prevalidation");
     bvc.m_verifivation_failed = true;
+    goto leave;
+  }
+
+  // after the proof of work, so that asking a peer for the items cannot be had for free
+  if (pq && !pq->missing(bl).empty())
+  {
+    LOG_PRINT_L2("Block with id: " << id << " lists PQ items this node does not have");
+    bvc.m_verifivation_failed = true;
+    bvc.m_missing_pq_items = true;
     goto leave;
   }
 
@@ -4447,6 +4499,18 @@ leave:
     bvc.m_verifivation_failed = true;
     return_txs_to_pool();
     return false;
+  }
+
+  if (pq)
+  {
+    std::string why;
+    if (!pq->check_block(bl, id, txs, why))
+    {
+      MERROR_VER("Block with id: " << id << " has wrong PQ items: " << why);
+      bvc.m_verifivation_failed = true;
+      return_txs_to_pool();
+      return false;
+    }
   }
 
   TIME_MEASURE_FINISH(vmt);

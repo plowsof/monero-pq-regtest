@@ -29,6 +29,7 @@
 // Parts of this file are originally copyright (c) 2012-2013 The Cryptonote developers
 
 #include <atomic>
+#include <unordered_set>
 #include <boost/algorithm/string.hpp>
 #include "wipeable_string.h"
 #include "string_tools.h"
@@ -655,6 +656,7 @@ namespace cryptonote
     if (!pick<tx_extra_additional_pub_keys>(nar, tx_extra_fields, TX_EXTRA_TAG_ADDITIONAL_PUBKEYS)) return false;
     if (!pick<tx_extra_nonce>(nar, tx_extra_fields, TX_EXTRA_NONCE)) return false;
     if (!pick<tx_extra_merge_mining_tag>(nar, tx_extra_fields, TX_EXTRA_MERGE_MINING_TAG)) return false;
+    if (!pick<tx_extra_pq_items>(nar, tx_extra_fields, TX_EXTRA_TAG_PQ_ITEMS)) return false;
     if (!pick<tx_extra_mysterious_minergate>(nar, tx_extra_fields, TX_EXTRA_MYSTERIOUS_MINERGATE_TAG)) return false;
     if (!pick<tx_extra_padding>(nar, tx_extra_fields, TX_EXTRA_TAG_PADDING)) return false;
 
@@ -746,6 +748,36 @@ namespace cryptonote
     size_t pos = tx_extra.size();
     tx_extra.resize(tx_extra.size() + tx_extra_str.size());
     memcpy(&tx_extra[pos], tx_extra_str.data(), tx_extra_str.size());
+    return true;
+  }
+  //---------------------------------------------------------------
+  bool add_pq_items_to_tx_extra(std::vector<uint8_t>& tx_extra, const std::vector<crypto::hash>& ids)
+  {
+    tx_extra_field field = tx_extra_pq_items{ ids };
+    std::ostringstream oss;
+    binary_archive<true> ar(oss);
+    CHECK_AND_NO_ASSERT_MES_L1(::do_serialize(ar, field), false, "failed to serialize the list of PQ items");
+    const std::string bytes = oss.str();
+    tx_extra.insert(tx_extra.end(), bytes.begin(), bytes.end());
+    return true;
+  }
+  //---------------------------------------------------------------
+  bool get_pq_items_from_tx_extra(const std::vector<uint8_t>& tx_extra, std::vector<crypto::hash>& ids)
+  {
+    ids.clear();
+    std::vector<tx_extra_field> fields;
+    // a miner may put anything in there: what can be read before the first unknown field counts
+    parse_tx_extra(tx_extra, fields);
+    tx_extra_pq_items items;
+    if (!find_tx_extra_field_by_type(fields, items))
+      return true;
+    tx_extra_pq_items second;
+    if (items.ids.empty() || find_tx_extra_field_by_type(fields, second, 1))
+      return false;
+    const std::unordered_set<crypto::hash> once(items.ids.begin(), items.ids.end());
+    if (once.size() != items.ids.size())
+      return false;
+    ids = std::move(items.ids);
     return true;
   }
   //---------------------------------------------------------------

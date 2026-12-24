@@ -2,13 +2,19 @@
 //! transfers and its blowup (DIR, default <this binary>.pins/), and prints for monerod, as pq-verify does for an aggregate, one line
 //! for each transfer and then "OKA <n> <verify_ms>":
 //!   "OKT <pq_root> <fee> <notes_hash> <n_in> <key_image>... <n_out> (<owner> <amount>)... <verify_ms>"
-//! or "FAIL <reason>" and exit status 1. A missing pin is a FAIL: pins are made ahead of time with
+//! or "FAIL <reason>" and exit status 1. Without the pin the proof cannot be checked, which says nothing about it:
+//! "CANNOT <reason>", exit status 1. Pins are made ahead of time with
 //! pq-block-verify --make-pin <n> [--blowup B] [--pins DIR] (B is 2, 4 or 8, default 8, or the largest below it
 //! that fits), never while checking a block.
 use pq_p3_transfer::block;
 
 fn fail(why: impl std::fmt::Display) -> ! {
     println!("FAIL {why}");
+    std::process::exit(1)
+}
+
+fn cannot(why: impl std::fmt::Display) -> ! {
+    println!("CANNOT {why}");
     std::process::exit(1)
 }
 
@@ -68,7 +74,7 @@ fn main() {
         .iter()
         .map(|p| pq_p3_transfer::public_values(p).unwrap_or_else(|| fail("a statement of an unknown shape")))
         .collect();
-    let pin = block::pinned(&pins, publics.len(), log_blowup).unwrap_or_else(|e| fail(e));
+    let pin = block::pinned(&pins, publics.len(), log_blowup).unwrap_or_else(|e| cannot(e));
     let start = std::time::Instant::now();
     let statement = block::statement(values.iter().map(|v| &v[..])).unwrap_or_else(|e| fail(e));
     block::check(&pin, proof, &statement).unwrap_or_else(|e| fail(e));
