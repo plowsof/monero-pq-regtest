@@ -105,6 +105,7 @@ namespace cryptonote
       e.pq_amount_commitment = item.pq_amount_commitment;
       e.legacy_root = item.legacy_root;
       e.verify_ms = item.verify_ms;
+      e.id = item.id;
       res.migrations.push_back(e);
     }
     if (!res.migrations.empty())
@@ -172,6 +173,7 @@ namespace cryptonote
       e.witness_json = i.witness_json;
       e.legacy_root = i.legacy_root;
       e.verify_ms = i.verify_ms;
+      e.id = i.id;
       res.migrations.push_back(e);
     }
     res.status = CORE_RPC_STATUS_OK;
@@ -200,21 +202,6 @@ namespace cryptonote
       e.pq_owner_commitment = i.pq_owner_commitment;
       e.pq_amount_commitment = i.pq_amount_commitment;
       res.statuses.push_back(e);
-    }
-    res.status = CORE_RPC_STATUS_OK;
-    return true;
-  }
-
-  bool core_rpc_server::on_pq_time_update(const COMMAND_RPC_PQ_TIME_UPDATE::request& req, COMMAND_RPC_PQ_TIME_UPDATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
-  {
-    if (!pq_usable(m_core, m_pq, error_resp))
-      return false;
-    std::string error;
-    if (!m_pq->time_update(req.time, error))
-    {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
-      error_resp.message = error;
-      return false;
     }
     res.status = CORE_RPC_STATUS_OK;
     return true;
@@ -253,7 +240,9 @@ namespace cryptonote
     res.pq_transfers = info.pq_transfers;
     res.pq_root = info.pq_root;
     res.pq_covered = info.pq_covered;
-    res.log_bytes = info.log_bytes;
+    res.store_bytes = info.store_bytes;
+    res.block_items = info.block_items;
+    res.pool_items = info.pool_items;
     res.status = CORE_RPC_STATUS_OK;
     return true;
   }
@@ -278,8 +267,8 @@ namespace cryptonote
       return false;
     }
     res.covered = result.covered;
-    res.log_bytes_before = result.log_bytes_before;
-    res.log_bytes_after = result.log_bytes_after;
+    res.store_bytes_before = result.store_bytes_before;
+    res.store_bytes_after = result.store_bytes_after;
     res.verify_ms = result.verify_ms;
     res.status = CORE_RPC_STATUS_OK;
     return true;
@@ -319,10 +308,10 @@ namespace cryptonote
     res.accepted = result.accepted;
     res.reason = result.reason;
     res.key_images = result.key_images;
-    res.output_indices = result.output_indices;
     res.fee = result.fee;
     res.pq_root = result.pq_root;
     res.verify_ms = result.verify_ms;
+    res.id = result.id;
     res.status = CORE_RPC_STATUS_OK;
     return true;
   }
@@ -376,8 +365,8 @@ namespace cryptonote
         r.accepted = item.transfer.accepted;
         r.reason = item.transfer.reason;
         r.key_images = item.transfer.key_images;
-        r.output_indices = item.transfer.output_indices;
         r.fee = item.transfer.fee;
+        r.id = item.transfer.id;
       }
       else
       {
@@ -393,8 +382,10 @@ namespace cryptonote
           e.pq_amount_commitment = m.pq_amount_commitment;
           e.legacy_root = m.legacy_root;
           e.verify_ms = m.verify_ms;
+          e.id = m.id;
           r.migrations.push_back(e);
           r.accepted = r.accepted && m.accepted;
+          r.id = m.id;
           if (!m.accepted && r.reason.empty())
             r.reason = m.reason;
         }
@@ -439,18 +430,30 @@ namespace cryptonote
     return true;
   }
 
-  bool core_rpc_server::on_pq_rollback(const COMMAND_RPC_PQ_ROLLBACK::request& req, COMMAND_RPC_PQ_ROLLBACK::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  bool core_rpc_server::on_pq_get_pool(const COMMAND_RPC_PQ_GET_POOL::request& req, COMMAND_RPC_PQ_GET_POOL::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
   {
     if (!pq_usable(m_core, m_pq, error_resp))
       return false;
-    if (req.state != "migration" && req.state != "pq")
+    std::vector<pq_migration::pool_entry> items;
+    std::string error;
+    if (!m_pq->get_pool(items, error))
     {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
-      error_resp.message = "state must be migration or pq";
+      error_resp.code = CORE_RPC_ERROR_CODE_INTERNAL_ERROR;
+      error_resp.message = error;
       return false;
     }
+    for (const pq_migration::pool_entry& i : items)
+      res.items.push_back({i.id, i.kind, i.bytes, i.received, i.key_images});
+    res.status = CORE_RPC_STATUS_OK;
+    return true;
+  }
+
+  bool core_rpc_server::on_pq_get_block_items(const COMMAND_RPC_PQ_GET_BLOCK_ITEMS::request& req, COMMAND_RPC_PQ_GET_BLOCK_ITEMS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx)
+  {
+    if (!pq_usable(m_core, m_pq, error_resp))
+      return false;
     std::string error;
-    if (!m_pq->rollback(req.state == "pq", req.merge, error))
+    if (!m_pq->get_block_items(req.height, res.ids, error))
     {
       error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
       error_resp.message = error;

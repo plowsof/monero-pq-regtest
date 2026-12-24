@@ -34,7 +34,7 @@ jobs:
       - name: Install packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git curl jq build-essential cmake pkg-config ccache \
+          apt-get install -y --no-install-recommends ca-certificates git curl jq python3 build-essential cmake pkg-config ccache \
             libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev \
             libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev \
             libboost-thread-dev libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev \
@@ -57,6 +57,8 @@ jobs:
         run: build/bin/pq-turnstile-test
       - name: End to end test on regtest
         run: tests/pq_migration/e2e.sh build/bin
+      - name: Several nodes that relay and mine migrations and payments
+        run: tests/pq_migration/relay_test.py build/bin
       - name: Benchmark
         run: build/bin/pq-bench 100 2>&1 | grep -v '^20[0-9][0-9]-' | tee pq-bench.txt
       - name: Package

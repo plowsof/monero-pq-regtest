@@ -1,4 +1,5 @@
-// Legacy key images that have a merged post-quantum migration. The legacy chain refuses to spend them.
+// Legacy key images whose post-quantum migration is in a block: the legacy chain refuses to spend them. Those whose
+// migration still waits for a block are only kept out of the transaction pool.
 #pragma once
 
 #include <cstdint>
@@ -14,11 +15,12 @@ namespace pq_frozen
 
   bool contains(const crypto::key_image& key_image);
 
-  // adds the key images and writes the list back to disk
-  bool add(const std::vector<crypto::key_image>& key_images);
-
-  // replaces the whole list (after a rollback of the migration) and writes it to disk
+  // replaces the whole list and writes it to disk
   bool replace(const std::vector<crypto::key_image>& key_images);
+
+  // the key images whose migration waits for a block; not on disk
+  void set_waiting(const std::vector<crypto::key_image>& key_images);
+  bool waiting(const crypto::key_image& key_image);
 
   std::size_t size();
 

@@ -15,6 +15,7 @@ namespace pq_frozen
   {
     std::mutex lock;
     std::unordered_set<crypto::key_image> frozen;
+    std::unordered_set<crypto::key_image> waits;
     std::string file_path;
     std::atomic<std::uint64_t> closes_at{0};
 
@@ -43,6 +44,7 @@ namespace pq_frozen
     std::lock_guard<std::mutex> guard(lock);
     file_path = (boost::filesystem::path(data_dir) / "pq_frozen_key_images").string();
     frozen.clear();
+    waits.clear();
     std::ifstream in(file_path, std::ios::binary);
     if (!in)
       return true;
@@ -59,12 +61,17 @@ namespace pq_frozen
     return frozen.count(key_image) != 0;
   }
 
-  bool add(const std::vector<crypto::key_image>& key_images)
+  void set_waiting(const std::vector<crypto::key_image>& key_images)
   {
     std::lock_guard<std::mutex> guard(lock);
-    for (const crypto::key_image& key_image : key_images)
-      frozen.insert(key_image);
-    return save_locked();
+    waits.clear();
+    waits.insert(key_images.begin(), key_images.end());
+  }
+
+  bool waiting(const crypto::key_image& key_image)
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    return waits.count(key_image) != 0;
   }
 
   bool replace(const std::vector<crypto::key_image>& key_images)

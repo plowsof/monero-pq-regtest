@@ -35,6 +35,8 @@
 #pragma once
 
 #include <boost/program_options/variables_map.hpp>
+#include <list>
+#include <set>
 #include <string>
 
 #include "byte_slice.h"
@@ -44,6 +46,7 @@
 #include "cryptonote_protocol_defs.h"
 #include "cryptonote_protocol_handler_common.h"
 #include "block_queue.h"
+#include "pq_fetch.h"
 #include "common/perf_timer.h"
 #include "cryptonote_basic/connection_context.h"
 #include "net/levin_base.h"
@@ -95,6 +98,9 @@ namespace cryptonote
       HANDLE_NOTIFY_T2(NOTIFY_NEW_FLUFFY_BLOCK, &cryptonote_protocol_handler::handle_notify_new_fluffy_block)			
       HANDLE_NOTIFY_T2(NOTIFY_REQUEST_FLUFFY_MISSING_TX, &cryptonote_protocol_handler::handle_request_fluffy_missing_tx)						
       HANDLE_NOTIFY_T2(NOTIFY_GET_TXPOOL_COMPLEMENT, &cryptonote_protocol_handler::handle_notify_get_txpool_complement)
+      HANDLE_NOTIFY_T2(NOTIFY_PQ_INVENTORY, &cryptonote_protocol_handler::handle_pq_inventory)
+      HANDLE_NOTIFY_T2(NOTIFY_PQ_REQUEST, &cryptonote_protocol_handler::handle_pq_request)
+      HANDLE_NOTIFY_T2(NOTIFY_PQ_ITEM, &cryptonote_protocol_handler::handle_pq_item)
     END_INVOKE_MAP2()
 
     bool on_idle();
@@ -143,10 +149,14 @@ namespace cryptonote
     int handle_notify_new_fluffy_block(int command, NOTIFY_NEW_FLUFFY_BLOCK::request& arg, cryptonote_connection_context& context);
     int handle_request_fluffy_missing_tx(int command, NOTIFY_REQUEST_FLUFFY_MISSING_TX::request& arg, cryptonote_connection_context& context);
     int handle_notify_get_txpool_complement(int command, NOTIFY_GET_TXPOOL_COMPLEMENT::request& arg, cryptonote_connection_context& context);
+    int handle_pq_inventory(int command, NOTIFY_PQ_INVENTORY::request& arg, cryptonote_connection_context& context);
+    int handle_pq_request(int command, NOTIFY_PQ_REQUEST::request& arg, cryptonote_connection_context& context);
+    int handle_pq_item(int command, NOTIFY_PQ_ITEM::request& arg, cryptonote_connection_context& context);
 		
     //----------------- i_bc_protocol_layout ---------------------------------------
     virtual bool relay_block(NOTIFY_NEW_FLUFFY_BLOCK::request& arg, cryptonote_connection_context& exclude_context);
     virtual bool relay_transactions(NOTIFY_NEW_TRANSACTIONS::request& arg, const boost::uuids::uuid& source, epee::net_utils::zone zone, relay_method tx_relay);
+    virtual bool relay_pq_item(const crypto::hash& id) override;
     //----------------------------------------------------------------------------------
     //bool get_payload_sync_data(HANDSHAKE_DATA::request& hshd, cryptonote_connection_context& context);
     bool should_drop_connection(cryptonote_connection_context& context, uint32_t next_stripe);
@@ -168,6 +178,20 @@ namespace cryptonote
     bool request_txpool_complement(cryptonote_connection_context &context);
     void hit_score(cryptonote_connection_context &context, int32_t score);
 
+    // post-quantum items: tell all peers but one about them, ask for those wanted, and what has to be done now and then
+    void announce_pq_items(const std::vector<crypto::hash>& ids, bool ask, const std::vector<boost::uuids::uuid>& to);
+    std::vector<boost::uuids::uuid> pq_peers(const boost::uuids::uuid& except);
+    void request_pq_items();
+    bool pq_idle();
+    // the next blocks are downloaded, but not in the chain yet: they may wait for their items
+    bool next_blocks_here() const;
+    // nothing more to ask this peer for. As long as the next blocks are not in the chain, it stays on standby to add them
+    void rest(cryptonote_connection_context& context);
+    // a block whose items are on their way: it is handled again when they are here
+    void keep_pq_block(const NOTIFY_NEW_FLUFFY_BLOCK::request& arg, const crypto::hash& id, const block& b, cryptonote_connection_context& context);
+    void wake_pq_blocks();
+    std::vector<NOTIFY_NEW_FLUFFY_BLOCK::request> take_pq_blocks(const boost::uuids::uuid& from);
+
     t_core& m_core;
 
     nodetool::p2p_endpoint_stub<connection_context> m_p2p_stub;
@@ -183,6 +207,20 @@ namespace cryptonote
     epee::math_helper::once_a_time_milliseconds<100> m_standby_checker;
     epee::math_helper::once_a_time_seconds<101> m_sync_search_checker;
     epee::math_helper::once_a_time_seconds<43> m_bad_peer_checker;
+    epee::math_helper::once_a_time_seconds<1> m_pq_timer;
+    pq_fetch m_pq_fetch;
+    struct pq_block
+    {
+      NOTIFY_NEW_FLUFFY_BLOCK::request arg;
+      crypto::hash id;
+      block b;
+      boost::uuids::uuid from;
+      time_t since;
+    };
+    std::list<pq_block> m_pq_blocks;
+    // the peers that were told about the whole pool
+    std::set<boost::uuids::uuid> m_pq_greeted;
+    boost::mutex m_pq_lock;
     std::unordered_map<epee::net_utils::zone, unsigned int> m_max_out_peers;
     mutable epee::critical_section m_max_out_peers_lock;
     tools::PerformanceTimer m_sync_timer, m_add_timer;

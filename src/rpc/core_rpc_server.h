@@ -63,6 +63,7 @@ namespace cryptonote
     static const command_line::arg_descriptor<uint64_t> arg_pq_migration_delay;
     static const command_line::arg_descriptor<std::string> arg_pq_verifier;
     static const command_line::arg_descriptor<bool> arg_pq_require_zk;
+    static const command_line::arg_descriptor<uint64_t> arg_pq_block_max_mb;
     static const command_line::arg_descriptor<bool> arg_restricted_rpc;
     static const command_line::arg_descriptor<std::string> arg_rpc_ssl;
     static const command_line::arg_descriptor<std::string> arg_rpc_ssl_private_key;
@@ -162,14 +163,14 @@ namespace cryptonote
         MAP_JON_RPC_WE_IF("pq_build_witness",       on_pq_build_witness,           COMMAND_RPC_PQ_MIGRATE, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_submit_migration",    on_pq_submit_migration,        COMMAND_RPC_PQ_SUBMIT_MIGRATION, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_migration_status",    on_pq_migration_status,        COMMAND_RPC_PQ_MIGRATION_STATUS, !m_restricted)
-        MAP_JON_RPC_WE_IF("pq_time_update",         on_pq_time_update,             COMMAND_RPC_PQ_TIME_UPDATE, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_migration_info",      on_pq_migration_info,          COMMAND_RPC_PQ_MIGRATION_INFO, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_submit_transfer",     on_pq_submit_transfer,         COMMAND_RPC_PQ_SUBMIT_TRANSFER, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_submit_aggregate",    on_pq_submit_aggregate,        COMMAND_RPC_PQ_SUBMIT_AGGREGATE, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_submit_cover",        on_pq_submit_cover,            COMMAND_RPC_PQ_SUBMIT_COVER, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_get_outputs",         on_pq_get_outputs,             COMMAND_RPC_PQ_GET_OUTPUTS, !m_restricted)
         MAP_JON_RPC_WE_IF("pq_key_images_spent",    on_pq_key_images_spent,        COMMAND_RPC_PQ_KEY_IMAGES_SPENT, !m_restricted)
-        MAP_JON_RPC_WE_IF("pq_rollback",            on_pq_rollback,                COMMAND_RPC_PQ_ROLLBACK, !m_restricted)
+        MAP_JON_RPC_WE_IF("pq_get_pool",            on_pq_get_pool,                COMMAND_RPC_PQ_GET_POOL, !m_restricted)
+        MAP_JON_RPC_WE_IF("pq_get_block_items",     on_pq_get_block_items,         COMMAND_RPC_PQ_GET_BLOCK_ITEMS, !m_restricted)
         MAP_JON_RPC_WE("get_last_block_header",  on_get_last_block_header,      COMMAND_RPC_GET_LAST_BLOCK_HEADER)
         MAP_JON_RPC_WE("getlastblockheader",     on_get_last_block_header,      COMMAND_RPC_GET_LAST_BLOCK_HEADER)
         MAP_JON_RPC_WE("get_block_header_by_hash", on_get_block_header_by_hash,   COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH)
@@ -257,14 +258,14 @@ namespace cryptonote
     bool on_pq_submit_migration(const COMMAND_RPC_PQ_SUBMIT_MIGRATION::request& req, COMMAND_RPC_PQ_SUBMIT_MIGRATION::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool pq_migrate_or_build(const COMMAND_RPC_PQ_MIGRATE::request& req, COMMAND_RPC_PQ_MIGRATE::response& res, epee::json_rpc::error& error_resp, bool build_only);
     bool on_pq_migration_status(const COMMAND_RPC_PQ_MIGRATION_STATUS::request& req, COMMAND_RPC_PQ_MIGRATION_STATUS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
-    bool on_pq_time_update(const COMMAND_RPC_PQ_TIME_UPDATE::request& req, COMMAND_RPC_PQ_TIME_UPDATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_migration_info(const COMMAND_RPC_PQ_MIGRATION_INFO::request& req, COMMAND_RPC_PQ_MIGRATION_INFO::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_submit_transfer(const COMMAND_RPC_PQ_SUBMIT_TRANSFER::request& req, COMMAND_RPC_PQ_SUBMIT_TRANSFER::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_submit_aggregate(const COMMAND_RPC_PQ_SUBMIT_AGGREGATE::request& req, COMMAND_RPC_PQ_SUBMIT_AGGREGATE::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_submit_cover(const COMMAND_RPC_PQ_SUBMIT_COVER::request& req, COMMAND_RPC_PQ_SUBMIT_COVER::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_get_outputs(const COMMAND_RPC_PQ_GET_OUTPUTS::request& req, COMMAND_RPC_PQ_GET_OUTPUTS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_pq_key_images_spent(const COMMAND_RPC_PQ_KEY_IMAGES_SPENT::request& req, COMMAND_RPC_PQ_KEY_IMAGES_SPENT::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
-    bool on_pq_rollback(const COMMAND_RPC_PQ_ROLLBACK::request& req, COMMAND_RPC_PQ_ROLLBACK::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
+    bool on_pq_get_pool(const COMMAND_RPC_PQ_GET_POOL::request& req, COMMAND_RPC_PQ_GET_POOL::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
+    bool on_pq_get_block_items(const COMMAND_RPC_PQ_GET_BLOCK_ITEMS::request& req, COMMAND_RPC_PQ_GET_BLOCK_ITEMS::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_get_last_block_header(const COMMAND_RPC_GET_LAST_BLOCK_HEADER::request& req, COMMAND_RPC_GET_LAST_BLOCK_HEADER::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_get_block_header_by_hash(const COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH::request& req, COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);
     bool on_get_block_header_by_height(const COMMAND_RPC_GET_BLOCK_HEADER_BY_HEIGHT::request& req, COMMAND_RPC_GET_BLOCK_HEADER_BY_HEIGHT::response& res, epee::json_rpc::error& error_resp, const connection_context *ctx = NULL);

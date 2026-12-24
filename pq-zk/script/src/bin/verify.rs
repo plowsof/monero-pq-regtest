@@ -4,6 +4,7 @@
 //!   batch:     "OKB <legacy_root> <notes_hash> <n> (<key_image> <pq_owner_commitment> <pq_amount_commitment> <path>)... <verify_ms>"
 //!   transfer:  "OKT <pq_root> <fee> <notes_hash> <n_in> <key_image>... <n_out> (<owner> <amount>)... <verify_ms>"
 //!   aggregate: one of the lines above for each proof inside, then "OKA <n> <verify_ms>"
+//! A wrong proof: exit 1 and "FAIL <why>". One that could not be checked here: exit 1 and "CANNOT <why>".
 //!
 //! Compressed proofs are checked with sp1-verifier against the hash of the program's verifying key. Building the
 //! full prover client and its keys takes tens of seconds, so the hash is computed once and kept in <this binary>.vkey,
@@ -69,7 +70,10 @@ fn main() {
         let out = std::process::Command::new(&tool)
             .arg(&args[1])
             .output()
-            .unwrap_or_else(|e| fail(format!("{}: {e}", tool.display())));
+            .unwrap_or_else(|e| {
+                println!("CANNOT run {}: {e}", tool.display());
+                std::process::exit(1)
+            });
         print!("{}", String::from_utf8_lossy(&out.stdout));
         std::process::exit(if out.status.success() { 0 } else { 1 });
     }

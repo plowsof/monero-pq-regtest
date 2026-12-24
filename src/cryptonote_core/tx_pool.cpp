@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "tx_pool.h"
+#include "pq_frozen.h"
 #include "cryptonote_tx_utils.h"
 #include "cryptonote_basic/cryptonote_boost_serialization.h"
 #include "cryptonote_basic/events.h"
@@ -196,6 +197,17 @@ namespace cryptonote
     // TODO: Investigate why not?
     if(!kept_by_block)
     {
+      // the first one seen wins: a migration of the same output waits for a block
+      for (const txin_v& in : tx.vin)
+      {
+        if (in.type() != typeid(txin_to_key) || !pq_frozen::waiting(boost::get<txin_to_key>(in).k_image))
+          continue;
+        LOG_PRINT_L1("Transaction with id= " << id << " spends an output whose PQ migration waits for a block");
+        tvc.m_verifivation_failed = true;
+        tvc.m_double_spend = true;
+        tvc.m_no_drop_offense = true;
+        return false;
+      }
       if(have_tx_keyimges_as_spent(tx, id))
       {
         mark_double_spend(tx);

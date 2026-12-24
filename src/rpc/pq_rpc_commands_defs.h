@@ -20,6 +20,8 @@ namespace cryptonote
     std::string witness_json;
     std::string legacy_root;
     uint64_t verify_ms;
+    // the item it is in, if it was accepted
+    std::string id;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(key_image)
@@ -35,6 +37,7 @@ namespace cryptonote
       KV_SERIALIZE(witness_json)
       KV_SERIALIZE(legacy_root)
       KV_SERIALIZE(verify_ms)
+      KV_SERIALIZE(id)
     END_KV_SERIALIZE_MAP()
   };
 
@@ -170,28 +173,6 @@ namespace cryptonote
     typedef epee::misc_utils::struct_init<response_t> response;
   };
 
-  struct COMMAND_RPC_PQ_TIME_UPDATE
-  {
-    struct request_t: public rpc_request_base
-    {
-      uint64_t time;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_PARENT(rpc_request_base)
-        KV_SERIALIZE(time)
-      END_KV_SERIALIZE_MAP()
-    };
-    typedef epee::misc_utils::struct_init<request_t> request;
-
-    struct response_t: public rpc_response_base
-    {
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_PARENT(rpc_response_base)
-      END_KV_SERIALIZE_MAP()
-    };
-    typedef epee::misc_utils::struct_init<response_t> response;
-  };
-
   struct COMMAND_RPC_PQ_MIGRATION_INFO
   {
     struct request_t: public rpc_request_base
@@ -225,7 +206,9 @@ namespace cryptonote
       uint64_t pq_transfers;
       std::string pq_root;
       uint64_t pq_covered;
-      uint64_t log_bytes;
+      uint64_t store_bytes;
+      uint64_t block_items;
+      uint64_t pool_items;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
@@ -250,7 +233,9 @@ namespace cryptonote
         KV_SERIALIZE(pq_transfers)
         KV_SERIALIZE(pq_root)
         KV_SERIALIZE(pq_covered)
-        KV_SERIALIZE(log_bytes)
+        KV_SERIALIZE(store_bytes)
+        KV_SERIALIZE(block_items)
+        KV_SERIALIZE(pool_items)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;
@@ -276,20 +261,20 @@ namespace cryptonote
       bool accepted;
       std::string reason;
       std::vector<std::string> key_images;
-      std::vector<uint64_t> output_indices;
       uint64_t fee;
       std::string pq_root;
       uint64_t verify_ms;
+      std::string id;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
         KV_SERIALIZE(accepted)
         KV_SERIALIZE(reason)
         KV_SERIALIZE(key_images)
-        KV_SERIALIZE(output_indices)
         KV_SERIALIZE(fee)
         KV_SERIALIZE(pq_root)
         KV_SERIALIZE(verify_ms)
+        KV_SERIALIZE(id)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;
@@ -314,8 +299,8 @@ namespace cryptonote
     bool accepted;
     std::string reason;
     std::vector<std::string> key_images;
-    std::vector<uint64_t> output_indices;
     uint64_t fee;
+    std::string id;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(kind)
@@ -323,8 +308,8 @@ namespace cryptonote
       KV_SERIALIZE(accepted)
       KV_SERIALIZE(reason)
       KV_SERIALIZE(key_images)
-      KV_SERIALIZE(output_indices)
       KV_SERIALIZE(fee)
+      KV_SERIALIZE(id)
     END_KV_SERIALIZE_MAP()
   };
 
@@ -358,7 +343,7 @@ namespace cryptonote
     typedef epee::misc_utils::struct_init<response_t> response;
   };
 
-  // a block proof (pq-block-aggregate) for transfers already merged: their own proofs are dropped
+  // a block proof (pq-block-aggregate) for transfers in the chain: this node drops their own proofs
   struct COMMAND_RPC_PQ_SUBMIT_COVER
   {
     struct request_t: public rpc_request_base
@@ -375,15 +360,15 @@ namespace cryptonote
     struct response_t: public rpc_response_base
     {
       uint64_t covered;
-      uint64_t log_bytes_before;
-      uint64_t log_bytes_after;
+      uint64_t store_bytes_before;
+      uint64_t store_bytes_after;
       uint64_t verify_ms;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
         KV_SERIALIZE(covered)
-        KV_SERIALIZE(log_bytes_before)
-        KV_SERIALIZE(log_bytes_after)
+        KV_SERIALIZE(store_bytes_before)
+        KV_SERIALIZE(store_bytes_after)
         KV_SERIALIZE(verify_ms)
       END_KV_SERIALIZE_MAP()
     };
@@ -464,26 +449,69 @@ namespace cryptonote
     typedef epee::misc_utils::struct_init<response_t> response;
   };
 
-  struct COMMAND_RPC_PQ_ROLLBACK
+  // the migrations and payments that wait for a block
+  struct pq_pool_entry
+  {
+    std::string id;
+    // migration, transfer or aggregate
+    std::string kind;
+    uint64_t bytes;
+    uint64_t received;
+    // of the outputs it migrates, and of the PQ outputs it spends
+    std::vector<std::string> key_images;
+
+    BEGIN_KV_SERIALIZE_MAP()
+      KV_SERIALIZE(id)
+      KV_SERIALIZE(kind)
+      KV_SERIALIZE(bytes)
+      KV_SERIALIZE(received)
+      KV_SERIALIZE(key_images)
+    END_KV_SERIALIZE_MAP()
+  };
+
+  struct COMMAND_RPC_PQ_GET_POOL
   {
     struct request_t: public rpc_request_base
     {
-      // "migration" (default) or "pq"
-      std::string state;
-      uint64_t merge;
-
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_request_base)
-        KV_SERIALIZE_OPT(state, std::string("migration"))
-        KV_SERIALIZE(merge)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<request_t> request;
 
     struct response_t: public rpc_response_base
     {
+      std::vector<pq_pool_entry> items;
+
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
+        KV_SERIALIZE(items)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<response_t> response;
+  };
+
+  // the items a block lists, in order
+  struct COMMAND_RPC_PQ_GET_BLOCK_ITEMS
+  {
+    struct request_t: public rpc_request_base
+    {
+      uint64_t height;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_PARENT(rpc_request_base)
+        KV_SERIALIZE(height)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<request_t> request;
+
+    struct response_t: public rpc_response_base
+    {
+      std::vector<std::string> ids;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_PARENT(rpc_response_base)
+        KV_SERIALIZE(ids)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;

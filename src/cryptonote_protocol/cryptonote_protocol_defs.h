@@ -375,5 +375,61 @@ namespace cryptonote
     };
     typedef epee::misc_utils::struct_init<request_t> request;
   };
-    
+
+  /************************************************************************/
+  /* Post-quantum items (cryptonote_core/pq_items.h): migrations and      */
+  /* payments with their proofs, too big for a transaction. A node tells  */
+  /* its peers which ones it has, and they ask for those they lack.       */
+  /************************************************************************/
+  struct NOTIFY_PQ_INVENTORY
+  {
+    const static int ID = BC_COMMANDS_POOL_BASE + 20;
+
+    struct request_t
+    {
+      std::vector<crypto::hash> ids;
+      // send yours too
+      bool ask;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_CONTAINER_POD_AS_BLOB(ids)
+        KV_SERIALIZE_OPT(ask, false)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<request_t> request;
+  };
+
+  struct NOTIFY_PQ_REQUEST
+  {
+    const static int ID = BC_COMMANDS_POOL_BASE + 21;
+
+    struct request_t
+    {
+      std::vector<crypto::hash> ids;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_CONTAINER_POD_AS_BLOB(ids)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<request_t> request;
+  };
+
+  // the answer, one message for each item
+  struct NOTIFY_PQ_ITEM
+  {
+    const static int ID = BC_COMMANDS_POOL_BASE + 22;
+
+    struct request_t
+    {
+      crypto::hash id;
+      // empty: the node does not have it
+      blobdata item;
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE_VAL_POD_AS_BLOB(id)
+        KV_SERIALIZE(item)
+      END_KV_SERIALIZE_MAP()
+    };
+    typedef epee::misc_utils::struct_init<request_t> request;
+  };
 }
