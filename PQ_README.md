@@ -12,7 +12,7 @@ works, what does not and what is missing is in [FCMP-PQ.md](FCMP-PQ.md#read-this
 For today's volume (about 42 transactions a block), with a PQ transaction of 1 input and 2 outputs, on one AMD EPYC
 7443 server, 21 December 2026:
 
-| | Monero today | PQ, proof in every transaction | PQ, one proof per block (not in monerod's chain yet) |
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block (not sent between nodes yet) |
 |---|---|---|---|
 | on chain per transaction | **1.5 KB** | 400 KB | 120 KB |
 | chain growth a year | **28 GB** | 4.4 TB | 1.3 TB |
@@ -38,7 +38,7 @@ migration proofs until 20 December; the SP1 sections below describe that earlier
 
 - **Transparent** (`pq_migrate`, the upstream design as written): the "proof" is the witness itself. It holds the
   output secret key, the view key, the spend key and the seed bytes, in the clear, and the daemon keeps it in
-  `pq_migration.log`.
+  `pq_items`. It never leaves the node: this kind needs `--offline`.
 - **STARK** (`pq-wallet migrate`, or `pq_build_witness` + `pq-prove` + `pq_submit_migration`): the witness stays
   with the wallet and the daemon only sees a STARK proof (BLAKE2s, zero-knowledge: see above). `--pq-require-zk` makes the daemon refuse the transparent kind.
 
@@ -53,18 +53,20 @@ migration proofs until 20 December; the SP1 sections below describe that earlier
     coins would come through than were ever made. `pq-turnstile-test` checks these rules on their own.
 - `src/pq_migration/pq_migration.cpp`: builds the legacy state from the node's own chain, in chain order (each block's
   miner tx, then its txs). It scans for the outputs of the given keys the way wallet2 does (main address and
-  subaddresses), builds the witness, and merges migrations with `apply_migration_transactions`. Merges are logged and
-  replayed after a restart. A time update with the top block's timestamp is applied before each call.
+  subaddresses), builds the witness, and merges the migrations its blocks list with `apply_migration_transactions`, then
+  a time update with the block's timestamp. The state is made from the chain and the items in `pq_items` in the data
+  directory; when a block is undone, so are its merges.
+- The network: migrations and payments go from node to node, wait in a pool, and are listed in blocks
+  ([how](FCMP-PQ.md#the-network)). `--pq-block-max-mb <MB>` (default 100, the same on every node) limits a block's.
 - Legacy spends of a migrated or waiting key image are refused (`check_tx_inputs`), so they cannot enter the pool or
   a block. The list is kept in `pq_frozen_key_images` in the data directory.
 - `--pq-keys-close-height <height>` (default 0, never): from that block on, old-style spends and migrations without the
   seed are refused.
-- A post-quantum payment protocol on top: PQ addresses, PQ transfers proved by STARKs, ML-KEM-768 notes, PQ key
-  images, and rollback of the last merges.
+- A post-quantum payment protocol on top: PQ addresses, PQ transfers proved by STARKs, ML-KEM-768 notes and PQ key
+  images.
 - `pq-wallet-seed`: the upstream `wallet_seed` tool, which also prints the view key and the address.
 
-Not done: migrations and PQ transfers are not relayed between nodes or put in blocks; they are made by RPC on one
-node. Rollback is by RPC (`pq_rollback`), not tied to legacy chain reorganisations yet.
+Not done: what is missing is in [FCMP-PQ.md](FCMP-PQ.md#read-this-first).
 
 ## Post-quantum proofs (SP1 STARKs, the earlier version)
 
@@ -97,7 +99,8 @@ post-quantum.
   once and cached next to the program (`pq-verify.vkey`). `--sdk` uses the full SP1 SDK instead.
 
 monerod runs `pq-verify` (`--pq-verifier`, default next to monerod), checks that the root is one it had after some
-block and that the notes match, and merges. Proofs are kept in the log and checked again after a restart.
+block and that the notes match, and puts it in the pool. Every node checks a proof once, when it gets it, and keeps it
+in `pq_items`; a restart does not check it again.
 
 ### Results
 
@@ -160,16 +163,16 @@ So ML-KEM-768 stays: the bigger choices change less than 0.5% of a transfer, whi
 
 | method | params | result |
 |---|---|---|
-| `pq_migrate` | `path`: `seed`, `spend_key_and_view_key` or `spend_key`; `seed` (25 words, path `seed`); `spend_secret_key`, `view_secret_key` (hex, other paths); optional `key_images`, `subaddress_major_max` (1), `subaddress_minor_max` (50), `pq_owner_commitment` (hex, else random) | transparent: `migrations`, per output `accepted` or a `reason`, and the new output |
+| `pq_migrate` (`--offline` only) | `path`: `seed`, `spend_key_and_view_key` or `spend_key`; `seed` (25 words, path `seed`); `spend_secret_key`, `view_secret_key` (hex, other paths); optional `key_images`, `subaddress_major_max` (1), `subaddress_minor_max` (50), `pq_owner_commitment` (hex, else random) | transparent: `migrations`, per output `accepted` or a `reason`, and the new output |
 | `pq_build_witness` | as `pq_migrate`, plus `scheme` and `seed_derived` for the other seed schemes | per output, `witness_json` for the prover (contains secrets) |
-| `pq_submit_migration` | `proof`: hex of a proof; `notes`: one hex note per migrated output; `amounts`: per migrated output, its `amount` and the `randomness` (hex) of its new amount commitment | `migrations`: per output `accepted` or a `reason`; `verify_ms` |
-| `pq_migration_status` | `key_images` | per key image: `spent`, `not_migrated`, `waiting` (+ `waiting_time_left`) or `migrated`; `amount` |
-| `pq_time_update` | `time` (seconds; only forward) | |
-| `pq_migration_info` | | counts, `time`, `delay`, `legacy_root`, `zk_migrations`; the turnstile: `supply`, `migrated_amount`, `waiting_amount` (atomic units, as text); `keys_close_height`, `keys_closed` |
-| `pq_submit_transfer` | `proof`, `notes` (one per new output) | `accepted` or a `reason`, `key_images`, `output_indices`, `fee`, `pq_root`, `verify_ms` |
+| `pq_submit_migration` | `proof`: hex of a proof; `notes`: one hex note per migrated output; `amounts`: per migrated output, its `amount` and the `randomness` (hex) of its new amount commitment | `migrations`: per output `accepted` or a `reason`, and the `id` it waits under; `verify_ms`. All of a proof is accepted, or none |
+| `pq_migration_status` | `key_images` | per key image: `spent`, `not_migrated`, `in_pool` (until a block has it), `waiting` (+ `waiting_time_left`) or `migrated`; `amount` |
+| `pq_get_pool` | | `items` that wait for a block: `id`, `kind`, `bytes`, `received`, `key_images` |
+| `pq_get_block_items` | `height` | `ids` of the items the block lists |
+| `pq_migration_info` | | counts, `time`, `delay`, `legacy_root`, `zk_migrations`; the turnstile: `supply`, `migrated_amount`, `waiting_amount` (atomic units, as text); `keys_close_height`, `keys_closed`; `pool_items`, `block_items` |
+| `pq_submit_transfer` | `proof`, `notes` (one per new output) | `accepted` or a `reason`, `key_images`, `fee`, `pq_root`, `id`, `verify_ms` |
 | `pq_get_outputs` | `start` (0), `count` (1000) | PQ outputs with their notes |
-| `pq_key_images_spent` | `key_images` | which PQ key images are spent |
-| `pq_rollback` | `state`: `migration` or `pq`; `merge` | undoes the merges from `merge` on |
+| `pq_key_images_spent` | `key_images` | which PQ key images are spent, in the chain or in the pool |
 
 Path `seed` of `pq_migrate` only takes `wallet2_electrum_hashed` seeds: path 3 of the spec refuses plain
 `wallet2_electrum` seeds. This monero-wallet-cli makes `wallet2_electrum_hashed` seeds by default (`--legacy-seed`
@@ -184,6 +187,7 @@ for the old kind). Wallets with old seeds use the two key paths, which wait for 
 curl -s localhost:18081/json_rpc -d '{"jsonrpc":"2.0","id":0,"method":"generateblocks","params":{"amount_of_blocks":5,"wallet_address":"<address>"}}'
 ./pq-wallet alice.json new --daemon http://127.0.0.1:18081
 ./pq-wallet alice.json migrate --words "<25 words>" --daemon http://127.0.0.1:18081   # proves, then submits
+# every migration and payment waits for a block: call generateblocks again after each
 ./pq-wallet alice.json balance --daemon http://127.0.0.1:18081
 # or in round amounts: split with today's wallet, open in monero-wallet-rpc --disable-rpc-login --rpc-bind-port 28083,
 # then, once that is in a block, migrate the pieces one by one (--mean-delay 1: without the waits of 82 minutes)
@@ -200,8 +204,10 @@ need about 100 blocks first, for unlocked coinbase outputs and ring decoys.
 Tests:
 - `tests/pq_migration/e2e.sh <bin dir>`: the transparent flow, including a refused legacy spend of migrated
   outputs through `monero-wallet-rpc`, the turnstile's count and the closing height. CI runs it on every build.
+- `tests/pq_migration/relay_test.py <bin dir>`: up to four nodes that relay and mine migrations and payments, with
+  made-up proofs. CI runs it on every build.
 - `tests/pq_migration/zk-e2e.sh <bin dir> <pq-zk tools dir> <results file>`: the STARK flow. It covers every path
-  and seed scheme, a batch, PQ transfers, replay, a changed note, rollback and restart.
+  and seed scheme, a batch, PQ transfers, replay, a changed note, an undone block and a restart, on three nodes.
 
 ## Benchmark of the transparent kind
 
