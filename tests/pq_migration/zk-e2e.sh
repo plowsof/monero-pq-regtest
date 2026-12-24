@@ -102,6 +102,7 @@ start() {
   [ -n "${2:-}" ] && peer="--add-exclusive-node=127.0.0.1:$(($(rpc_port "$2") + 1))"
   "$BIN/monerod" --regtest --keep-fakechain --fixed-difficulty 1 --data-dir "$DATA/chain$n" --non-interactive "$peer" \
     --rpc-bind-port "$at" --p2p-bind-port $((at + 1)) --p2p-bind-ip 127.0.0.1 --no-zmq --no-igd --allow-local-ip --hide-my-port \
+    --check-updates disabled \
     --max-connections-per-ip 10 --pq-require-zk --pq-verifier "$ZK/pq-verify" --pq-migration-delay 1800 \
     --log-file "$DATA/monerod$n.log" >"$DATA/stdout$n.log" 2>&1 &
   PIDS[$n]=$!
