@@ -3101,7 +3101,8 @@ skip:
     {
       NOTIFY_PQ_ITEM::request item = {};
       item.id = id;
-      if (!pq || !pq->get(id, item.item))
+      item.bundle = crypto::null_hash;
+      if (!pq || !pq->get(id, item.item, item.bundle))
         item.item.clear();
       MLOG_P2P_MESSAGE("-->>NOTIFY_PQ_ITEM: " << id << ", " << item.item.size() << " bytes");
       if (!post_notify<NOTIFY_PQ_ITEM>(item, context))
@@ -3120,12 +3121,19 @@ skip:
       return 1;
     if (arg.item.empty())
     {
-      m_pq_fetch.failed(arg.id);
+      if (arg.bundle == crypto::null_hash)
+        m_pq_fetch.failed(arg.id);
+      // refused, and no block waits for it: nothing to fetch
+      else if (!m_pq_fetch.for_block(arg.id) && pq->settled(arg.bundle))
+        m_pq_fetch.done(arg.id);
+      else
+        m_pq_fetch.follow(arg.id, arg.bundle);
       request_pq_items();
       return 1;
     }
-    crypto::hash id;
-    if (!pq->id_of(arg.item, id) || id != arg.id)
+    const crypto::hash id = arg.id;
+    const std::vector<crypto::hash> ids = pq->ids_of(arg.item);
+    if (std::find(ids.begin(), ids.end(), id) == ids.end())
     {
       LOG_ERROR_CCONTEXT("sent another PQ item than the one asked for, dropping connection");
       m_pq_fetch.failed(arg.id);
@@ -3140,7 +3148,12 @@ skip:
     // a block that lists it may have come in the meantime
     if (taken == pq_items::taken::refused && !for_block && m_pq_fetch.for_block(id))
       taken = pq->add(arg.item, true, reason);
-    m_pq_fetch.done(id);
+    // a wrong bundle: another peer may have its payments with their own proofs
+    m_pq_fetch.done(id, taken == pq_items::taken::bad ? std::vector<crypto::hash>() : ids);
+    // the other payments of a bundle need not be asked for any more
+    for (const crypto::hash& other : ids)
+      if (pq->settled(other))
+        m_pq_fetch.done(other);
     if (taken == pq_items::taken::bad)
     {
       LOG_ERROR_CCONTEXT("sent wrong PQ item " << id << ": " << reason << ", dropping connection");
@@ -3152,8 +3165,8 @@ skip:
       LOG_PRINT_CCONTEXT_L1("PQ item " << id << " refused: " << reason);
     if (taken == pq_items::taken::pooled)
     {
-      LOG_PRINT_CCONTEXT_L1("PQ item " << id << " is in the pool");
-      announce_pq_items({id}, false, pq_peers(context.m_connection_id));
+      LOG_PRINT_CCONTEXT_L1("PQ item " << id << (ids.size() > 1 ? " is a block proof, taken" : " is in the pool"));
+      announce_pq_items({ids.front()}, false, pq_peers(context.m_connection_id));
     }
     wake_pq_blocks();
     request_pq_items();

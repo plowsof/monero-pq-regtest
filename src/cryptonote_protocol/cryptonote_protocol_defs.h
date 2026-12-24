@@ -422,12 +422,15 @@ namespace cryptonote
     struct request_t
     {
       crypto::hash id;
-      // empty: the node does not have it
+      // empty: the node does not have it, or only as part of a bundle
       blobdata item;
+      // then the bundle to ask for in its place, else zeros
+      crypto::hash bundle;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_VAL_POD_AS_BLOB(id)
         KV_SERIALIZE(item)
+        KV_SERIALIZE_VAL_POD_AS_BLOB_OPT(bundle, crypto::null_hash)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<request_t> request;

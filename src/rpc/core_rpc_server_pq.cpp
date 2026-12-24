@@ -267,6 +267,7 @@ namespace cryptonote
       return false;
     }
     res.covered = result.covered;
+    res.bundle_bytes = result.bundle_bytes;
     res.store_bytes_before = result.store_bytes_before;
     res.store_bytes_after = result.store_bytes_after;
     res.verify_ms = result.verify_ms;

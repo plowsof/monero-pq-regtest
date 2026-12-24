@@ -343,7 +343,7 @@ namespace cryptonote
     typedef epee::misc_utils::struct_init<response_t> response;
   };
 
-  // a block proof (pq-block-aggregate) for transfers in the chain: this node drops their own proofs
+  // a block proof (pq-block-aggregate) for transfers in the chain: this node drops their own proofs, and tells the others
   struct COMMAND_RPC_PQ_SUBMIT_COVER
   {
     struct request_t: public rpc_request_base
@@ -360,6 +360,7 @@ namespace cryptonote
     struct response_t: public rpc_response_base
     {
       uint64_t covered;
+      uint64_t bundle_bytes;
       uint64_t store_bytes_before;
       uint64_t store_bytes_after;
       uint64_t verify_ms;
@@ -367,6 +368,7 @@ namespace cryptonote
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
         KV_SERIALIZE(covered)
+        KV_SERIALIZE(bundle_bytes)
         KV_SERIALIZE(store_bytes_before)
         KV_SERIALIZE(store_bytes_after)
         KV_SERIALIZE(verify_ms)

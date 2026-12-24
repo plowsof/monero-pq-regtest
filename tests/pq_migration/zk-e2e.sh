@@ -27,7 +27,7 @@ fail() {
   for f in "$DATA"/stdout?.log "$DATA"/monerod?.log; do [ -f "$f" ] && { echo "--- tail of $f" >&2; tail -25 "$f" >&2; }; done
   exit 1
 }
-ok() { echo "ok: $*"; }
+ok() { echo "ok: $* ($SECONDS s)"; }
 rpc_port() { echo $((P + 10 * ($1 - 1))); }
 # <node> <method> <params>
 dn() {
@@ -216,7 +216,14 @@ for s in polyseed cake trezor mymonero ledger; do
   R=$(d pq_build_witness "{\"path\":\"seed\",\"scheme\":\"$s\",\"seed_derived\":\"$(g seed_derived "$K")\",\"spend_secret_key\":\"$(g sk_spend "$K")\",\"view_secret_key\":\"$(g sk_view "$K")\"}")
   jq -j '.result.migrations[0].witness_json // empty' <<<"$R" > "$DATA/$s.json"
   [ -s "$DATA/$s.json" ] || { jq -c '.result.migrations[0] | del(.witness_json)' <<<"$R" 2>/dev/null || echo "$R"; fail "no $s witness"; }
-  E=$("$ZK/pq-exec" "$DATA/$s.json") || fail "pq-exec $s"
+done
+# side by side, one for every four CPUs
+JOBS=$(($(nproc) / 4))
+printf '%s\n' polyseed cake trezor mymonero ledger |
+  xargs -P $((JOBS > 0 ? JOBS : 1)) -I{} sh -c '"$1/pq-exec" "$2/$3.json" > "$2/$3.exec"' - "$ZK" "$DATA" {} || fail "pq-exec"
+for s in polyseed cake trezor mymonero ledger; do
+  E=$(cat "$DATA/$s.exec")
+  [ -n "$(g cycles "$E")" ] || fail "pq-exec $s"
   row "path 3 seed, $s, coinbase (execute only)" "$(g cycles "$E")" "$(g execute_ms "$E")" - - - -
 done
 ok "every seed scheme of equation 8 holds in the guest"
@@ -451,16 +458,25 @@ if [ -x "$ZK/pq-block-aggregate" ] && [ -x "$ZK/pq-block-verify" ]; then
   # it pays from 3 on
   P1=$(jq '.params.proof | length / 2' "$DATA/cov1.req"); P2=$(jq '.params.proof | length / 2' "$DATA/cov2.req")
   PB=$(jq '.params.proof | length / 2' "$DATA/cov.req")
-  [ "$AFTER" = $(( BEFORE - P1 - P2 + PB )) ] || fail "the items are $AFTER bytes after the cover, not $(( BEFORE - P1 - P2 + PB )): the transfers' own proofs were not dropped"
-  COVERED=$(jq '.result.pq_covered' <<<"$(d pq_migration_info '{}')")
-  [ "$COVERED" = 2 ] || fail "pq_covered is $COVERED, not 2"
+  BUNDLE=$(jq '.result.bundle_bytes' <<<"$R")
+  [ "$AFTER" = $(( BEFORE - P1 - P2 + BUNDLE )) ] || fail "the items are $AFTER bytes after the cover, not $(( BEFORE - P1 - P2 + BUNDLE )): the transfers' own proofs were not dropped"
+  COVERED=2
+  for n in "${!PIDS[@]}"; do
+    for _ in $(seq 600); do [ "$(dn "$n" pq_migration_info '{}' | jq '.result.pq_covered')" = $COVERED ] && continue 2; sleep 0.1; done
+    fail "node $n did not take the block proof"
+  done
   [ "$(bal alice)" = "$A3" ] && [ "$(bal carol)" = "$C1" ] || fail "balances after the cover"
   R=$(dfile "$DATA/cover.req")
   jq -e '.error.message | test("already")' <<<"$R" >/dev/null || { echo "$R" | head -c 500; fail "the same cover was accepted twice"; }
   jq -c '{jsonrpc:"2.0",id:0,method:"pq_submit_cover",params:{proof:.params.proof}}' "$DATA/tx2.req" > "$DATA/cover-single.req"
   R=$(dfile "$DATA/cover-single.req")
   jq -e '.error.message | test("not a block proof")' <<<"$R" >/dev/null || { echo "$R" | head -c 500; fail "a transfer proof was taken as a cover"; }
-  ok "pruning: a block proof ($PB bytes) covers 2 transfers sent alone; their own proofs ($P1 + $P2 bytes) are gone; the same cover again and a transfer proof as a cover refused"
+  ok "pruning: a block proof ($PB bytes, $BUNDLE with the transfers) covers 2 transfers sent alone; their own proofs ($P1 + $P2 bytes) are gone on all ${#PIDS[@]} nodes; the same cover again and a transfer proof as a cover refused"
+  # nobody has these two proofs any more
+  stop 3
+  rm -rf "$DATA/chain3"
+  late_node
+  [ "$(dn 3 pq_migration_info '{}' | jq '.result.pq_covered')" = $COVERED ] || fail "the new node does not have the block proof"
 else
   late_node
   echo "skip: block proof (pq-block-aggregate and pq-block-verify not in $ZK)"
