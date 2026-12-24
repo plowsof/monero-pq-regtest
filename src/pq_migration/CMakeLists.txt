@@ -46,6 +46,19 @@ target_link_libraries(pq_wallet_seed
 set_property(TARGET pq_wallet_seed PROPERTY OUTPUT_NAME "pq-wallet-seed")
 install(TARGETS pq_wallet_seed DESTINATION bin)
 
+# the rules of the turnstile: what is counted, and what is refused
+monero_add_executable(pq_turnstile_test
+  turnstile_test.cpp)
+target_link_libraries(pq_turnstile_test
+  PRIVATE
+    pq_migration
+    cncrypto
+    epee
+    ${SODIUM_LIBRARY}
+    ${CMAKE_THREAD_LIBS_INIT}
+    ${EXTRA_LIBRARIES})
+set_property(TARGET pq_turnstile_test PROPERTY OUTPUT_NAME "pq-turnstile-test")
+
 # CPU benchmark: standard RingCT spend against a PQ migration
 monero_add_executable(pq_bench
   bench.cpp)

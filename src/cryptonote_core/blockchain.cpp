@@ -3246,6 +3246,14 @@ bool Blockchain::check_tx_inputs(transaction& tx, tx_verification_context &tvc, 
   if(pmax_used_block_height)
     *pmax_used_block_height = 0;
 
+  if (pq_frozen::keys_closed(m_db->height()))
+  {
+    MERROR_VER("Old-style spends closed at height " << pq_frozen::close_height() << ": " << get_transaction_hash(tx));
+    tvc.m_verifivation_failed = true;
+    tvc.m_invalid_input = true;
+    return false;
+  }
+
   crypto::hash tx_prefix_hash = get_transaction_prefix_hash(tx);
 
   const uint8_t hf_version = m_hardfork->get_current_version();

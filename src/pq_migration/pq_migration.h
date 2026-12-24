@@ -23,6 +23,13 @@ namespace pq_migration
   // a PQ value: a BLAKE2s digest, 32 bytes (pq-zk/relation/src/blake2s.rs)
   typedef std::array<std::uint8_t, 32> pq32;
 
+  // the turnstile: the amount of a migrated output, and the randomness that opens its new commitment to it
+  struct shown_amount
+  {
+    std::uint64_t amount;
+    pq32 randomness;
+  };
+
   struct migrate_request
   {
     PQHF16::MigrationPath path;
@@ -118,6 +125,7 @@ namespace pq_migration
     std::string key_image;
     std::string status;
     std::uint64_t waiting_time_left;
+    std::uint64_t amount;
     std::string pq_owner_commitment;
     std::string pq_amount_commitment;
   };
@@ -133,6 +141,14 @@ namespace pq_migration
     std::uint64_t frozen;
     std::uint64_t time;
     std::uint64_t delay;
+    // the turnstile, in atomic units: all coins ever made, those migrated, those of migrations that wait. Decimal,
+    // because they can pass 64 bits
+    std::string supply;
+    std::string migrated_amount;
+    std::string waiting_amount;
+    // --pq-keys-close-height, and whether the chain is there
+    std::uint64_t keys_close_height;
+    bool keys_closed;
     std::string legacy_root;
     std::uint64_t zk_migrations;
     std::uint64_t pq_merges;
@@ -163,15 +179,17 @@ namespace pq_migration
     bool migrate(const migrate_request& request, std::vector<migrate_item>& items, std::string& error);
     // a STARK proof made by pq-prove or pq-wallet; the statements come from its public values. A batch proof covers
     // several migrations and commits to the hash of their notes (one per migration, in order); a single migration
-    // proof takes at most one note, which it does not bind.
+    // proof takes at most one note, which it does not bind. Every migration shows its amount, in order.
     bool submit(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
-                std::vector<migrate_item>& items, std::string& error);
+                const std::vector<shown_amount>& amounts, std::vector<migrate_item>& items, std::string& error);
     // a PQ transfer: its STARK proof and the encrypted note of each new output
     bool submit_transfer(const std::vector<std::uint8_t>& proof, const std::vector<std::vector<std::uint8_t>>& notes,
                          transfer_result& result, std::string& error);
-    // one proof that checks many (pq-aggregate): each proof inside is taken as if it came alone, with its notes
+    // one proof that checks many (pq-aggregate): each proof inside is taken as if it came alone, with its notes and,
+    // for migrations, its amounts
     bool submit_aggregate(const std::vector<std::uint8_t>& proof,
                           const std::vector<std::vector<std::vector<std::uint8_t>>>& notes,
+                          const std::vector<std::vector<shown_amount>>& amounts,
                           std::vector<aggregate_item>& items, std::uint64_t& verify_ms, std::string& error);
     // a block proof (pq-block-aggregate) for transfers already in the PQ state: each of them must match a transfer
     // there exactly; their own proofs are then dropped, and the block proof is checked in their place from now on
@@ -211,8 +229,14 @@ namespace pq_migration
                       std::vector<proved_transfer>& transfers);
     // the parts of submit and submit_transfer after pq-verify; the lock is held
     bool submit_verified(const std::vector<std::uint8_t>& proof, const proved_migration& proved,
-                         const std::vector<std::vector<std::uint8_t>>& notes, std::uint64_t ms,
+                         const std::vector<std::vector<std::uint8_t>>& notes,
+                         const std::vector<shown_amount>& amounts, std::uint64_t ms,
                          std::vector<migrate_item>& items, std::string& error);
+    // whether a migration on this path comes too late (--pq-keys-close-height)
+    bool keys_closed(PQHF16::MigrationPath path, std::string& reason) const;
+    bool spend_in_pool(const PQHF16::LegacyKeyImage& key_image) const;
+    // why the state refused a migration
+    std::string refusal(const PQHF16::MigrationLegacyOutputTransaction& t, PQHF16::MigrationStatusType before) const;
     void submit_verified_transfer(const std::vector<std::uint8_t>& proof, const proved_transfer& proved,
                                   const std::vector<std::vector<std::uint8_t>>& notes, std::uint64_t ms,
                                   transfer_result& result);

@@ -135,6 +135,11 @@ namespace cryptonote
     "test-drop-download"
   , "For net tests: in download, discard ALL blocks instead checking/saving them (very fast)"
   };
+  static const command_line::arg_descriptor<uint64_t> arg_pq_keys_close_height = {
+    "pq-keys-close-height"
+  , "From this block height on, refuse old-style spends and PQ migrations without the seed; 0 means never (regtest proof of concept)"
+  , 0
+  };
   static const command_line::arg_descriptor<uint64_t> arg_test_drop_download_height = {
     "test-drop-download-height"
   , "Like test-drop-download but discards only after around certain height"
@@ -323,6 +328,7 @@ namespace cryptonote
     command_line::add_arg(desc, arg_stagenet_on);
     command_line::add_arg(desc, arg_regtest_on);
     command_line::add_arg(desc, arg_keep_fakechain);
+    command_line::add_arg(desc, arg_pq_keys_close_height);
     command_line::add_arg(desc, arg_fixed_difficulty);
     command_line::add_arg(desc, arg_dns_checkpoints);
     command_line::add_arg(desc, arg_prep_blocks_threads);
@@ -482,6 +488,7 @@ namespace cryptonote
       MFATAL("Failed to read the frozen PQ migration key images");
       return false;
     }
+    pq_frozen::set_close_height(command_line::get_arg(vm, arg_pq_keys_close_height));
     m_disable_dns_checkpoints |= not allow_dns;
 
     std::string db_sync_mode = command_line::get_arg(vm, cryptonote::arg_db_sync_mode);

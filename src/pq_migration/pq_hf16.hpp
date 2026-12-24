@@ -4,8 +4,13 @@
 #include <cstdint>
 #include <vector>
 
+#include <boost/multiprecision/cpp_int.hpp>
+
 namespace PQHF16
 {
+
+// a sum of amounts: Monero has made more than 2^64 atomic units, so 64 bits are not enough
+typedef boost::multiprecision::uint128_t Coins;
 
 // legacy (hf16) side
 
@@ -89,6 +94,9 @@ struct LegacyState
 {
   std::vector<LegacyOwnedOutput> outputs;
   std::vector<LegacyKeyImage> used_key_images;
+
+  // every coin made so far: what the blocks paid their miners, less the fees of their transactions
+  Coins supply;
 };
 
 // post-quantum side: the layouts are undefined for now, each is plain bytes
@@ -776,6 +784,10 @@ struct MigrationLegacyOutputTransaction
   PQOwnedOutput pq_output;
   MigrationPath path;
   MigrationProof::Proof proof;
+
+  // the turnstile: the amount, in the clear, with the randomness that opens pq_output's amount commitment to it
+  std::uint64_t amount;
+  PQAmountRandomness amount_randomness;
 };
 
 // sets the time, in seconds, that the delay of the migrations without a seed is measured in
@@ -798,8 +810,9 @@ struct MigrationState
   // the time in seconds, as the last time update set it
   std::uint64_t time;
 
-  // the legacy key images that got a legacy mint
+  // the legacy key images that got a legacy mint, and the amount of each
   std::vector<LegacyKeyImage> migrated_key_images;
+  std::vector<std::uint64_t> migrated_amounts;
 
   // merge id -> the transactions applied in that merge; a migration without a seed is waiting as long as its key
   // image is not migrated
@@ -830,7 +843,75 @@ struct MigrationStatus
 
   // for waiting: the new output it will get; for migrated: the new output it got
   PQOwnedOutput pq_output;
+
+  // for waiting and migrated: the amount shown
+  std::uint64_t amount;
 };
+
+inline bool is_migrated(const MigrationState& migration_state, const LegacyKeyImage& legacy_key_image)
+{
+  for (const LegacyKeyImage& migrated : migration_state.migrated_key_images)
+  {
+    if (legacy_key_image_equal(migrated, legacy_key_image))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+// the turnstile's count: the coins that got their legacy mint
+inline Coins migrated_total(const MigrationState& migration_state)
+{
+  Coins total = 0;
+  for (const std::uint64_t amount : migration_state.migrated_amounts)
+  {
+    total += amount;
+  }
+  return total;
+}
+
+// the coins of the migrations without a seed that still wait for their legacy mint
+inline Coins waiting_total(const MigrationState& migration_state)
+{
+  Coins total = 0;
+  for (const std::vector<MigrationTransaction>& merge : migration_state.applied_migration_transactions)
+  {
+    for (const MigrationTransaction& applied : merge)
+    {
+      if (applied.type == MigrationTransactionType::legacy_output && applied.legacy_output.path != MigrationPath::seed
+          && !is_migrated(migration_state, applied.legacy_output.legacy_key_image))
+      {
+        total += applied.legacy_output.amount;
+      }
+    }
+  }
+  return total;
+}
+
+// the amount shown is the one inside the new output's commitment; the proof ties that one to the legacy output
+inline bool shown_amount_matches(const MigrationLegacyOutputTransaction& legacy_output)
+{
+  return equation_11_new_output(legacy_output.pq_output.amount_commitment, legacy_output.amount,
+                                legacy_output.amount_randomness);
+}
+
+// no more coins come through than were ever made. A migration without a seed also leaves room for the ones that wait.
+// One with a seed does not: a false claim that waits must not keep an owner out
+inline bool fits_supply(
+  const LegacyState& legacy_state,
+  const MigrationState& migration_state,
+  MigrationPath path,
+  std::uint64_t amount
+)
+{
+  Coins total = migrated_total(migration_state) + amount;
+  if (path != MigrationPath::seed)
+  {
+    total += waiting_total(migration_state);
+  }
+  return total <= legacy_state.supply;
+}
 
 inline MigrationStatus migration_status(
   const LegacyState& legacy_state,
@@ -848,14 +929,7 @@ inline MigrationStatus migration_status(
     }
   }
 
-  bool migrated = false;
-  for (const LegacyKeyImage& migrated_key_image : migration_state.migrated_key_images)
-  {
-    if (legacy_key_image_equal(migrated_key_image, legacy_key_image))
-    {
-      migrated = true;
-    }
-  }
+  const bool migrated = is_migrated(migration_state, legacy_key_image);
 
   status.type = MigrationStatusType::not_migrated;
   std::uint64_t applied_time = 0;
@@ -875,6 +949,7 @@ inline MigrationStatus migration_status(
           // the new output went to the migration with a seed if there is one, otherwise to the one without
           status.type = MigrationStatusType::migrated;
           status.pq_output = applied.legacy_output.pq_output;
+          status.amount = applied.legacy_output.amount;
           if (applied.legacy_output.path == MigrationPath::seed)
           {
             return status;
@@ -884,6 +959,7 @@ inline MigrationStatus migration_status(
         {
           status.type = MigrationStatusType::waiting;
           status.pq_output = applied.legacy_output.pq_output;
+          status.amount = applied.legacy_output.amount;
           if (migration_state.time - applied_time < MigrationConfig::delay)
           {
             status.waiting_time_left = MigrationConfig::delay - (migration_state.time - applied_time);
@@ -1030,6 +1106,7 @@ inline bool sync_migration_state(
     for (std::uint64_t i = 0; i < migration_state.migrated_counts.back(); ++i)
     {
       migration_state.migrated_key_images.pop_back();
+      migration_state.migrated_amounts.pop_back();
     }
     migration_state.applied_migration_transactions.pop_back();
     migration_state.pq_merge_ids.pop_back();
@@ -1105,16 +1182,19 @@ inline bool apply_migration_transactions(
             {
               ready = false;
             }
-            for (const LegacyKeyImage& migrated : migration_state.migrated_key_images)
+            if (is_migrated(migration_state, waiting_output.legacy_key_image))
             {
-              if (legacy_key_image_equal(migrated, waiting_output.legacy_key_image))
-              {
-                ready = false;
-              }
+              ready = false;
+            }
+            // migrations with a seed may have used up the supply since: then this one keeps waiting
+            if (ready && migrated_total(migration_state) + waiting_output.amount > legacy_state.supply)
+            {
+              ready = false;
             }
             if (ready)
             {
               migration_state.migrated_key_images.push_back(waiting_output.legacy_key_image);
+              migration_state.migrated_amounts.push_back(waiting_output.amount);
               migration_state.migrated_counts.back() += 1;
 
               PQTransaction pq_transaction = {};
@@ -1137,12 +1217,14 @@ inline bool apply_migration_transactions(
           refused = true;
         }
       }
-      for (const LegacyKeyImage& migrated : migration_state.migrated_key_images)
+      if (is_migrated(migration_state, legacy_output.legacy_key_image))
       {
-        if (legacy_key_image_equal(migrated, legacy_output.legacy_key_image))
-        {
-          refused = true;
-        }
+        refused = true;
+      }
+      if (!shown_amount_matches(legacy_output)
+          || !fits_supply(legacy_state, migration_state, legacy_output.path, legacy_output.amount))
+      {
+        refused = true;
       }
       if (!refused)
       {
@@ -1180,6 +1262,7 @@ inline bool apply_migration_transactions(
       if (legacy_output.path == MigrationPath::seed)
       {
         migration_state.migrated_key_images.push_back(legacy_output.legacy_key_image);
+        migration_state.migrated_amounts.push_back(legacy_output.amount);
         migration_state.migrated_counts.back() += 1;
 
         PQTransaction pq_transaction = {};
@@ -1201,6 +1284,7 @@ inline bool apply_migration_transactions(
     for (std::uint64_t i = 0; i < migration_state.migrated_counts.back(); ++i)
     {
       migration_state.migrated_key_images.pop_back();
+      migration_state.migrated_amounts.pop_back();
       pq_state.outputs.pop_back();
     }
     migration_state.applied_migration_transactions.pop_back();
@@ -1257,6 +1341,7 @@ inline bool rollback_migration_transactions(
     for (std::uint64_t i = 0; i < migration_state.migrated_counts.back(); ++i)
     {
       migration_state.migrated_key_images.pop_back();
+      migration_state.migrated_amounts.pop_back();
     }
     migration_state.applied_migration_transactions.pop_back();
     migration_state.pq_merge_ids.pop_back();

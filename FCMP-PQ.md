@@ -12,6 +12,10 @@ keys or seeds.
 
 - migrating today's outputs by seed (Polyseed, Cake, Trezor, Ledger, MyMonero, this PoC's own 25 words), or by keys
   after a wait
+- a supply check: migrated amounts are public, and no more coins can come through than were ever made
+- a closing height, off by default, after which today's keys no longer move coins ([the turnstile](#the-turnstile))
+- splitting coins into round amounts and migrating them at random times, so that they do not lead back to you
+  ([round amounts](#round-amounts))
 - private payments with hidden amounts; wallets find their own outputs
 - refusing double spends, changed transactions, and old-style spends of migrated outputs
 - undoing merges, and checking every proof again after a restart
@@ -27,10 +31,8 @@ keys or seeds.
 
 **Missing from the design:**
 
-- **A supply check.** Migrated amounts are hidden and nothing adds them up, so inflation would not be seen
-  ([the turnstile](#the-turnstile)).
-- **An end to the key routes.** They are not safe once a quantum computer can break today's keys, and nothing closes
-  them. The 25-word seeds of released Monero wallets have no other route.
+- **A date for closing the key routes.** They are not safe once a quantum computer can break today's keys. The setting
+  is built, the date is for Monero to agree on. The 25-word seeds of released Monero wallets have no other route.
 - **FCMP++ and Carrot outputs.** Only today's outputs can migrate. The roadmap in #167 has FCMP++ first.
 - **SPHINCS+ signatures, multisig, and one running proof for the whole chain**, all in the sketch.
 
@@ -89,6 +91,10 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 
 ## What changed since 19 December
 
+- **A supply check and a closing height** (23 December): migrated amounts are shown and counted against all coins ever
+  made, and `--pq-keys-close-height` ends old-style spends and migrations by keys ([the turnstile](#the-turnstile)).
+- **Migrating in round amounts** (23 December): `pq-wallet split` and `migrate --pieces`, as Zcash's draft ZIP 318 does
+  it ([round amounts](#round-amounts)).
 - **Migrations measured by wallet** (23 December): on 4 cores every kind takes 11-13 s and under 7 GB, except
   Polyseed, 177 s and 5.3 GB ([Migrating a wallet](#migrating-a-wallet)).
 - **Polyseed on an 8 GB computer** (23 December): 5.3 GB instead of 12.9 and 177 s instead of 260, for 33.5 MB of
@@ -291,19 +297,57 @@ perfect-daemon's hf16_pq. They cover different outputs, and Monero could need bo
 | | this PoC (hf16_pq) | jeffro256's |
 |---|---|---|
 | outputs it takes | today's | FCMP++ ones, received by Carrot accounts |
-| amount | hidden | public |
+| amount | public | public |
 | which output moves | hidden | public |
-| total migrated | cannot be added up | can be tracked (optional in the design) |
+| total migrated | counted, and capped at all coins ever made | can be tracked (optional in the design) |
 | proof | a STARK, 5.7-33.5 MB | the values themselves and a signature |
 
-- **Supply:** with hidden amounts, more coins could come out than ever went in and nobody would see it. Making each
-  migrated amount public would allow a running total, at a cost in privacy. Not built.
+- **Supply check.** Each migration shows its amount, and the randomness that opens the new output's amount commitment to
+  it. The proof already ties that commitment to the old output, so the proofs did not change. monerod adds up what has
+  come through and refuses a migration that would take the total over the coins ever made, which it counts from the
+  blocks (`pq_migration_info`: `supply`, `migrated_amount`, `waiting_amount`).
+- **What the cap does:** it bounds the damage, whatever breaks. It cannot tell false coins from real ones: if false ones
+  use it up, the last owners to come are shut out. So migrations by keys that still wait do not take room from
+  migrations by seed, and one that no longer fits when its wait ends gets no output.
+- **What it costs in privacy:** which output moved stays hidden, but the amount is public, so whoever paid you that
+  amount can recognise it, unless you migrate in [round amounts](#round-amounts).
+- **The closing height** (`--pq-keys-close-height`, off by default). From that block on, monerod refuses old-style spends
+  and migrations by keys; migrations by seed stay open. Closing the key routes alone would not help: whoever breaks a
+  key could pay the coins the old way to a wallet with a seed, and migrate that at once. **For the 25-word seeds of
+  released wallets it is a deadline:** coins still on one after it are lost.
 - **The key routes** rest on today's keys. In the [specification](src/pq_migration/MIGRATION_PROOF.md), proving with
   the spend key alone does not pin a hidden amount, so whoever breaks the discrete logarithm could claim more than the
   output holds. Adding the view key pins the amount, but not who owns it. The wait gives an owner with a seed time to
-  step in; there is no date after which these routes close.
+  step in.
 - **The payment side** asks a turnstile only for an owner commitment, an amount commitment and a note, so another one
   should fit in front of it. Not tried.
+
+#### Round amounts
+
+Migrated amounts have to be public to be counted. What helps is that many people migrate the same ones. This is how
+[Zcash's draft ZIP 318](https://github.com/zcash/zips/blob/main/zips/zip-0318.md) moves coins between its pools, and
+tevador proposes round amounts for Monero:
+
+1. `pq-wallet split`: today's wallet pays itself its balance in pieces of 1, 2 or 5 times a power of ten, from 0.01 to
+   10,000 XMR. 123.45 becomes 100, 20, 2, 1, 0.2, 0.2 and 0.05. Amounts are hidden there, so nobody sees the split. What
+   is under 0.01 stays behind.
+2. `pq-wallet migrate --pieces`: migrates each piece with its own proof, in a random order, after a random wait: 82
+   minutes on average and 12 hours at most, as in ZIP 318. Seven pieces take about 10 hours.
+3. In the new wallet they can be put together again, with amounts hidden.
+
+Somebody watching sees that someone moved 20, not whose it was, nor which other pieces are theirs. What still shows:
+
+- **The crowd:** it only hides you among others who migrate. Few do with 5,000 XMR.
+- **The kind of wallet:** the route is public, and proofs of different seeds differ in size, Polyseed's the most.
+- **Your address on the network:** pieces sent from one IP address belong together. Nothing is relayed here yet; a real
+  wallet should send them over Tor.
+- **A quantum computer, later:** it could match each piece to the old payment that made it, as it could undo the privacy
+  of today's payments.
+
+The price is a proof for every piece, 5.7 MB or more, 33.5 MB with Polyseed. Folding them per block would shrink that;
+monerod does not take folded migrations yet. monerod accepts amounts that are not round, so a wallet that does not split
+stands out; a rule against them would be easy to add. The split is an old-style payment, so it has to be made before the
+closing height.
 
 **Proposals being discussed now** are for a different step, from today's outputs to FCMP++ on larger curves
 ([research-lab #170](https://github.com/monero-project/research-lab/issues/170)), which is not post-quantum. The
@@ -727,8 +771,8 @@ In order:
 5. **Folding the new Polyseed proofs:** at blowup 8 each proof costs the folding circuit more hashing: a segment 30,571
    BLAKE2s compressions instead of 24,442, a migration proof 149,322 instead of 98,759. The whole migration is not
    folded again yet.
-6. **The turnstile:** a supply check with public migrated amounts, an end date for the key routes, and FCMP++/Carrot
-   outputs ([the turnstile](#the-turnstile)).
+6. **The turnstile:** FCMP++/Carrot outputs, and a rule that only takes round amounts ([the turnstile](#the-turnstile)).
+   The supply check, the closing height and migrating in round amounts are built.
 7. **Later:** the wallet's ciphertext once per internal transaction; MIKE in place of X-Wing if it holds up; SPHINCS+
    spend authorization and multisig in the STARK; a bridge from FCMP++ on 383-bit curves (for the case where it forks
    first; see question 6).

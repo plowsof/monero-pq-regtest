@@ -52,7 +52,9 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARCH=x86-64 -DBUILD_TESTS=OFF -DUSE_DEVICE_TREZOR=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build -j"$(nproc)" --target daemon simplewallet wallet_rpc_server pq_wallet_seed pq_bench
+          cmake --build build -j"$(nproc)" --target daemon simplewallet wallet_rpc_server pq_wallet_seed pq_bench pq_turnstile_test
+      - name: Turnstile rules
+        run: build/bin/pq-turnstile-test
       - name: End to end test on regtest
         run: tests/pq_migration/e2e.sh build/bin
       - name: Benchmark
@@ -158,6 +160,7 @@ jobs:
           cargo test --release -p pq-relation
           (cd p3-transfer && cargo test --release)
           cargo build --release -p pq-zk-tools
+          cargo test --release -p pq-zk-tools --lib pieces
           cargo build --release -p pq-relation --features json --bins
       - uses: actions/download-artifact@v4
         with:

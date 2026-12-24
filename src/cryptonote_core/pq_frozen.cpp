@@ -1,5 +1,6 @@
 #include "pq_frozen.h"
 
+#include <atomic>
 #include <fstream>
 #include <mutex>
 #include <unordered_set>
@@ -15,6 +16,7 @@ namespace pq_frozen
     std::mutex lock;
     std::unordered_set<crypto::key_image> frozen;
     std::string file_path;
+    std::atomic<std::uint64_t> closes_at{0};
 
     bool save_locked()
     {
@@ -78,5 +80,21 @@ namespace pq_frozen
   {
     std::lock_guard<std::mutex> guard(lock);
     return frozen.size();
+  }
+
+  void set_close_height(std::uint64_t height)
+  {
+    closes_at = height;
+  }
+
+  std::uint64_t close_height()
+  {
+    return closes_at;
+  }
+
+  bool keys_closed(std::uint64_t height)
+  {
+    const std::uint64_t at = closes_at;
+    return at != 0 && height >= at;
   }
 }

@@ -7,6 +7,7 @@ pub use pq_relation::json::{input_from_json, read_input};
 use pq_relation::{GuestInput, GuestPublic};
 
 pub mod jamtis;
+pub mod pieces;
 
 pub const ELF: sp1_sdk::Elf = sp1_sdk::include_elf!("pq-migration-program");
 
