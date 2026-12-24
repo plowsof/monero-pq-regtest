@@ -81,7 +81,7 @@ def fail(why):
     print(f"FAIL: {why}", file=sys.stderr)
     for n in NODES:
         print(f"--- {n.name}: {n.summary()}", file=sys.stderr)
-        for line in n.log_lines()[-25:]:
+        for line in n.log_lines()[-60:]:
             print(line[:300], file=sys.stderr)
     sys.exit(1)
 
@@ -112,8 +112,10 @@ class Node:
         self.log = os.path.join(self.dir, "monerod.log")
 
     def start(self, alone=False):
+        # the lookup of new versions waits for name servers, and holds up the node's timers meanwhile
         args = [
-            os.path.join(BIN, "monerod"), "--regtest", "--keep-fakechain", "--fixed-difficulty", "1", "--data-dir",
+            os.path.join(BIN, "monerod"), "--check-updates", "disabled",
+            "--regtest", "--keep-fakechain", "--fixed-difficulty", "1", "--data-dir",
             os.path.join(self.dir, "chain"), "--non-interactive", "--no-igd", "--no-zmq", "--rpc-bind-port", str(self.rpc_port),
             "--p2p-bind-port", str(self.p2p_port), "--p2p-bind-ip", "127.0.0.1", "--allow-local-ip", "--hide-my-port",
             "--max-connections-per-ip", "20", "--pq-require-zk", "--pq-verifier", self.verifier, "--pq-migration-delay",
@@ -192,7 +194,7 @@ class Node:
     def log_lines(self):
         try:
             with open(self.log, errors="replace") as f:
-                return [l.rstrip() for l in f if "Synced" not in l]
+                return [l.rstrip() for l in f if "Synced" not in l and "\tstacktrace\t" not in l]
         except OSError:
             return []
 
