@@ -12,7 +12,7 @@ works, what does not and what is missing is in [FCMP-PQ.md](FCMP-PQ.md#read-this
 For today's volume (about 42 transactions a block), with a PQ transaction of 1 input and 2 outputs, on one AMD EPYC
 7443 server, 21 December 2026:
 
-| | Monero today | PQ, proof in every transaction | PQ, one proof per block (not sent between nodes yet) |
+| | Monero today | PQ, proof in every transaction | PQ, one proof per block |
 |---|---|---|---|
 | on chain per transaction | **1.5 KB** | 400 KB | 120 KB |
 | chain growth a year | **28 GB** | 4.4 TB | 1.3 TB |
@@ -171,6 +171,7 @@ So ML-KEM-768 stays: the bigger choices change less than 0.5% of a transfer, whi
 | `pq_get_block_items` | `height` | `ids` of the items the block lists |
 | `pq_migration_info` | | counts, `time`, `delay`, `legacy_root`, `zk_migrations`; the turnstile: `supply`, `migrated_amount`, `waiting_amount` (atomic units, as text); `keys_close_height`, `keys_closed`; `pool_items`, `block_items` |
 | `pq_submit_transfer` | `proof`, `notes` (one per new output) | `accepted` or a `reason`, `key_images`, `fee`, `pq_root`, `id`, `verify_ms` |
+| `pq_submit_cover` | `proof`: hex of a block proof (`pq-block-aggregate`) for transfers in the chain | `covered`: how many own proofs it replaces, here and on the other nodes; `bundle_bytes`: what nodes send each other; `store_bytes_before`, `store_bytes_after`, `verify_ms` |
 | `pq_get_outputs` | `start` (0), `count` (1000) | PQ outputs with their notes |
 | `pq_key_images_spent` | `key_images` | which PQ key images are spent, in the chain or in the pool |
 

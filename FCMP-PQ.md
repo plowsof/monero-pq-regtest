@@ -22,12 +22,13 @@ seeds.
   agree on them ([the network](#the-network)); tested with real proofs on three nodes
 - a new node, or one that was away, gets all of them from the others; when a block is undone, what it lists goes back
   to the pool
-- one proof for a block's transactions, checked by monerod (tested with 2 transfers), made on a CPU or a GPU
+- one proof for a block's transactions, checked by monerod (tested with 2 transfers), made on a CPU or a GPU; it goes
+  from node to node in place of the transactions' own proofs, and is all that a new node needs of them
 
 **Does not work yet:**
 
-- **Block proofs on the network:** a node takes a block proof and drops the proofs it covers, but does not send it to
-  others. A new node needs every single proof, and cannot get those that all others have dropped.
+- **Making block proofs without being told to:** someone has to run the prover and hand the result to a node. A node
+  can check a block proof only if it has the small key for that number of transactions, made ahead of time.
 - **Folding:** monerod does not take folded blocks or folded migrations. So a block can be proved in several smaller
   proofs to save memory ([how much](#less-memory-on-a-cpu)), but they are not made into one again.
 - **Paying miners:** the fee of a payment is taken from the sender, but no miner gets it.
@@ -63,9 +64,8 @@ FCMP-PQ is a regtest proof of concept of the post-quantum sketch in
 - **Chain bloat:** a block's transaction proofs fold into one recursive STARK, BLAKE2s inside and out: a
   block's 42 transaction proofs (16.7 MB) become one proof of 1.27-1.63 MB folded as a tree, or 4.99 MB in one
   circuit (see [Recursion](#recursion-with-blake2s)). Monerod checks
-  block proofs and can drop the transaction proofs one covers (tested with 2 transfers); nodes do not send each other
-  block proofs yet. Day proofs fold block proofs again: 8 block
-  proofs (11.9 MB) become one 2.26 MB proof (bench/results/recursion-day.txt).
+  block proofs, drops the transaction proofs one covers, and sends it to other nodes (tested with 2 transfers). Day
+  proofs fold block proofs again: 8 block proofs (11.9 MB) become one 2.26 MB proof (bench/results/recursion-day.txt).
 - **Security:** STARKs only (no pairings, no trusted setup), 131 bits *proven* on every layer, not conjectured
   (128 bits with the 256-bit digests).
 - **Status:** the full regtest test passes with real proofs: migrations of every seed scheme (Polyseed included),
@@ -99,6 +99,9 @@ Poseidon2: see [BLAKE2s against Poseidon2](#blake2s-against-poseidon2).
 
 ## What changed since 19 December
 
+- **Migrations and payments in every node's pool and in blocks, and block proofs sent between nodes** (24 December):
+  a new node caught up, and checked everything, when no node had the payments' own proofs any more
+  ([the network](#the-network)).
 - **A supply check and a closing height** (23 December): migrated amounts are shown and counted against all coins ever
   made, and `--pq-keys-close-height` ends old-style spends and migrations by keys ([the turnstile](#the-turnstile)).
 - **Migrating in round amounts** (23 December): `pq-wallet split` and `migrate --pieces`, as Zcash's draft ZIP 318 does
@@ -382,6 +385,14 @@ for a payment, 5.7 MB for most migrations, 33.5 MB for a Polyseed's.
    go back to the pool and into a later block.
 4. **Catching up.** A node that was away, or is new, asks for the items of the blocks it downloads, and checks every
    proof.
+5. **Block proofs.** A block proof for payments in the chain goes from node to node like an item, together with those
+   payments, about 2 KB each, but without their own proofs. A node checks it once and drops the own proofs. Asked for
+   one of these payments, it answers which block proof has it, and the other node fetches that one. So a new node gets
+   one proof for many payments, and never needs their own.
+
+   In the test ([block-proofs-between-nodes.txt](bench/results/block-proofs-between-nodes.txt)) this was 1.83 MB in place
+   of 0.81 MB, as a block proof of 2 payments is bigger than their own. It is smaller with more of them: 4.99 MB in place
+   of 16.7 MB for 42.
 
 The limits, the first two for a real network to agree on:
 
@@ -391,7 +402,8 @@ The limits, the first two for a real network to agree on:
 - Where an item came from is not hidden: there is no Dandelion++ for them, and they are not sent over Tor or I2P.
 - After a block is undone the new outputs can land in another order. A payment proved against the old one then has to
   be proved again.
-- A node that dropped proofs for a block proof cannot send them to others any more.
+- A node that was away when a block proof went round is not told later, and keeps the own proofs it has.
+- A node without the key for a block proof cannot check it. If nobody has the own proofs any more, it cannot catch up.
 
 `tests/pq_migration/relay_test.py` tries all of this with up to four nodes and made-up proofs, including a chain split
 and a node that sends wrong proofs; `zk-e2e.sh` runs three nodes with real ones.
@@ -802,8 +814,8 @@ In order:
    `pq-block-aggregate` splitting a block and folding the halves ([less memory](#less-memory-on-a-cpu)).
 2. **Recursion:** a whole day (720 blocks) folded as a tree of block proofs (the tree code is built and measured on 42
    transaction proofs; 8 block proofs in one circuit took 255 GB);
-   nodes sending each other block proofs, so that a new node needs no transaction proofs (one node taking a block proof
-   is built and tested with 2 transfers), for the chain growth that is left out above. SP1 then goes from the repository.
+   nodes send each other block proofs, so that a new node needs no transaction proofs (built, tested with 2 transfers);
+   next, day proofs in the same way, for the chain growth that is left out above. SP1 then goes from the repository.
 3. **Smaller block proofs:** the BLAKE2s table and the circuit's ALU table set most of an outer proof's size; a
    second, smaller outer layer is not tried.
 4. **Benchmarks by role:** done for the wallet, the node and the prover ([above](#measured-by-role-on-one-machine)); relay

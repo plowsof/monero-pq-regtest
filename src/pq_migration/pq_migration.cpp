@@ -905,11 +905,13 @@ namespace
     return !r.failed && item_body(it) == body;
   }
 
-  crypto::hash item_id(const std::string& body, const node32& proof_hash)
+  // with the proof's size, so that all nodes count the same bytes for a block, also those that never see the proof
+  crypto::hash item_id(const std::string& body, const node32& proof_hash, std::uint64_t proof_bytes)
   {
     std::string b = "pq_item";
     put_array(b, keccak_of(body));
     put_array(b, proof_hash);
+    put_u64(b, proof_bytes);
     return from32<crypto::hash>(keccak_of(b));
   }
 
@@ -925,6 +927,69 @@ namespace
     body = blob.substr(8, n);
     proof_at = 8 + n;
     return true;
+  }
+
+  typedef std::vector<std::pair<crypto::hash, item>> bundled;
+
+  // in place of the size of an item's body
+  const std::uint64_t bundle_mark = ~std::uint64_t(0);
+
+  // the mark, the number of transfers, for each in the block proof's order: hash and size of its own proof, and its
+  // body; then the block proof
+  std::string write_bundle(const bundled& items, const std::vector<std::uint8_t>& proof)
+  {
+    std::string blob;
+    put_u64(blob, bundle_mark);
+    put_u64(blob, items.size());
+    for (const auto& i : items)
+    {
+      const std::string body = item_body(i.second);
+      put_array(blob, i.second.proof_hash);
+      put_u64(blob, i.second.bytes - 8 - body.size());
+      put_u64(blob, body.size());
+      blob += body;
+    }
+    blob.append(proof.begin(), proof.end());
+    return blob;
+  }
+
+  bool is_bundle(const std::string& blob)
+  {
+    reader r{blob, 0, false};
+    return r.u64() == bundle_mark && !r.failed;
+  }
+
+  bool read_bundle(const std::string& blob, bundled& items, std::size_t& proof_at)
+  {
+    items.clear();
+    if (blob.size() > max_item_bytes || !is_bundle(blob))
+      return false;
+    reader r{blob, 8, false};
+    const std::uint64_t n = r.u64();
+    if (r.failed || n == 0 || n > max_block_items)
+      return false;
+    std::unordered_set<crypto::hash> seen;
+    for (std::uint64_t i = 0; i < n; ++i)
+    {
+      item it = {};
+      node32 proof_hash = {};
+      std::vector<std::uint8_t> b;
+      r.array(proof_hash);
+      const std::uint64_t proof_bytes = r.u64();
+      r.bytes(b);
+      const std::string body(b.begin(), b.end());
+      if (r.failed || proof_bytes == 0 || proof_bytes > max_item_bytes || body.size() > max_body_bytes || !read_body(body, it)
+          || it.clear || it.aggregate || !it.sections[0].is_transfer || !section_error(it.sections[0]).empty())
+        return false;
+      it.proof_hash = proof_hash;
+      it.bytes = 8 + body.size() + proof_bytes;
+      const crypto::hash id = item_id(body, proof_hash, proof_bytes);
+      if (!seen.insert(id).second)
+        return false;
+      items.emplace_back(id, std::move(it));
+    }
+    proof_at = r.pos;
+    return proof_at < blob.size();
   }
 
   // the legacy key image of every migration in an item, with what it shows
@@ -1151,7 +1216,8 @@ bool manager::load_items(std::string& error)
         std::vector<std::uint8_t> b;
         r.bytes(b);
         body.assign(b.begin(), b.end());
-        ok = !r.failed && r.pos == data.size() && read_body(body, it) && item_id(body, it.proof_hash) == id;
+        ok = !r.failed && r.pos == data.size() && read_body(body, it) && it.bytes >= 8 + body.size()
+             && item_id(body, it.proof_hash, it.bytes - 8 - body.size()) == id;
       }
       if (!ok || (!it.clear && it.cover == no_cover && !fs::exists(item_path(id, ".proof"))))
       {
@@ -1607,6 +1673,26 @@ bool manager::transfer_hook(const PQState& state, const PQTransferTransaction& t
 
 // ---- the pool
 
+void manager::drop_unused_covers()
+{
+  std::unordered_set<crypto::hash> used;
+  for (const auto& i : m_items)
+    if (i.second.cover != no_cover)
+      used.insert(from32<crypto::hash>(i.second.cover));
+  for (auto c = m_covers.begin(); c != m_covers.end();)
+  {
+    const crypto::hash id = from32<crypto::hash>(*c);
+    if (used.count(id) != 0)
+    {
+      ++c;
+      continue;
+    }
+    boost::system::error_code ec;
+    boost::filesystem::remove(item_path(id, ".cover"), ec);
+    c = m_covers.erase(c);
+  }
+}
+
 void manager::refresh_pool()
 {
   if (!m_pool_changed)
@@ -1614,6 +1700,7 @@ void manager::refresh_pool()
   m_pool_changed = false;
 
   const std::uint64_t now = now_us();
+  bool bundle_gone = false;
   std::vector<std::pair<std::uint64_t, crypto::hash>> waiting;
   for (auto it = m_items.begin(); it != m_items.end();)
   {
@@ -1624,6 +1711,7 @@ void manager::refresh_pool()
         boost::system::error_code ec;
         boost::filesystem::remove(item_path(it->first, ".item"), ec);
         boost::filesystem::remove(item_path(it->first, ".proof"), ec);
+        bundle_gone = bundle_gone || it->second.cover != no_cover;
         it = m_items.erase(it);
         continue;
       }
@@ -1631,6 +1719,8 @@ void manager::refresh_pool()
     }
     ++it;
   }
+  if (bundle_gone)
+    drop_unused_covers();
   std::sort(waiting.begin(), waiting.end(), [](const std::pair<std::uint64_t, crypto::hash>& a,
                                                const std::pair<std::uint64_t, crypto::hash>& b) {
     return a.first != b.first ? a.first < b.first : std::memcmp(&a.second, &b.second, sizeof(crypto::hash)) < 0;
@@ -1757,7 +1847,7 @@ bool manager::enter(item& it, const std::vector<std::uint8_t>& proof, std::vecto
   it.proof_hash = keccak_of(proof.data(), proof.size());
   it.bytes = 8 + body.size() + proof.size();
   it.cover = no_cover;
-  const crypto::hash id = item_id(body, it.proof_hash);
+  const crypto::hash id = item_id(body, it.proof_hash, proof.size());
   id_hex = to_hex(id);
   bool pooled = false;
   {
@@ -1842,8 +1932,8 @@ std::vector<crypto::hash> manager::pick(const std::vector<crypto::key_image>& sp
   for (const crypto::hash& id : m_pool)
   {
     const item& it = m_items.at(id);
-    // others could not get these two from this node
-    if ((it.clear || it.cover != no_cover) && !m_core.offline())
+    // others could not get it from this node
+    if (it.clear && !m_core.offline())
       continue;
     if (picked.size() == max_block_items || bytes + it.bytes > m_block_bytes)
       continue;
@@ -1876,11 +1966,8 @@ std::vector<crypto::hash> manager::pool()
   }
   refresh_pool();
   for (const crypto::hash& id : m_pool)
-  {
-    const item& it = m_items.at(id);
-    if (!it.clear && it.cover == no_cover)
+    if (!m_items.at(id).clear)
       ids.push_back(id);
-  }
   return ids;
 }
 
@@ -1891,7 +1978,7 @@ std::vector<crypto::hash> manager::returned()
   for (const crypto::hash& id : m_returned)
   {
     const auto it = m_items.find(id);
-    if (it != m_items.end() && m_mined.count(id) == 0 && !it->second.clear && it->second.cover == no_cover)
+    if (it != m_items.end() && m_mined.count(id) == 0 && !it->second.clear)
       ids.push_back(id);
   }
   m_returned.clear();
@@ -1910,25 +1997,36 @@ bool manager::settled(const crypto::hash& id)
 {
   const std::lock_guard<std::recursive_mutex> guard(m_lock);
   std::string error;
-  return load_items(error) && (m_items.count(id) != 0 || m_refused.count(id) != 0);
+  return load_items(error) && (m_items.count(id) != 0 || m_covers.count(pod32(id)) != 0 || m_refused.count(id) != 0);
 }
 
-bool manager::get(const crypto::hash& id, std::string& blob)
+bool manager::get(const crypto::hash& id, std::string& blob, crypto::hash& bundle)
 {
   std::string body, proof;
+  bool is_cover = false;
+  bundle = crypto::null_hash;
+  blob.clear();
   {
     const std::lock_guard<std::recursive_mutex> guard(m_lock);
     std::string error;
     if (!load_items(error))
       return false;
     const auto it = m_items.find(id);
-    if (it == m_items.end() || it->second.clear || it->second.cover != no_cover)
+    if (m_covers.count(pod32(id)) != 0)
+      is_cover = true;
+    else if (it == m_items.end() || it->second.clear)
       return false;
-    body = item_body(it->second);
+    else if (it->second.cover != no_cover)
+      bundle = from32<crypto::hash>(it->second.cover);
+    else
+      body = item_body(it->second);
   }
+  if (bundle != crypto::null_hash)
+    return true;
+  if (is_cover)
+    return read_file(item_path(id, ".cover"), blob) && !blob.empty();
   if (!read_file(item_path(id, ".proof"), proof) || proof.empty())
     return false;
-  blob.clear();
   blob.reserve(8 + body.size() + proof.size());
   put_u64(blob, body.size());
   blob += body;
@@ -1936,18 +2034,156 @@ bool manager::get(const crypto::hash& id, std::string& blob)
   return true;
 }
 
-bool manager::id_of(const std::string& blob, crypto::hash& id) const
+std::vector<crypto::hash> manager::ids_of(const std::string& blob) const
 {
+  std::vector<crypto::hash> ids;
   std::string body;
   std::size_t proof_at = 0;
-  if (!split_blob(blob, body, proof_at))
+  bundled items;
+  if (is_bundle(blob))
+  {
+    if (!read_bundle(blob, items, proof_at))
+      return ids;
+    ids.push_back(from32<crypto::hash>(keccak_of(blob)));
+    for (const auto& i : items)
+      ids.push_back(i.first);
+  }
+  else if (split_blob(blob, body, proof_at))
+    ids.push_back(item_id(body, keccak_of(blob.data() + proof_at, blob.size() - proof_at), blob.size() - proof_at));
+  return ids;
+}
+
+bool manager::wants_bundle(const std::vector<std::pair<crypto::hash, item>>& items, bool for_block,
+                           std::vector<std::string>& reasons)
+{
+  for (const auto& i : items)
+  {
+    const auto have = m_items.find(i.first);
+    if (have != m_items.end() ? m_mined.count(i.first) != 0 && have->second.cover == no_cover
+                              : for_block || fits_pool(i.first, i.second, reasons))
+      return true;
+  }
+  return false;
+}
+
+bool manager::take_bundle(const std::string& blob, const std::vector<std::pair<crypto::hash, item>>& items,
+                          bool for_block, bool& news, std::string& error)
+{
+  const node32 id = keccak_of(blob);
+  if (!write_file(item_path(from32<crypto::hash>(id), ".cover"), blob.data(), blob.size()))
+  {
+    error = "cannot write to " + m_items_dir;
     return false;
-  id = item_id(body, keccak_of(blob.data() + proof_at, blob.size() - proof_at));
+  }
+  m_covers.insert(id);
+  std::size_t dropped = 0;
+  std::unordered_set<crypto::hash> added;
+  for (const auto& i : items)
+  {
+    const auto have = m_items.find(i.first);
+    // one that waits keeps its own proof: whether a block takes it is not known yet
+    if (have != m_items.end() && (have->second.cover != no_cover || m_mined.count(i.first) == 0))
+      continue;
+    item it = have != m_items.end() ? have->second : i.second;
+    it.cover = id;
+    // also one that does not fit now, for as long as others wait: a block may list it, and this is the proof for it
+    it.keep = it.keep || for_block;
+    if (have == m_items.end())
+      it.received = now_us();
+    if (!save_item(i.first, it))
+      continue;
+    if (have != m_items.end())
+    {
+      boost::system::error_code ec;
+      boost::filesystem::remove(item_path(i.first, ".proof"), ec);
+      ++dropped;
+    }
+    else
+      added.insert(i.first);
+    m_items[i.first] = std::move(it);
+  }
+  m_pool_changed = true;
+  refresh_pool();
+  news = dropped != 0 || std::any_of(m_pool.begin(), m_pool.end(), [&](const crypto::hash& p) { return added.count(p) != 0; });
+  MGINFO("PQ: a block proof covers " << items.size() << " transfers: " << dropped << " own proofs dropped, " << added.size()
+         << " transfers are new here");
   return true;
+}
+
+pq_items::taken manager::add_bundle(const std::string& blob, bool for_block, std::string& reason)
+{
+  bundled items;
+  std::size_t proof_at = 0;
+  if (!read_bundle(blob, items, proof_at))
+  {
+    reason = "it cannot be read";
+    return pq_items::taken::bad;
+  }
+  const crypto::hash id = from32<crypto::hash>(keccak_of(blob));
+  const auto known = [&]() {
+    std::string error;
+    return load_items(error) && m_covers.count(pod32(id)) != 0
+        && std::all_of(items.begin(), items.end(), [&](const bundled::value_type& i) { return m_items.count(i.first) != 0; });
+  };
+  // whether it is any use here: before the proof is checked, and again after it
+  const auto useful = [&]() {
+    std::vector<std::string> reasons;
+    if (!prepare(reason))
+      return false;
+    if (!for_block && m_refused.count(id) != 0)
+      reason = "refused before";
+    else if (!wants_bundle(items, for_block, reasons))
+    {
+      reason = reasons.empty() ? "nothing here needs it" : first_of(reasons);
+      refuse(id, reasons);
+    }
+    return reason.empty();
+  };
+  {
+    const chain_guard chain(m_core);
+    const std::lock_guard<std::recursive_mutex> guard(m_lock);
+    if (known())
+      return pq_items::taken::known;
+    if (!useful())
+      return pq_items::taken::refused;
+  }
+
+  std::vector<std::string> lines;
+  bool aggregate = false, wrong = false;
+  std::uint64_t ms = 0;
+  if (!run_verifier_lines(std::vector<std::uint8_t>(blob.begin() + proof_at, blob.end()), lines, aggregate, ms, reason, &wrong))
+  {
+    const std::lock_guard<std::recursive_mutex> guard(m_lock);
+    refuse(id, {}, !wrong);
+    return wrong ? pq_items::taken::bad : pq_items::taken::refused;
+  }
+  bool same = aggregate && lines.size() == items.size();
+  for (std::size_t i = 0; same && i < lines.size(); ++i)
+  {
+    section s = {};
+    same = read_line(lines[i], s) && s.line == items[i].second.sections[0].line;
+  }
+  if (!same)
+  {
+    reason = "it does not say what its proof proves";
+    return pq_items::taken::bad;
+  }
+
+  const chain_guard chain(m_core);
+  const std::lock_guard<std::recursive_mutex> guard(m_lock);
+  if (known())
+    return pq_items::taken::known;
+  bool news = false;
+  if (!useful() || !take_bundle(blob, items, for_block, news, reason))
+    return pq_items::taken::refused;
+  return news ? pq_items::taken::pooled : pq_items::taken::kept;
 }
 
 pq_items::taken manager::add(const std::string& blob, bool for_block, std::string& reason)
 {
+  reason.clear();
+  if (is_bundle(blob))
+    return add_bundle(blob, for_block, reason);
   std::string body;
   std::size_t proof_at = 0;
   item it = {};
@@ -1962,7 +2198,7 @@ pq_items::taken manager::add(const std::string& blob, bool for_block, std::strin
   const std::vector<std::uint8_t> proof(blob.begin() + proof_at, blob.end());
   it.proof_hash = keccak_of(proof.data(), proof.size());
   it.bytes = blob.size();
-  const crypto::hash id = item_id(body, it.proof_hash);
+  const crypto::hash id = item_id(body, it.proof_hash, proof.size());
 
   std::vector<std::string> reasons;
   {
@@ -2229,17 +2465,6 @@ bool manager::submit_aggregate(const std::vector<std::uint8_t>& proof,
 bool manager::submit_cover(const std::vector<std::uint8_t>& proof, cover_result& result, std::string& error)
 {
   result = {};
-  const node32 id = keccak_of(proof.data(), proof.size());
-  {
-    const std::lock_guard<std::recursive_mutex> guard(m_lock);
-    if (!load_items(error))
-      return false;
-    if (m_covers.count(id) != 0)
-    {
-      error = "this block proof covers its transfers already";
-      return false;
-    }
-  }
   std::vector<std::string> lines;
   bool aggregate = false;
   if (!run_verifier_lines(proof, lines, aggregate, result.verify_ms, error))
@@ -2250,65 +2475,65 @@ bool manager::submit_cover(const std::vector<std::uint8_t>& proof, cover_result&
     return false;
   }
 
-  const chain_guard chain(m_core);
-  const std::lock_guard<std::recursive_mutex> guard(m_lock);
-  if (!prepare(error))
-    return false;
-  // the transfers of the chain that came alone, by what their proofs state: root, fee, key images, outputs, notes
-  std::unordered_map<std::string, crypto::hash> mined;
-  for (const auto& m : m_mined)
+  crypto::hash id;
   {
-    const item& it = m_items.at(m.first);
-    if (!it.clear && !it.aggregate && it.sections[0].is_transfer)
-      mined.emplace(it.sections[0].line, m.first);
-  }
-  std::vector<crypto::hash> covered;
-  for (std::size_t i = 0; i < lines.size(); ++i)
-  {
-    section s = {};
-    if (!read_line(lines[i], s) || !s.is_transfer)
-    {
-      error = "a cover takes transfers only: " + lines[i].substr(0, 300);
+    const chain_guard chain(m_core);
+    const std::lock_guard<std::recursive_mutex> guard(m_lock);
+    if (!prepare(error))
       return false;
-    }
-    const auto found = mined.find(s.line);
-    if (found == mined.end())
+    // the transfers of the chain that came alone, by what their proofs state: root, fee, key images, outputs, notes
+    std::unordered_map<std::string, crypto::hash> mined;
+    for (const auto& m : m_mined)
     {
-      error = "transfer " + std::to_string(i) + " of the block proof is not in the chain, or differs from it";
-      return false;
+      const item& it = m_items.at(m.first);
+      if (!it.clear && !it.aggregate && it.sections[0].is_transfer)
+        mined.emplace(it.sections[0].line, m.first);
     }
-    if (std::find(covered.begin(), covered.end(), found->second) != covered.end())
+    bundled covered;
+    for (std::size_t i = 0; i < lines.size(); ++i)
     {
-      error = "the block proof states one transfer twice";
-      return false;
+      section s = {};
+      if (!read_line(lines[i], s) || !s.is_transfer)
+      {
+        error = "a cover takes transfers only: " + lines[i].substr(0, 300);
+        return false;
+      }
+      const auto found = mined.find(s.line);
+      if (found == mined.end())
+      {
+        error = "transfer " + std::to_string(i) + " of the block proof is not in the chain, or differs from it";
+        return false;
+      }
+      const item& it = m_items.at(found->second);
+      if (std::any_of(covered.begin(), covered.end(), [&](const bundled::value_type& c) { return c.first == found->second; }))
+      {
+        error = "the block proof states one transfer twice";
+        return false;
+      }
+      if (it.cover != no_cover)
+      {
+        error = "transfer " + std::to_string(i) + " of the block proof is covered already";
+        return false;
+      }
+      covered.emplace_back(found->second, it);
     }
-    if (m_items.at(found->second).cover != no_cover)
-    {
-      error = "transfer " + std::to_string(i) + " of the block proof is covered already";
-      return false;
-    }
-    covered.push_back(found->second);
-  }
 
-  result.store_bytes_before = store_bytes();
-  if (!write_file(item_path(from32<crypto::hash>(id), ".cover"), proof.data(), proof.size()))
-  {
-    error = "cannot write to " + m_items_dir;
-    return false;
+    const std::string blob = write_bundle(covered, proof);
+    if (blob.size() > max_item_bytes)
+    {
+      error = "the block proof is bigger than a message may be";
+      return false;
+    }
+    id = from32<crypto::hash>(keccak_of(blob));
+    result.store_bytes_before = store_bytes();
+    bool news = false;
+    if (!take_bundle(blob, covered, true, news, error))
+      return false;
+    result.covered = covered.size();
+    result.bundle_bytes = blob.size();
+    result.store_bytes_after = store_bytes();
   }
-  m_covers.insert(id);
-  for (const crypto::hash& c : covered)
-  {
-    item& it = m_items.at(c);
-    it.cover = id;
-    boost::system::error_code ec;
-    if (save_item(c, it))
-      boost::filesystem::remove(item_path(c, ".proof"), ec);
-  }
-  result.covered = covered.size();
-  result.store_bytes_after = store_bytes();
-  MGINFO("PQ: a block proof covers " << result.covered << " transfers; the items went from " << result.store_bytes_before
-         << " to " << result.store_bytes_after << " bytes");
+  m_core.get_protocol()->relay_pq_item(id);
   return true;
 }
 

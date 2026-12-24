@@ -1,5 +1,6 @@
 // Which post-quantum items (cryptonote_core/pq_items.h) this node wants, who has them, and who was asked. One node is
-// asked for an item at a time; if it does not send it in time, the next one that has it is asked.
+// asked for an item at a time; if it does not send it in time, the next one that has it is asked. If all it has is a
+// bundle with the item in it, the item waits until the bundle was fetched.
 #pragma once
 
 #include <algorithm>
@@ -32,10 +33,7 @@ namespace cryptonote
         return false;
       if (!for_block && m_wanted.size() >= max_wanted && m_wanted.count(id) == 0)
         return false;
-      wanted& w = m_wanted[id];
-      w.for_block = w.for_block || for_block;
-      if (std::find(w.sources.begin(), w.sources.end(), from) == w.sources.end())
-        w.sources.push_back(from);
+      add(id, from, for_block);
       return true;
     }
 
@@ -59,6 +57,7 @@ namespace cryptonote
       const clock::time_point now = clock::now();
       std::map<peer, std::size_t> busy;
       std::size_t all = 0;
+      std::vector<crypto::hash> given_up;
       for (auto it = m_wanted.begin(); it != m_wanted.end();)
       {
         wanted& w = it->second;
@@ -66,16 +65,19 @@ namespace cryptonote
           fail(it->first, w);
         if (w.at == step::idle && w.sources.empty())
         {
+          given_up.push_back(it->first);
           it = m_wanted.erase(it);
           continue;
         }
-        if (w.at != step::idle)
+        if (w.at == step::asked || w.at == step::here)
         {
           ++busy[w.sources.front()];
           ++all;
         }
         ++it;
       }
+      for (const crypto::hash& id : given_up)
+        settle(id, {});
       std::vector<std::pair<peer, crypto::hash>> ask;
       // what a block waits for goes first
       for (const bool first : {true, false})
@@ -109,10 +111,30 @@ namespace cryptonote
       return true;
     }
 
-    void done(const crypto::hash& id)
+    // the peer that was asked for the item has it in this bundle
+    void follow(const crypto::hash& id, const crypto::hash& bundle)
+    {
+      const std::lock_guard<std::mutex> guard(m_lock);
+      const auto it = m_wanted.find(id);
+      if (it == m_wanted.end() || it->second.at != step::here)
+        return;
+      const peer from = it->second.sources.front();
+      const auto failures = m_failed.find(from);
+      // a bundle is in no other bundle
+      if (id == bundle || it->second.is_bundle || (failures != m_failed.end() && failures->second.count(bundle) != 0))
+        return fail(id, it->second);
+      it->second.at = step::in_bundle;
+      it->second.bundle = bundle;
+      const bool for_block = it->second.for_block;
+      add(bundle, from, for_block).is_bundle = true;
+    }
+
+    // it was looked at. items: what was in it, if it is a bundle
+    void done(const crypto::hash& id, const std::vector<crypto::hash>& items = {})
     {
       const std::lock_guard<std::mutex> guard(m_lock);
       m_wanted.erase(id);
+      settle(id, items);
     }
 
     // the peer that was asked does not have it, or sent something else
@@ -128,6 +150,7 @@ namespace cryptonote
     {
       const std::lock_guard<std::mutex> guard(m_lock);
       m_failed.erase(gone);
+      std::vector<crypto::hash> given_up;
       for (auto it = m_wanted.begin(); it != m_wanted.end();)
       {
         wanted& w = it->second;
@@ -136,11 +159,19 @@ namespace cryptonote
           ++it;
           continue;
         }
-        if (w.at == step::asked && w.sources.front() == gone)
+        if (w.at != step::idle && w.sources.front() == gone)
           w.at = step::idle;
-        w.sources.erase(std::remove(w.sources.begin() + (w.at == step::asked ? 1 : 0), w.sources.end(), gone), w.sources.end());
-        it = w.sources.empty() ? m_wanted.erase(it) : std::next(it);
+        w.sources.erase(std::remove(w.sources.begin() + (w.at == step::idle ? 0 : 1), w.sources.end(), gone), w.sources.end());
+        if (w.sources.empty())
+        {
+          given_up.push_back(it->first);
+          it = m_wanted.erase(it);
+        }
+        else
+          ++it;
       }
+      for (const crypto::hash& id : given_up)
+        settle(id, {});
     }
 
   private:
@@ -149,7 +180,7 @@ namespace cryptonote
     static constexpr std::size_t max_per_peer = 2;
     static std::chrono::seconds max_wait() { return std::chrono::seconds(120); }
 
-    enum class step { idle, asked, here };
+    enum class step { idle, asked, here, in_bundle };
 
     struct wanted
     {
@@ -157,7 +188,43 @@ namespace cryptonote
       step at = step::idle;
       clock::time_point since;
       bool for_block = false;
+      bool is_bundle = false;
+      // in_bundle: the one to wait for. The first source is the peer that said so
+      crypto::hash bundle = {};
     };
+
+    wanted& add(const crypto::hash& id, const peer& from, bool for_block)
+    {
+      wanted& w = m_wanted[id];
+      if (std::find(w.sources.begin(), w.sources.end(), from) == w.sources.end())
+        w.sources.push_back(from);
+      if (for_block && !w.for_block)
+      {
+        w.for_block = true;
+        const auto bundle = w.at == step::in_bundle ? m_wanted.find(w.bundle) : m_wanted.end();
+        if (bundle != m_wanted.end())
+          bundle->second.for_block = true;
+      }
+      return w;
+    }
+
+    // nobody waits for this bundle any more: what it did not have in it is asked of the next peer
+    void settle(const crypto::hash& bundle, const std::vector<crypto::hash>& items)
+    {
+      for (auto it = m_wanted.begin(); it != m_wanted.end();)
+      {
+        wanted& w = it->second;
+        const bool waited = w.at == step::in_bundle && w.bundle == bundle;
+        if (waited && std::find(items.begin(), items.end(), it->first) != items.end())
+        {
+          it = m_wanted.erase(it);
+          continue;
+        }
+        if (waited)
+          fail(it->first, w);
+        ++it;
+      }
+    }
 
     void fail(const crypto::hash& id, wanted& w)
     {

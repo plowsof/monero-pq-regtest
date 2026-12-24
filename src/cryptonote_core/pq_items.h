@@ -2,6 +2,9 @@
 // a block (a proof is megabytes), so a block lists only their IDs, in its miner transaction, and nodes send each other
 // the items themselves. This is what the chain and the network ask of the code that knows the items
 // (src/pq_migration, which links against this library). Regtest only: with no handler set, nothing here does anything.
+//
+// One block proof can take the place of the proofs of many payments. It travels as a bundle: the proof, and the payments
+// without their own. A bundle has an ID too, but only a node that has one says so; blocks list items.
 #pragma once
 
 #include <atomic>
@@ -20,7 +23,7 @@ namespace pq_items
   // what became of an item a peer sent
   enum class taken
   {
-    pooled,  // it waits for a block here now
+    pooled,  // it waits for a block here now, or it is a bundle that this node had a use for: worth telling others
     kept,    // a block lists it, so it is kept, but it does not fit the chain as it is
     known,   // this node has it already
     refused, // it does not fit this node's chain or pool, or could not be checked: not the peer's fault
@@ -55,12 +58,14 @@ namespace pq_items
     virtual std::vector<crypto::hash> returned() = 0;
     // whether items were refused that may fit since the last block came: then peers are worth asking again
     virtual bool ask_again() = 0;
-    // whether there is no need to ask for this item: it is here, or it was refused
+    // whether there is no need to ask for this item or bundle: it is here, or it was refused
     virtual bool settled(const crypto::hash& id) = 0;
-    virtual bool get(const crypto::hash& id, std::string& blob) = 0;
-    // the ID of an item in the form nodes send; false if it is not one
-    virtual bool id_of(const std::string& blob, crypto::hash& id) const = 0;
-    // checks the proof (seconds) and takes the item; for_block: a block lists it, so keep it in any case
+    // an item, or a bundle, as nodes send it. For an item whose own proof is gone: nothing, and the ID of the bundle it is
+    // in, else zeros
+    virtual bool get(const crypto::hash& id, std::string& blob, crypto::hash& bundle) = 0;
+    // the ID of what a node sent, and if it is a bundle, then those of the items in it; empty if it is neither
+    virtual std::vector<crypto::hash> ids_of(const std::string& blob) const = 0;
+    // checks the proof (seconds) and takes the item or bundle; for_block: a block lists it, so keep it in any case
     virtual taken add(const std::string& blob, bool for_block, std::string& reason) = 0;
   };
 

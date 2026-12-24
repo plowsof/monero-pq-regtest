@@ -140,7 +140,7 @@ namespace pq_migration
     std::uint64_t received;
     // some block lists it, so it stays even if it cannot get into the chain as it is
     bool keep;
-    // the block proof that took the place of its own proof; zeros if none did
+    // the bundle whose block proof took the place of its own proof; zeros if none did
     std::array<std::uint8_t, 32> cover;
     PQHF16::MigrationTransaction clear_migration;
   };
@@ -237,6 +237,8 @@ namespace pq_migration
   struct cover_result
   {
     std::uint64_t covered;
+    // the block proof and the transfers without their own, as nodes send it
+    std::uint64_t bundle_bytes;
     std::uint64_t store_bytes_before;
     std::uint64_t store_bytes_after;
     std::uint64_t verify_ms;
@@ -267,7 +269,7 @@ namespace pq_migration
                           const std::vector<std::vector<shown_amount>>& amounts,
                           std::vector<aggregate_item>& items, std::uint64_t& verify_ms, std::string& error);
     // a block proof (pq-block-aggregate) for transfers in the chain: each of them must match a transfer there exactly.
-    // Their own proofs are then dropped here, so this node cannot send them to others any more
+    // Their own proofs are then dropped here, and the other nodes get the bundle
     bool submit_cover(const std::vector<std::uint8_t>& proof, cover_result& result, std::string& error);
     bool get_outputs(std::uint64_t start, std::uint64_t count, std::vector<pq_output_entry>& outputs,
                      std::uint64_t& total, std::string& error);
@@ -290,8 +292,8 @@ namespace pq_migration
     std::vector<crypto::hash> returned() override;
     bool ask_again() override;
     bool settled(const crypto::hash& id) override;
-    bool get(const crypto::hash& id, std::string& blob) override;
-    bool id_of(const std::string& blob, crypto::hash& id) const override;
+    bool get(const crypto::hash& id, std::string& blob, crypto::hash& bundle) override;
+    std::vector<crypto::hash> ids_of(const std::string& blob) const override;
     pq_items::taken add(const std::string& blob, bool for_block, std::string& reason) override;
 
   private:
@@ -325,6 +327,17 @@ namespace pq_migration
     // an item whose proof was checked, into the pool and onto the disk
     pq_items::taken take(const crypto::hash& id, item it, const std::vector<std::uint8_t>& proof, bool for_block,
                          std::vector<std::string>& reasons, std::string& error);
+    // a bundle from another node
+    pq_items::taken add_bundle(const std::string& blob, bool for_block, std::string& reason);
+    // whether this node has a use for a bundle: a proof to drop, or an item it lacks
+    bool wants_bundle(const std::vector<std::pair<crypto::hash, item>>& items, bool for_block,
+                      std::vector<std::string>& reasons);
+    // a bundle whose proof was checked, onto the disk; the own proofs of its items in the chain go. news: it took the
+    // place of such a proof, or an item of it waits in the pool now
+    bool take_bundle(const std::string& blob, const std::vector<std::pair<crypto::hash, item>>& items, bool for_block,
+                     bool& news, std::string& error);
+    // block proofs of payments that are all gone from the disk
+    void drop_unused_covers();
     // take, then tell the other nodes; reasons is all empty if the item was accepted. id: its ID, hex
     bool enter(item& it, const std::vector<std::uint8_t>& proof, std::vector<std::string>& reasons, std::string& id,
                std::string& error);
@@ -368,7 +381,7 @@ namespace pq_migration
 
     bool m_loaded;
     std::unordered_map<crypto::hash, item> m_items;
-    // block proofs that took the place of transfers' own proofs, by the Keccak of their bytes
+    // the bundles on disk. All items of a bundle are in m_items, and stay there
     std::set<std::array<std::uint8_t, 32>> m_covers;
     // the item being applied: what the merge hooks take as proved
     const item* m_applying;

@@ -11,12 +11,14 @@ The nodes stand in a line, A - B - C, so what A tells C goes through B. PORT=<n>
 KEEP=1 leaves the nodes' files in place.
 """
 
+import glob
 import hashlib
 import json
 import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,7 +34,10 @@ VERIFIER = r"""#!/bin/bash
 lines=$(sed '/^--$/,$d' "$1" | tr -d '\0')
 case "$lines" in
   BAD*) if [ -e "$0.lenient" ]; then echo "${lines#BAD }"; else echo "FAIL made up to be wrong"; exit 1; fi ;;
-  OK*) if [ -e "$0.broken" ]; then echo "CANNOT check anything today"; exit 1; fi; echo "$lines" ;;
+  OK*)
+    if [ -e "$0.broken" ]; then echo "CANNOT check anything today"; exit 1; fi
+    if [ -e "$0.no-block-proofs" ] && [[ $lines == *OKA* ]]; then echo "CANNOT check block proofs today"; exit 1; fi
+    echo "$lines" ;;
   *) echo "FAIL not a proof"; exit 1 ;;
 esac
 """
@@ -75,7 +80,7 @@ def fail(why):
     print(f"FAIL: {why}", file=sys.stderr)
     for n in NODES:
         print(f"--- {n.name}: {n.summary()}", file=sys.stderr)
-        for line in n.log_lines()[-25:]:
+        for line in n.log_lines()[-60:]:
             print(line[:300], file=sys.stderr)
     sys.exit(1)
 
@@ -106,8 +111,10 @@ class Node:
         self.log = os.path.join(self.dir, "monerod.log")
 
     def start(self, alone=False):
+        # the lookup of new versions waits for name servers, and holds up the node's timers meanwhile
         args = [
-            os.path.join(BIN, "monerod"), "--regtest", "--keep-fakechain", "--fixed-difficulty", "1", "--data-dir",
+            os.path.join(BIN, "monerod"), "--check-updates", "disabled",
+            "--regtest", "--keep-fakechain", "--fixed-difficulty", "1", "--data-dir",
             os.path.join(self.dir, "chain"), "--non-interactive", "--no-igd", "--no-zmq", "--rpc-bind-port", str(self.rpc_port),
             "--p2p-bind-port", str(self.p2p_port), "--p2p-bind-ip", "127.0.0.1", "--allow-local-ip", "--hide-my-port",
             "--max-connections-per-ip", "20", "--pq-require-zk", "--pq-verifier", self.verifier, "--pq-migration-delay",
@@ -161,6 +168,15 @@ class Node:
     def pool(self):
         return sorted(i["id"] for i in self.rpc("pq_get_pool").get("items", []))
 
+    def block_proofs(self):
+        return len(glob.glob(os.path.join(self.dir, "chain", "fake", "pq_items", "*.cover")))
+
+    # as if this item had come long ago; the node must not be running
+    def make_old(self, item):
+        with open(os.path.join(self.dir, "chain", "fake", "pq_items", item + ".item"), "r+b") as f:
+            f.seek(8)  # what it is, then when it came
+            f.write(struct.pack("<Q", 1))
+
     def status(self, *key_images):
         return [s["status"] for s in self.rpc("pq_migration_status", {"key_images": list(key_images)})["statuses"]]
 
@@ -176,7 +192,7 @@ class Node:
     def log_lines(self):
         try:
             with open(self.log, errors="replace") as f:
-                return [l.rstrip() for l in f if "Synced" not in l]
+                return [l.rstrip() for l in f if "Synced" not in l and "\tstacktrace\t" not in l]
         except OSError:
             return []
 
@@ -216,15 +232,27 @@ def migrate(node, amount, expect=None, **kw):
     return m["id"], key_image
 
 
-def pay(node, key_images=None, expect=None):
+def pay(node, key_images=None, expect=None, lines=None):
+    """a payment; what its proof states goes to lines"""
     key_images = key_images or [os.urandom(32).hex()]
     notes = [os.urandom(1131), os.urandom(11)]
     outputs = " ".join(os.urandom(32).hex() for _ in range(4))
     line = f"OKT {node.info()['pq_root']} 1000 {notes_hash(notes)} {len(key_images)} {' '.join(key_images)} 2 {outputs} 1"
+    if lines is not None:
+        lines.append(line)
     r = node.rpc("pq_submit_transfer", {"proof": proof(line, 400_000), "notes": [n.hex() for n in notes]})
     if (r.get("reason") or None) != expect:
         fail(f"{node.name}: a payment gave '{r.get('reason')}', not '{expect}'")
     return r["id"], key_images
+
+
+def cover(node, lines, good=True):
+    """a block proof in place of the payments' own"""
+    return node.rpc("pq_submit_cover", {"proof": proof("\n".join([*lines, f"OKA {len(lines)}"]), 500_000, good)})
+
+
+def covered(count, *nodes):
+    until(lambda: all(n.info()["pq_covered"] == count for n in nodes), f"not {count} covered payments on every node")
 
 
 def agree(*nodes, seconds=60):
@@ -317,20 +345,56 @@ def main():
     agree(a, b, c)
     ok("a node that was away gets the pool, and the blocks with what they list")
 
-    # D is new and only knows B, so B has to send it everything
+    # three payments in two blocks, then one block proof for all of them
+    lines = []
+    ids = [pay(n, lines=lines)[0] for n in (a, c)]
+    in_pools(ids, a, b, c)
+    b.mine()
+    agree(a, b, c)
+    third, _ = pay(b, lines=lines)
+    in_pools([third], a, b, c)
+    c.mine()
+    agree(a, b, c)
+    before = {n: n.info()["store_bytes"] for n in (a, b, c)}
+    if cover(a, lines)["covered"] != 3:
+        fail("the block proof does not cover the payments")
+    covered(3, a, b, c)
+    for n in (a, b, c):
+        if not 690_000 < before[n] - n.info()["store_bytes"] < 700_000:
+            fail(f"{n.name} went from {before[n]} to {n.info()['store_bytes']} bytes")
+    agree(a, b, c)
+    ok("a block proof goes to every node, and takes the place of the own proofs of 3 payments")
+
+    # D is new and only knows B, so B has to send it everything. At first D cannot check the block proof
     d = Node("D", 3, [b])
     NODES.append(d)
+    open(d.verifier + ".no-block-proofs", "w").close()
     d.start()
+    until(lambda: d.logged("PQ item .* refused: .*check block proofs"), "D did not get the block proof")
+    if d.get_info()["height"] >= b.get_info()["height"]:
+        fail("D took payments it did not check")
+    os.remove(d.verifier + ".no-block-proofs")
     agree(a, b, c, d)
+    if d.logged("does not send the PQ items it lists"):
+        fail("D dropped B, which did nothing wrong")
+    covered(3, d)
+    if sum("a block proof covers 3 transfers: 0 own proofs dropped, 3 transfers are new" in l for l in d.log_lines()) != 1:
+        fail("D did not get the three payments with one block proof")
+    if d.info()["store_bytes"] != b.info()["store_bytes"]:
+        fail(f"D has {d.info()['store_bytes']} bytes, B {b.info()['store_bytes']}")
     d.stop()
-    ok("a new node gets the whole chain and every migration and payment in it")
+    ok("a new node gets the whole chain and every migration and payment in it, three of them with their block proof")
 
     # a split: C alone makes one block, A and B two. The same output migrates on both sides, in different ways
     c.stop()
     c.start(alone=True)
     _, both = migrate(c, 11)
     here, k_here = migrate(c, 12)
+    # and a payment whose own proof is gone when its block is undone
+    lines = []
+    p3, _ = pay(c, lines=lines)
     c.mine()
+    cover(c, lines)
     migrate(a, 13, key_image=both)
     m6, _ = migrate(a, 14)
     in_pools(a.pool(), a, b)
@@ -346,11 +410,23 @@ def main():
     amount = lambda n: n.rpc("pq_migration_status", {"key_images": [both]})["statuses"][0]["amount"]
     if amount(c) != 13:
         fail("after the split C still has its own migration")
-    in_pools([here], a, b, c)
+    in_pools([here, p3], a, b, c)
+    # that payment waited too long on A, so its block proof goes with it, and comes back from the others
+    if a.block_proofs() != 2:
+        fail(f"A has {a.block_proofs()} block proofs")
+    a.stop()
+    a.make_old(p3)
+    a.start(alone=True)
+    if a.pool() != [here] or a.block_proofs() != 1:
+        fail(f"an old payment is still there: {a.pool()}, {a.block_proofs()} block proofs")
+    a.stop()
+    a.start()
+    in_pools([here, p3], a, b, c)
     a.mine()
     agree(a, b, c)
     if a.status(k_here) != ["migrated"]:
         fail("the migration of the undone block")
+    covered(4, a, b, c)
     ok("a chain split: the longer side counts, and what only the other side had is mined again")
 
     # a node whose verifier does not work takes nothing, but it stays connected
@@ -377,9 +453,21 @@ def main():
     in_pools([], a, b, c)
     ok("a node that could not check a proof asks for it again after the next block")
 
+    # a wrong block proof: B keeps the payment's own
+    lines = []
+    p4, _ = pay(b, lines=lines)
+    in_pools([p4], a, b, c)
+    a.mine()
+    agree(a, b, c)
+    open(a.verifier + ".lenient", "w").close()
+    cover(a, lines, good=False)
+    until(lambda: b.logged("sent wrong PQ item"), "B did not notice the wrong block proof")
+    if [n.info()["pq_covered"] for n in (a, b, c)] != [5, 4, 4]:
+        fail("a wrong block proof")
+    ok("a wrong block proof: refused, and its sender dropped")
+
     # A takes a wrong proof and makes a block with it. The others drop both, and A comes back when their chain is longer
     before = b.state()
-    open(a.verifier + ".lenient", "w").close()
     wrong, _ = migrate(a, 10**12, good=False)
     until(lambda: b.logged(f"sent wrong PQ item .*{wrong}"), "B did not notice the wrong proof")
     if b.pool() != [] or a.pool() != [wrong]:
